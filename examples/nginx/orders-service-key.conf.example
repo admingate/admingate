@@ -1,0 +1,2 @@
+# Copy to /etc/nginx/secrets/orders-service-key.conf (mode 600) and put the real key in.
+set $adminhub_service_key "ahs_replace_me";

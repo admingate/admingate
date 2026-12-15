@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AdminHub declaration file (adminhub.yaml), version 1",
+  "description": "Permissions and route table of one backend app. Pushed with `adminhub push`.",
+  "type": "object",
+  "required": ["version", "app"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "app": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,31}$",
+      "not": { "enum": ["adminhub", "api", "apps", "assets"] }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "code": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$", "description": "Short code module:action; prefixed with the app code by the server." },
+          "name": { "type": "string", "minLength": 1 },
+          "type": { "enum": ["api", "menu"], "default": "api" },
+          "sort": { "type": "integer" }
+        }
+      }
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["match", "perm"],
+        "additionalProperties": false,
+        "properties": {
+          "match": {
+            "type": "string",
+            "pattern": "^(GET|HEAD|POST|PUT|PATCH|DELETE|ANY) /\\S*$",
+            "description": "\"<METHOD> <path>\" or \"ANY <path>\"; path uses Go 1.22 ServeMux syntax ({id}, {rest...})."
+          },
+          "perm": {
+            "type": "string",
+            "pattern": "^(public|[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*)$",
+            "description": "A declared short code, or \"public\" (no login)."
+          }
+        }
+      }
+    }
+  }
+}
