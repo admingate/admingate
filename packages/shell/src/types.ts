@@ -41,7 +41,7 @@ export interface AppContext {
   can(perm: string): boolean
   /** fetch(apiBase + path) with a Bearer token; refreshes once and retries on 401. */
   request(path: string, init?: RequestInit): Promise<Response>
-  /** A valid access token, refreshed if it expires within 60 s. */
+  /** A valid access token, refreshed if it expires within 60 s (or a quarter of its lifetime, if shorter). */
   getToken(): Promise<string>
   /** Navigate anywhere inside the portal, e.g. '/billing/invoices'. */
   navigate(path: string): void

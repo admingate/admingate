@@ -17,10 +17,20 @@ export async function fail(res: Response): Promise<never> {
   throw new HubError(res.status, body.error ?? `http_${res.status}`, body.message ?? res.statusText)
 }
 
+/** How long before expiry to refresh: 60 s, or a quarter of the token's lifetime (exp − iat) when that is shorter,
+ *  so a short ADMINHUB_ACCESS_TTL does not refresh on every call. */
+function earlyRefresh(jwt: string): number {
+  try {
+    const c = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    if (typeof c.iat === 'number' && typeof c.exp === 'number') return Math.min(60_000, ((c.exp - c.iat) * 1000) / 4)
+  } catch {}
+  return 60_000
+}
+
 export interface SessionOptions {
   /** AdminHub server base, e.g. '/api' or 'https://admin.example.com/api'. */
   server: string
-  /** Dev-login (§3): the refresh token travels in JSON bodies and lives in localStorage. Default: cookie mode. */
+  /** Dev-login (§3): the refresh token travels in JSON bodies and lives in sessionStorage (per tab, gone when the browser closes). Default: cookie mode. */
   devLogin?: boolean
 }
 
@@ -33,7 +43,7 @@ export interface Session {
   /** Single-flight. On 401/403 the session is cleared and `logout` is emitted; then it throws. */
   refresh(): Promise<string>
   logout(): Promise<void>
-  /** The access token, refreshed first if it expires within 60 s. */
+  /** The access token, refreshed first if it expires within 60 s (or a quarter of its lifetime, if shorter). Concurrent calls share one refresh. */
   getToken(): Promise<string>
   /** GET /v1/auth/profile; emits `profile` when it differs from the previous one. */
   loadProfile(): Promise<Profile>
@@ -48,6 +58,7 @@ export function createSession(opts: SessionOptions): Session {
   const listeners = new Map<ShellEvent, Set<() => void>>()
   let token = ''
   let exp = 0
+  let margin = 60_000
   let inflight: Promise<string> | null = null
   let profile: Profile | null = null
 
@@ -59,19 +70,20 @@ export function createSession(opts: SessionOptions): Session {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
-  const devBody = () => (opts.devLogin ? { refresh_token: localStorage.getItem(key) ?? '' } : {})
+  const devBody = () => (opts.devLogin ? { refresh_token: sessionStorage.getItem(key) ?? '' } : {})
   const clear = () => {
     token = ''
     exp = 0
     profile = null
-    if (opts.devLogin) localStorage.removeItem(key)
+    if (opts.devLogin) sessionStorage.removeItem(key)
   }
   async function accept(res: Response) {
     if (!res.ok) await fail(res)
     const b = await res.json()
     token = b.access_token
     exp = Date.parse(b.expires_at)
-    if (opts.devLogin && b.refresh_token) localStorage.setItem(key, b.refresh_token)
+    margin = earlyRefresh(token)
+    if (opts.devLogin && b.refresh_token) sessionStorage.setItem(key, b.refresh_token)
     emit('token')
     return token
   }
@@ -92,7 +104,7 @@ export function createSession(opts: SessionOptions): Session {
     return inflight
   }
 
-  const getToken = async () => (token && exp - Date.now() > 60_000 ? token : refresh())
+  const getToken = async () => (token && exp - Date.now() > margin ? token : refresh())
 
   async function request(url: string, init: RequestInit = {}) {
     const send = (t: string) => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { can, createContext, createSession, defineApp, HubError, type Profile } from '../src/index'
+import { can, createContext, createSession, defineApp, HubError, type AppContext, type Profile } from '../src/index'
 
 type Call = { url: string; init: RequestInit }
 let calls: Call[] = []
@@ -18,7 +18,7 @@ beforeEach(() => {
     return handler(url, init)
   }) as typeof fetch
   const store = new Map<string, string>()
-  globalThis.localStorage = {
+  globalThis.sessionStorage = {
     getItem: (k: string) => store.get(k) ?? null,
     setItem: (k: string, v: string) => void store.set(k, v),
     removeItem: (k: string) => void store.delete(k),
@@ -50,6 +50,27 @@ test('getToken refreshes within 60 s of expiry', async () => {
   expect(await s.getToken()).toBe('t1')
   expect(await s.getToken()).toBe('t2')
   expect(calls.length).toBe(2)
+})
+
+test('short-lived tokens refresh at a quarter of their lifetime, not on every call', async () => {
+  const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
+  // ADMINHUB_ACCESS_TTL=1m: lifetime 60 s, so the margin is 15 s.
+  const jwt = (n: number, iat: number, exp: number) => `${b64({ alg: 'HS256' })}.${b64({ sub: '1', n, iat, exp })}.sig`
+  let n = 0
+  let left = 60 // seconds the next token still has
+  handler = () => {
+    const now = Math.floor(Date.now() / 1000)
+    const t = jwt(++n, now - (60 - left), now + left)
+    return json({ access_token: t, expires_at: new Date((now + left) * 1000).toISOString() })
+  }
+  const s = createSession({ server: '/api' })
+  const first = await s.getToken()
+  expect(await Promise.all([s.getToken(), s.getToken()])).toEqual([first, first]) // fresh: no refresh
+  expect(calls.length).toBe(1)
+  left = 10
+  await s.refresh() // now holds a token with 10 s left of 60 s (< 15 s margin)
+  await Promise.all([s.getToken(), s.getToken()]) // both share one refresh
+  expect(calls.length).toBe(3)
 })
 
 test('request retries once after a 401 with a fresh token', async () => {
@@ -102,17 +123,17 @@ test('login errors carry status and code', async () => {
   expect([err.status, err.code]).toEqual([423, 'account_locked'])
 })
 
-test('dev-login keeps the refresh token in localStorage and sends it in bodies', async () => {
+test('dev-login keeps the refresh token in sessionStorage and sends it in bodies', async () => {
   handler = (url) => (url.endsWith('/logout') ? new Response(null, { status: 204 }) : tokenBody('t', 900_000, url.endsWith('/login') ? 'r1' : 'r2'))
   const s = createSession({ server: 'https://hub.example.com/api', devLogin: true })
   await s.login('admin', 'pw')
-  expect(localStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBe('r1')
+  expect(sessionStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBe('r1')
   await s.refresh()
   expect(JSON.parse(calls[1].init.body as string)).toEqual({ refresh_token: 'r1' })
-  expect(localStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBe('r2')
+  expect(sessionStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBe('r2')
   await s.logout()
   expect(JSON.parse(calls[2].init.body as string)).toEqual({ refresh_token: 'r2' })
-  expect(localStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBeNull()
+  expect(sessionStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBeNull()
 })
 
 test('cookie mode sends no refresh token', async () => {
@@ -174,4 +195,16 @@ test('defineApp validates the code and stamps the protocol', () => {
   expect(defineApp(def).protocol).toBe(1)
   expect(() => defineApp({ ...def, code: 'api' })).toThrow()
   expect(() => defineApp({ ...def, code: 'Orders' })).toThrow()
+  expect(() => defineApp({ ...def, code: 'login' })).toThrow() // the portal's /login route
+})
+
+test('mount gets a ctx that names members an older portal does not provide', async () => {
+  let seen: AppContext | undefined
+  const app = defineApp({ code: 'orders', name: 'Orders', pages: [], mount: (_el, ctx) => void (seen = ctx), unmount() {} })
+  const { getToken: _, ...old } = createContext(createSession({ server: '/api' }), { code: 'orders', apiBase: '' })
+  await app.mount({} as HTMLElement, old as AppContext)
+  expect(seen!.code).toBe('orders')
+  expect(seen!.user.id).toBe(0) // getters still work through the proxy
+  expect((seen as unknown as Record<string, unknown>).somethingElse).toBeUndefined() // only known members throw
+  expect(() => seen!.getToken).toThrow('adminhub: ctx.getToken is not provided by this portal (protocol 1); upgrade the portal')
 })
