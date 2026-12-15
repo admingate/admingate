@@ -4,6 +4,8 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ## Unreleased (1.0.0)
 
+Latest pre-release: 1.0.0-rc.3. Skip 1.0.0-rc.2: it has no npm packages.
+
 First release. Frozen contracts: the `/v1` API, the `admingate.yaml` declaration format
 (version 1), the `X-Admingate-*` gateway headers and sub-app protocol 1 (manifest and `ctx`).
 

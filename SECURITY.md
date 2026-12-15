@@ -16,8 +16,8 @@ Read this before deploying.
 
 - **Every sub-app runs with the portal's full privileges.** Sub-apps share one page and
   one JavaScript realm with the portal and can read the user's access token. Publishing
-  a sub-app is equivalent to changing the portal's code; control it with registration
-  and publish keys and the `admingate/apps:publish` permission. 1.0 has no JavaScript sandbox.
+  a sub-app is equivalent to changing the portal's code; control it with publish
+  keys and the `admingate/apps:publish` permission. 1.0 has no JavaScript sandbox.
 - **Three permissions are effectively super-admin level.** `admingate/apps:write`,
   `admingate/keys:write` and `admingate/apps:publish` let their holder run JavaScript in
   the portal origin (a published sub-app) or point an app's `api_base` at a server that

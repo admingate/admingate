@@ -21,6 +21,13 @@ Thanks for helping! Before you start:
 - A framework adapter is accepted with an example sub-app that runs in the same portal
   as the existing examples.
 
+## Releasing
+
+Push an annotated tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) on `main`. `.github/workflows/release.yml` builds
+the binaries and the GitHub release, publishes both npm packages (`latest`, or `next` for a
+pre-release) and pushes the images. A failed run can be re-run. The Go SDK has its own tag,
+`sdk/go/vX.Y.Z`. No version number is edited by hand.
+
 ## Pull requests
 
 Small, focused PRs with tests. Describe user-visible changes in `CHANGELOG.md`.

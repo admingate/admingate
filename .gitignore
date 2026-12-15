@@ -6,6 +6,7 @@ coverage/
 .env
 .env.local
 .env.*.local
+*.key
 .DS_Store
 .vite/
 local/

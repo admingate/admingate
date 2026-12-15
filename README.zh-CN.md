@@ -61,11 +61,13 @@ docker compose -f deploy/docker-compose.yml exec server /admingate-server init-a
 ## 开发子应用
 
 ```bash
-bun create admingate my-app --code inventory --name "Inventory"
+bun create admingate@next my-app --code inventory --name "Inventory"
 cd my-app && bun install
 bun dev            # 跑在门户外框里，连 VITE_ADMINGATE_SERVER 指向的测试环境
 bunx admingate publish --env staging
 ```
+
+1.0.0 正式发布前必须带 `@next`，否则 npm 给的是过时的 1.0.0-rc.1。
 
 页面里通过 `useShell()`（或 `mount` 收到的 `ctx`）拿到 `basePath`、`user`、`can('refund:approve')`、带登录 token 的 `request('/admin/orders')` 和 `navigate()`。
 
@@ -78,6 +80,7 @@ bunx admingate publish --env staging
 ```yaml
 version: 1
 app: orders
+name: 订单系统
 permissions:
   - { code: "order:view", name: "查看订单" }
   - { code: "refund:approve", name: "审核退款" }
@@ -99,7 +102,7 @@ mux.Handle("/admin/", hub.Middleware(adminHandler))
 ## 安全模型
 
 - **子应用之间没有 JS 沙箱**：子应用和门户在同一个页面、同一个 JS 环境里运行，能读到用户的访问 token。子应用是受信任的代码，发布子应用等同于修改门户；用发布密钥和 `admingate/apps:publish` 权限把关。系统超级管理员不能发布，也不能发密钥，所以管一个系统的权限不等于能控制门户。
-- **默认安全**：`admingate.yaml` 里没登记的路由一律拒绝；AdminGate 不可用时 SDK 和网关一律拒绝；访问 token 只放内存，续期凭证是 `HttpOnly`、`SameSite=Strict` 的 cookie；密码用 argon2id，登录限流并在连续失败后锁定；密钥只存哈希、只显示一次；撤销在 30 秒内到达所有系统。
+- **默认安全**：`admingate.yaml` 里没登记的路由一律拒绝；AdminGate 不可用时 SDK 和网关一律拒绝；访问 token 只放内存，续期凭证是 `HttpOnly`、`SameSite=Strict` 的 cookie；密码用 argon2id，登录限流并在连续失败后锁定；密钥只存哈希；撤销在 30 秒内到达所有系统。
 - **网关模式的前提**：业务后端只能经网关访问（或在代码里用 SDK 保护）。网关必须用 AdminGate 返回的值覆盖所有 `X-Admingate-*` 请求头，不能透传客户端自带的同名头。
 - **三个权限等同超级管理员**：`admingate/apps:write`、`admingate/keys:write`、`admingate/apps:publish` 的持有人能在门户里运行 JS，或把用户的 token 引到别的服务器。只授予完全可信的人。
 
@@ -107,8 +110,8 @@ mux.Handle("/admin/", hub.Middleware(adminHandler))
 
 ## 生产部署
 
-- `admingate-server`（二进制或 `deploy/Dockerfile.server` 镜像）至少部署两个实例，连 PostgreSQL；配置全部走环境变量，见 `docs/spec.md` §4。
-- 门户构建产物（`apps/portal/dist/site`）、`/apps/`（子应用文件）和 `/api/`（服务端公网端口）放在同一个域名下，完整示例见 `deploy/nginx.conf`。
+- `admingate-server`（GitHub 发布里的二进制，或镜像 `ghcr.io/admingate/admingate-server:<版本>`）至少部署两个实例，连 PostgreSQL；配置全部走环境变量，见 `docs/spec.md` §4。
+- 门户（镜像 `ghcr.io/admingate/admingate-portal:<版本>`，或静态文件 `apps/portal/dist/site`）、`/apps/`（子应用文件）和 `/api/`（服务端公网端口）放在同一个域名下，完整示例见 `deploy/nginx.conf`。
 - 内部端口（`/internal/*`、`/metrics`）不要暴露到公网。
 - 部署前先读 [SECURITY.md](SECURITY.md)。
 

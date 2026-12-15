@@ -75,11 +75,13 @@ under **Admin → Admins**, then open Orders → **Members and roles**: add a ro
 ## Writing a sub-app
 
 ```bash
-bun create admingate my-app --code inventory --name "Inventory"
+bun create admingate@next my-app --code inventory --name "Inventory"
 cd my-app && bun install
 bun dev            # runs inside the portal frame against VITE_ADMINGATE_SERVER
 bunx admingate publish --env staging
 ```
+
+Until 1.0.0 is out, `@next` is required: without it npm serves the outdated 1.0.0-rc.1.
 
 ```ts
 // src/app.ts
@@ -108,6 +110,7 @@ Declare permissions and routes in `admingate.yaml` (undeclared routes are reject
 ```yaml
 version: 1
 app: orders
+name: Orders
 permissions:
   - { code: "order:view", name: "View orders" }
   - { code: "refund:approve", name: "Approve refunds" }
@@ -132,13 +135,13 @@ call the same HTTP endpoint; `conformance/` describes the expected behaviour.
 
 - **No JavaScript sandbox between sub-apps.** Sub-apps run in the portal's page and
   JavaScript realm and can read the user's access token. Sub-apps are trusted code:
-  publishing one is equivalent to changing the portal. Control it with registration and
-  publish keys and the `admingate/apps:publish` permission. An app's super admin cannot
+  publishing one is equivalent to changing the portal. Control it with publish
+  keys and the `admingate/apps:publish` permission. An app's super admin cannot
   publish or issue keys, so running an app's permissions never amounts to running the portal.
 - **Safe defaults.** Routes not declared in `admingate.yaml` are rejected; the SDK and
   gateways fail closed when AdminGate is unreachable; access tokens live only in memory and
   the refresh credential is an `HttpOnly`, `SameSite=Strict` cookie; passwords are
-  argon2id with rate limits and lockout; keys are stored hashed and shown once;
+  argon2id with rate limits and lockout; keys are stored hashed;
   revocation reaches every system within 30 seconds.
 - **Gateway prerequisites.** Business backends must be reachable only through the gateway
   (or protected by the SDK in code). The gateway must overwrite every `X-Admingate-*`
@@ -152,9 +155,10 @@ Details and the vulnerability reporting process: [SECURITY.md](SECURITY.md).
 
 ## Production
 
-- Run `admingate-server` (binary or `deploy/Dockerfile.server`) with at least two instances
+- Run `admingate-server` (binary from the GitHub release, or the image
+  `ghcr.io/admingate/admingate-server:<version>`) with at least two instances
   against PostgreSQL. Configuration is environment variables only — see `docs/spec.md` §4.
-- Serve the portal build (`apps/portal/dist/site`), `/apps/` (sub-app files) and `/api/`
+- Serve the portal (image `ghcr.io/admingate/admingate-portal:<version>`, or the static files in `apps/portal/dist/site`), `/apps/` (sub-app files) and `/api/`
   (the server's public port) from one domain; `deploy/nginx.conf` is a complete example.
 - Keep the internal port (`/internal/*`, `/metrics`) off the internet.
 - Read [SECURITY.md](SECURITY.md) first.

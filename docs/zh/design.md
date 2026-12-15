@@ -4,7 +4,7 @@
 
 ## 目标与原则
 
-AdminGate是一套开源的统一管理后台方案：一个门户地址、一个账号权限中心，多个业务后台各自开发、各自部署，最终在同一个后台里使用。
+AdminGate 是一套开源的统一管理后台方案：一个门户地址、一个账号权限中心，多个业务后台各自开发、各自部署，最终在同一个后台里使用。
 
 - **一个入口**：使用者只访问一个地址，登录一次，按权限看到自己能用的系统和菜单。
 - **系统互不依赖**：每个业务后台（子应用）是独立仓库。前端只依赖壳库；后端只依赖一份声明文件和账号权限中心的 HTTP 接口。
@@ -42,13 +42,99 @@ AdminGate是一套开源的统一管理后台方案：一个门户地址、一�
 
 浏览器只访问两类地址：门户所在的同一域名，以及各业务系统自己的接口。每个管理请求都由网关或 SDK 交给账号权限中心的内网端口判断；业务后端不持有签名密钥，也不读账号数据。
 
+```mermaid
+flowchart TB
+  browser["浏览器"]
+
+  subgraph domain["同一个域名（唯一入口）"]
+    portal["/ 门户：登录、菜单、管理页"]
+    files["/apps/ 各子应用的静态文件"]
+    pub["/api/ 公网端口"]
+  end
+
+  subgraph hub["admingate-server"]
+    server["账号、角色、权限码、路由表、系统注册、审计"]
+    internal["内网端口 /internal/"]
+  end
+  db[("PostgreSQL")]
+
+  subgraph backends["业务后端（各自部署）"]
+    orders["orders 后端"]
+    billing["billing 后端"]
+  end
+
+  browser --> portal
+  portal -->|"进入系统时加载"| files
+  portal -->|"登录、菜单、管理"| pub
+  pub --> server
+  internal --> server
+  server --> db
+  browser -->|"带访问 token 调接口"| orders
+  browser --> billing
+  orders -->|"每个管理请求都先询问"| internal
+  billing --> internal
+```
+
+线上只有门户这一个入口，它是一层壳，所有业务后台都在壳里。账号也只有一套，由顶层创建后分配；业务系统没有自己的账号，也没有注册账号的入口。两级权限：
+
+| | 顶层超级管理员 | 系统超级管理员 |
+| --- | --- | --- |
+| 怎么来 | `admingate-server init-admin`，或由其他顶层超级管理员指定 | 系统注册时自动创建 `<code>-admin`，由顶层设密码后交给负责人；之后由顶层任命或撤换 |
+| 管什么 | 账号、会话、系统、密钥、发布、审计，以及所有系统的权限 | 本系统的角色、成员和权限码 |
+
 ### 关键流程
 
 **登录与加载子应用。** 门户只在用户进入某个系统时才加载它的子应用；菜单和路由前缀都由门户按注册表和权限码生成。
 
+```mermaid
+sequenceDiagram
+  participant B as 门户（浏览器）
+  participant S as admingate-server
+  participant F as /apps/
+  B->>S: 登录，或用续期 cookie 换 token
+  S-->>B: 访问 token
+  B->>S: GET /v1/auth/profile, GET /v1/apps
+  S-->>B: 权限码、可见的系统和页面清单
+  Note over B: 渲染系统切换器和菜单<br/>没有页面权限就到此为止
+  B->>F: 进入 /orders/ 时加载入口文件
+  F-->>B: 子应用的 ES 模块
+  Note over B: mount(el, ctx)
+```
+
 **一次管理请求的鉴权。** 实线是请求，虚线是返回。网关、SDK、直接调接口三种接入方式，第 ② 到 ④ 步完全相同，判断只发生在账号权限中心。
 
+```mermaid
+sequenceDiagram
+  participant B as 浏览器
+  participant G as 网关 / SDK / 后端自己
+  participant S as admingate-server
+  participant H as 业务处理代码
+  B->>G: ① 管理请求 + 访问 token
+  G->>S: ② /internal/v1/authz (原始方法、路径、token、服务密钥)
+  Note over S: ③ 校验会话和账号，查路由表，比对权限码
+  S-->>G: ④ 200 + 管理员信息，或 401 / 403
+  alt 200
+    G->>H: ⑤ 请求 + 管理员信息
+    H-->>B: ⑥ 业务响应
+  else 其他结果（含超时）
+    G-->>B: 拒绝
+  end
+```
+
 **发布与部署。** 业务后端和子应用各走各的流水线，互不等待；唯一的约定是新接口先上线，再发布用到它的子应用。
+
+```mermaid
+flowchart LR
+  subgraph be["业务后端部署"]
+    push["admingate push"]
+  end
+  subgraph fe["子应用发布"]
+    publish["admingate publish"]
+  end
+  push -->|"声明文件：权限码、路由表<br/>首次推送时注册系统并创建超管账号"| internal["内网端口"]
+  publish -->|"上传新版本目录"| files["/apps/"]
+  publish -->|"登记新版本"| pub["公网端口"]
+```
 
 ## 仓库结构
 
@@ -272,7 +358,7 @@ bun create admingate orders
 
 - 密码用 argon2id 哈希；登录失败按账号和 IP 限流。
 - `/internal/` 接口监听单独的内网端口，不经过公网反向代理。
-- 服务密钥只在创建时显示一次，库里只存哈希。
+- 密钥在库里只存哈希。门户里新建的密钥只显示一次；后端首次部署时生成的服务密钥只保存在后端自己的文件里。
 - 没有任何权限的管理员可以登录、读自己的 profile，但看不到任何系统。
 
 ## 业务后端接入
@@ -556,7 +642,7 @@ README 的快速上手据此分几步：用 `admingate push` 推送声明文件�
 
 | 方面 | 要求 |
 | --- | --- |
-| 许可证 | Apache-2.0（带专利授权，企业使用更放心），待定 |
+| 许可证 | Apache-2.0（带专利授权，企业使用更放心） |
 | 去业务化 | 代码、默认配置、示例里只用 `example.com` 和通用示例系统；名称、Logo、主题色、默认语言都可配置 |
 | 可插拔 | 存储 1.0 只做 PostgreSQL；文件上传支持 SSH 目录、S3 兼容存储和本机目录；登录 1.0 只做账号密码，留 OIDC 扩展点 |
 | 前端不限框架 | 壳库不依赖任何前端框架；门户用 React + Chakra UI 3，只是门户自己的实现，子应用不受限制。1.0 的 `examples/` 提供 React 和原生 JS 子应用，CI 里把它们挂进同一个门户一起跑通 |
