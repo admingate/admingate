@@ -22,6 +22,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: go vet ./...
       - run: go test ./...
+      # Not a pass/fail gate: keeps authz throughput and p99 visible in the log (targets in scripts/BENCH-RESULTS.md).
+      - run: go test -run x -bench BenchmarkAuthz -benchtime 2s ./server
       - run: cd sdk/go && go vet ./... && go test ./...
       - run: cd examples/orders-backend-go && go vet ./...
 
@@ -34,3 +36,16 @@ jobs:
       - run: bun run build
       - run: bun run typecheck
       - run: bun test
+
+  # Both example sub-apps in one portal, the Go SDK backend and the nginx gateway example,
+  # on the docker compose stack (see scripts/e2e.sh).
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.25" }
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: scripts/e2e.sh

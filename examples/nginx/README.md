@@ -21,10 +21,25 @@ Setup:
 
 1. Copy `orders-service-key.conf.example` to `/etc/nginx/secrets/orders-service-key.conf`
    (mode 600) and put the app's service key in it.
-2. Adjust the two `upstream` addresses, `server_name`, and the portal origin in the `map`.
+2. Adjust `resolver` and the two upstream addresses (`$adminhub_internal`, `$orders_backend`),
+   `server_name`, and the portal origin in the `map`.
 3. `nginx -t && nginx -s reload`.
 
 The backend must not be reachable except through nginx in this mode.
+
+### Try it with docker compose
+
+`deploy/docker-compose.yml` runs this exact file in the `gateway` profile: nginx on
+<http://localhost:9001> in front of a second copy of the orders backend in gateway mode.
+The service key comes from `ORDERS_SERVICE_KEY` (in `deploy/.env`, as for the `example`
+profile) through `orders-service-key.conf.template`:
+
+```sh
+docker compose -f deploy/docker-compose.yml --profile gateway up -d orders-gateway
+curl -H "Authorization: Bearer $TOKEN" http://localhost:9001/admin/orders
+```
+
+`scripts/e2e.sh` checks the same allow/deny answers through this gateway in CI.
 ## Traefik and Caddy
 
 AdminHub also reads `X-Forwarded-Method` / `X-Forwarded-Uri` (what Traefik and Caddy
