@@ -109,7 +109,7 @@ export default defineApp({
 
 ### 框架适配包
 
-React 和 Vue 有官方适配包，生成 `mount` / `unmount`，并把 `ctx` 包装成各框架习惯的写法：
+适配包生成 `mount` / `unmount`，并把 `ctx` 包装成各框架习惯的写法。1.0 只提供 React 适配包；Vue 适配包 `@adminhub/shell-vue` 计划在 1.x 提供，下面的 Vue 写法是预期形态，以发布时为准：
 
 ```tsx
 // React：@adminhub/shell-react，提供 useShell()、usePermission()、<Can>
@@ -121,7 +121,7 @@ export default defineApp({ code: 'orders', name: '订单系统', pages, ...react
 ```
 
 ```ts
-// Vue：@adminhub/shell-vue，提供 useShell()、v-can 指令
+// Vue（1.x 计划）：@adminhub/shell-vue，提供 useShell()、v-can 指令
 import { defineApp } from '@adminhub/shell'
 import { vueMount } from '@adminhub/shell-vue'
 import { createRouter, createWebHistory } from 'vue-router'
@@ -133,7 +133,7 @@ export default defineApp({
 })
 ```
 
-Svelte、Angular、Solid、原生 JS 等手写 `mount` / `unmount`，大约十行，`examples/` 里各给一份。
+没有适配包的框架（1.0 里除 React 外的所有框架）手写 `mount` / `unmount`，大约十行。1.0 的 `examples/billing-vanilla` 和原生 JS 模板就是这种写法；Svelte、Angular、Solid 的示例在 1.x 补充。
 
 ### 本地独立运行
 
@@ -151,7 +151,7 @@ runStandalone(app)   // 启动和线上相同的外框（登录页、菜单、�
 
 本地开发：在 `.env.development` 里配置账号权限中心和本系统后端的地址，通常指向测试环境。`bun dev` 打开本地页面，用测试账号登录即可，不需要启动门户或其他子应用。
 
-构建要求只有两条：产出一个 ES 模块入口，分块文件按入口所在位置用相对路径加载。官方模板用 Vite（React、Vue、Svelte、原生 JS 都有模板）；用其他构建工具时，满足这两条即可。
+构建要求只有两条：产出一个 ES 模块入口，分块文件按入口所在位置用相对路径加载。官方模板用 Vite：1.0 提供 React 和原生 JS 模板，Vue、Svelte 模板在 1.x 补充；用其他构建工具时，满足这两条即可。
 
 ### 子应用模板
 
@@ -163,12 +163,12 @@ bun create adminhub orders
 
 默认模板与门户使用同一套技术栈：Vite、React 19、Chakra UI 3、react-router 7。生成后直接 `bun dev` 就能跑，`bunx adminhub publish` 就能发布，里面已经包含：
 
-- `src/app.ts`：清单和 `reactMount`，`code`、`name` 按命令参数填好。
+- `src/app.ts`：`defineApp` 和 `reactMount`，清单从 `adminhub.config.ts` 的 `app` 读取。
 - `src/main.tsx`：本地入口，调用 `runStandalone`。
-- `src/theme.ts`：引入 `@adminhub/chakra-theme`。
+- `src/App.tsx`：Chakra Provider（使用 `@adminhub/chakra-theme`）和路由，basename 取 `basePath`。
 - 一个示例列表页：表格、分页、搜索，用 `ctx.request()` 请求数据，用 `<Can>` 控制按钮显示。
 - 一个示例表单页：带校验和提交，以及无权限时的处理。
-- `adminhub.config.ts`：测试和正式环境的地址，凭据从环境变量读取。
+- `adminhub.config.ts`：清单（`code`、`name` 按命令参数填好，页面和权限）以及测试、正式环境的地址；凭据从环境变量读取。
 - `.env.development`：本地开发连测试环境。
 - 构建配置：已设好 ES 模块入口和相对路径分块。
 
@@ -197,9 +197,9 @@ bun create adminhub orders
 
 1. 打开门户，先用续期 cookie 换访问 token；换不到就进入登录页。
 2. 调用 `GET /v1/apps` 拿当前用户可见的系统，调用 `GET /v1/auth/profile` 拿权限码，渲染系统切换器和菜单。
-3. 进入 `/orders/...` 时 `import` orders 的 entry，拿到清单。当前页面没有权限，就直接显示无权限页，不挂载子应用。
-4. 调用 `mount(内容区容器, ctx)`，子应用用自己的路由（basename 为 `/orders`）接管后面的路径。
-5. 切换到 `/billing/...` 时，先调 orders 的 `unmount` 并移除它加载的样式，再加载 billing。同一时刻只挂载一个子应用。
+3. 进入 `/orders/...` 时，先按注册表里的页面清单判断：当前页面没有权限，就直接显示无权限页，不加载子应用。
+4. 有权限则加载样式文件、`import` orders 的 entry，调用 `mount(内容区容器, ctx)`，子应用用自己的路由（basename 为 `/orders`）接管后面的路径。
+5. 切换到 `/billing/...` 时，先调 orders 的 `unmount`，并停用（`disabled`）它挂载期间加到页面上的样式，再加载 billing。样式不移除，下次进入 orders 时重新启用，这样 CSS-in-JS 生成的规则也不会丢。同一时刻只挂载一个子应用。
 
 某个子应用加载失败时，只有这个系统显示错误页和重试按钮，其他系统不受影响。
 
@@ -207,7 +207,7 @@ bun create adminhub orders
 
 门户不向子应用提供 React、Vue 或任何框架，每个子应用自带自己的框架和组件库。这样子应用可以用不同框架、不同版本，门户和壳库升级也不要求子应用重新发布。代价是每个系统第一次打开时要多下载一份框架代码；文件放在按版本区分的目录里，可以长期缓存。
 
-- **样式**：门户外框在 Shadow DOM 里，不受子应用全局样式影响。子应用卸载时，壳库移除它加载的样式文件；子应用内部建议用 CSS Modules 或带前缀的类名。
+- **样式**：门户外框在 Shadow DOM 里，不受子应用全局样式影响。子应用卸载时，门户停用它加到页面上的样式（不移除，重新进入时启用）；子应用内部建议用 CSS Modules 或带前缀的类名。
 - **JS**：门户和子应用在同一个页面、同一个全局环境里，1.0 不做沙箱。子应用在 `unmount` 里清理定时器和全局监听，模板里已写好。
 - **共享依赖**：同框架子应用之间共享一份框架代码（例如用 import map），留作以后的优化，不是接入前提。
 - **老系统**：无法改造成 ES 模块入口的系统（服务端渲染页面、其他域名上的老后台），1.x 提供 iframe 模式：注册时声明 `type: iframe`，门户通过 `postMessage` 把访问 token 传给它，并校验消息来源。
@@ -256,8 +256,9 @@ bun create adminhub orders
 | `POST /v1/auth/refresh` | 壳库 | 续期 cookie | 换新的访问 token，并轮换续期凭证 |
 | `POST /v1/auth/logout` | 壳库 | 续期 cookie | 作废当前会话 |
 | `GET /v1/auth/profile` | 门户、壳库 | 访问 token | 当前用户、角色、权限码、是否超管 |
+| `POST /v1/auth/password` | 门户 | 访问 token | 修改自己的密码，并作废自己的其他会话 |
 | `GET /v1/apps` | 门户 | 访问 token | 当前用户至少有一个权限码的系统 |
-| `/v1/admins`、`/v1/admins/{id}/sessions`、`/v1/roles`、`/v1/permissions`、`/v1/apps/{code}/keys`、`/v1/audit` | 门户管理页 | 访问 token + `adminhub/*` 权限 | 管理员、会话（踢下线）、角色、权限码、密钥、审计日志 |
+| `/v1/admin/admins`、`/v1/admin/admins/{id}/sessions`、`/v1/admin/roles`、`/v1/admin/permissions`、`/v1/admin/apps`（含 `/{code}/versions`、`/{code}/keys`）、`/v1/admin/audit` | 门户管理页 | 访问 token + `adminhub/*` 权限 | 管理员、会话（踢下线）、角色、权限码、系统与版本、密钥、审计日志 |
 | `POST /v1/apps/register`、`POST /v1/apps/rollback` | 命令行工具 | 发布密钥，或访问 token + `adminhub/apps:publish` | 注册子应用新版本、回滚 |
 | `PUT /internal/v1/apps/{code}/manifest` | 命令行工具（`adminhub push`） | 服务密钥 | 推送声明文件：权限码目录和路由表 |
 | `/internal/v1/authz`（任意方法） | 网关、SDK、直接接入的后端 | 服务密钥 | 按原始方法和路径判断一次请求：通过返回 200 和管理员信息头，否则 401 或 403 |
@@ -306,7 +307,7 @@ routes:
 ### 方式一：网关转发鉴权
 
 1. 请求到达业务系统的网关，网关把原始方法、路径和 `Authorization` 转给账号权限中心的 `/internal/v1/authz?app=orders`。
-2. 账号权限中心校验 token，按路由表找出需要的权限码并判断。同一 token 的校验结果缓存 30 秒。
+2. 账号权限中心校验 token，按路由表找出需要的权限码并判断。同一 token 的校验结果在账号权限中心缓存 20 秒。
 3. 通过返回 200 和管理员信息头；未登录返回 401，无权限返回 403，网关把拒绝结果直接返回给浏览器。
 4. 网关把管理员信息头加到请求上，转给业务后端。
 
@@ -342,7 +343,7 @@ location = /_adminhub_authz {
 }
 ```
 
-Traefik `ForwardAuth`、Caddy `forward_auth`、Envoy `ext_authz`、ingress-nginx 的 `auth-url` 注解都是同一个模式，`examples/` 里各给一份配置。
+Traefik `forwardAuth`、Caddy `forward_auth`、Envoy `ext_authz`、ingress-nginx 的 `auth-url` 注解都是同一个模式。1.0 的 `examples/nginx/` 提供完整的 Nginx 配置，并在说明里写明 Traefik 和 Caddy 的配置要点；Traefik、Caddy、Envoy、ingress-nginx 的完整示例配置在 1.x 补充。
 
 安全前提，必须满足：
 
@@ -352,7 +353,7 @@ Traefik `ForwardAuth`、Caddy `forward_auth`、Envoy `ext_authz`、ingress-nginx
 
 ### 方式二：官方 SDK
 
-SDK 很薄：中间件调用同一个 `/internal/v1/authz` 接口，按 token、方法、路径缓存 30 秒，只缓存通过的结果；路由表用声明文件，不在代码里再写一份。
+SDK 很薄：中间件调用同一个 `/internal/v1/authz` 接口，按 token、方法、路径缓存 10 秒，只缓存通过的结果；路由表用声明文件，不在代码里再写一份。
 
 ```go
 hub := adminhub.New(adminhub.Config{
@@ -379,7 +380,7 @@ if !adminhub.Can(ctx, "refund:approve") { /* 细粒度判断 */ }
 
 1. 部署时用 `adminhub push` 推送声明文件，这一步与语言无关。
 2. 每个管理接口请求，把原始方法、路径和 `Authorization` 发给 `/internal/v1/authz?app=<code>`，带上服务密钥。
-3. 返回 200 才放行，并从返回头读取管理员信息；其他情况一律拒绝，包括超时和网络错误。结果可缓存 30 秒，只缓存 200。
+3. 返回 200 才放行，并从返回头读取管理员信息；其他情况一律拒绝，包括超时和网络错误。结果可以缓存，只缓存 200，时间不超过 10 秒（账号权限中心本身缓存 20 秒，合计仍在 30 秒内）。
 
 ### 没有采用的方式
 
@@ -407,8 +408,8 @@ if !adminhub.Can(ctx, "refund:approve") { /* 细粒度判断 */ }
 ### 立即失效
 
 - 每次 `authz` 和 `introspect` 都检查会话是否作废、账号是否停用，而不只是验签。
-- 退出、停用账号、修改密码、管理员在管理页踢下线，都会作废对应会话。由于校验结果缓存 30 秒，所有系统最晚 30 秒后拒绝。
-- 修改角色或权限同样最晚 30 秒在所有系统生效，不需要重新登录。
+- 退出、停用账号、修改密码、管理员在管理页踢下线，都会作废对应会话。所有系统最晚 30 秒后拒绝：账号权限中心对 token 校验结果最多缓存 20 秒，SDK 对放行结果最多再缓存 10 秒。网关模式每个请求都调 `authz`，网关不缓存时最晚 20 秒；网关如果自己缓存鉴权结果，时间不要超过 10 秒。
+- 修改角色或权限同样最晚 30 秒在所有系统生效（网关模式和 SDK 模式相同），不需要重新登录。
 
 ### 本地开发
 
@@ -449,7 +450,7 @@ bunx adminhub publish --env staging
 
 1. **检查**：读取门户的 `/adminhub-portal.json`，门户不支持本应用的接入协议版本就停止发布。
 2. **打包**：执行项目的构建命令（默认 `bun run build`），生成入口 `index.js` 和分块文件。
-3. **上传**：上传到 `<根目录>/<code>/<version>/`，每次发布是新目录，不覆盖旧文件。上传方式可插拔：第一版支持 SSH 目录和 S3 兼容存储。
+3. **上传**：上传到 `<根目录>/<code>/<version>/`，每次发布是新目录，不覆盖旧文件。上传方式可插拔：第一版支持 SSH 目录、S3 兼容存储和本机目录（体验环境、CI 用）。
 4. **注册**：调用 `POST /v1/apps/register`，提交 `code`、`name`、`entry`、`version`、`protocol`、`api_base` 和页面清单。门户随即切换到新版本，用户刷新即生效。
 
 业务后端部署时用同一个工具执行 `adminhub push`，推送声明文件，见「业务后端接入」。
@@ -458,6 +459,7 @@ bunx adminhub publish --env staging
 
 ```ts
 export default {
+  app: { code: 'orders', name: '订单系统', pages: [ /* 同清单 */ ] },   // 清单只写一次，子应用和发布命令共用
   environments: {
     staging: {
       server: 'https://admin-staging.example.com/api',
@@ -467,7 +469,7 @@ export default {
     production: {
       server: 'https://admin.example.com/api',
       apiBase: 'https://orders-api.example.com',
-      upload: { type: 's3', bucket: 'admin-apps', prefix: 'apps' },
+      upload: { type: 's3', bucket: 'admin-apps', prefix: 'apps', region: 'us-east-1' },   // endpoint 可选，用于 S3 兼容存储
     },
   },
 }
@@ -496,7 +498,9 @@ CI 里用本系统的发布密钥（在门户的系统管理页生成，只能�
 
 ### 快速体验
 
-`docker compose up` 启动 PostgreSQL、`adminhub-server`、门户、一个示例子应用和一个示例 Go 业务后端。超级管理员由 `adminhub-server init-admin` 命令创建，密码只在命令输出里显示一次。
+`docker compose up` 启动 PostgreSQL、`adminhub-server` 和门户（同一个 nginx 还托管 `/apps/` 下的子应用文件）；示例 Go 业务后端用 `--profile example` 按需启动。超级管理员由 `adminhub-server init-admin` 命令创建，密码只在命令输出里显示一次。
+
+README 的快速上手据此分几步：在门户里创建 `orders`、`billing` 两个系统并生成密钥，用 `adminhub push` 推送声明文件，用 `adminhub publish --env local` 发布两个示例子应用，再启动示例后端。之后可以用模板新建自己的子应用，加一个指向体验环境的 `local` 环境，发布到同一个门户。
 
 ### 生产部署
 
@@ -509,7 +513,7 @@ CI 里用本系统的发布密钥（在门户的系统管理页生成，只能�
 
 账号权限中心在每个管理请求的路径上，它的可用性就是整个后台的可用性。
 
-- **多实例**：`adminhub-server` 不在本机保存状态，生产至少部署两个实例。会话和数据在 PostgreSQL；鉴权结果在各实例内存里缓存 30 秒，所以撤销最晚 30 秒生效，不依赖 Redis。
+- **多实例**：`adminhub-server` 不在本机保存状态，生产至少部署两个实例。会话和数据在 PostgreSQL；token 校验结果在各实例内存里缓存 20 秒，加上 SDK 最多 10 秒的放行缓存，撤销最晚 30 秒生效，不依赖 Redis。
 - **签名密钥轮换**：支持多把签名密钥同时存在，按 `kid` 区分。新 token 用新密钥签，旧密钥保留到旧 token 全部过期后删除。
 - **数据库升级**：迁移只做向前兼容的变更，滚动升级期间新旧实例可以同时运行。
 
@@ -518,7 +522,7 @@ CI 里用本系统的发布密钥（在门户的系统管理页生成，只能�
 | 故障 | 表现 |
 | --- | --- |
 | 账号权限中心全部不可用 | 新登录失败；缓存未命中的管理请求一律拒绝（不放行）；已打开的页面显示错误提示。业务系统面向用户的前台不受影响 |
-| 数据库不可用 | 同上；30 秒内已缓存的请求仍可用 |
+| 数据库不可用 | 同上；缓存还有效的请求（账号权限中心 20 秒内、SDK 10 秒内）仍可用 |
 | 某个子应用的文件丢失或报错 | 只有这个系统显示错误页，其他系统正常；在门户回滚到上一版本即可 |
 | 某个业务后端不可用 | 只影响这个系统的页面 |
 
@@ -551,14 +555,14 @@ CI 里用本系统的发布密钥（在门户的系统管理页生成，只能�
 | --- | --- |
 | 许可证 | Apache-2.0（带专利授权，企业使用更放心），待定 |
 | 去业务化 | 代码、默认配置、示例里只用 `example.com` 和通用示例系统；名称、Logo、主题色、默认语言都可配置 |
-| 可插拔 | 存储 1.0 只做 PostgreSQL；文件上传支持 SSH 目录和 S3 兼容存储；登录 1.0 只做账号密码，留 OIDC 扩展点 |
+| 可插拔 | 存储 1.0 只做 PostgreSQL；文件上传支持 SSH 目录、S3 兼容存储和本机目录；登录 1.0 只做账号密码，留 OIDC 扩展点 |
 | 前端不限框架 | 壳库不依赖任何前端框架；门户用 React + Chakra UI 3，只是门户自己的实现，子应用不受限制。1.0 的 `examples/` 提供 React 和原生 JS 子应用，CI 里把它们挂进同一个门户一起跑通 |
 | 后端接入 | 1.0 提供 Go SDK 和 Nginx 网关转发鉴权示例，并在 CI 里跑通；`authz` 是普通 HTTP 接口，其他语言照接口文档也能接入 |
 | 多语言文案 | 门户和壳库自带英文和中文，文案可覆盖；文档中英文各一份 |
 | 接口约定 | 账号权限中心接口用 OpenAPI 描述，声明文件和子应用清单用 JSON Schema 描述；路径带 `/v1`，破坏性改动只在大版本出现 |
 | 版本发布 | npm 包、服务端、命令行工具和 SDK 都按语义化版本发布，CHANGELOG 记录每个版本 |
-| 上手 | README 里五分钟上手：`docker compose up` 后用模板建一个子应用并发布到门户 |
-| 安全 | 提供 SECURITY.md 和漏洞报告渠道；「账号权限中心」里的安全默认值和「网关转发鉴权」的安全前提写进文档首页 |
+| 上手 | README 里的快速上手：`docker compose up` 后发布两个示例子应用、启动示例后端；再用模板新建一个子应用并发布到同一个门户 |
+| 安全 | 提供 SECURITY.md 和漏洞报告渠道；README 的「安全模型」一节写明子应用之间没有 JS 沙箱、安全默认值、网关转发鉴权的安全前提和三个等同超管的权限 |
 | 质量 | GitHub Actions 跑测试和构建；官方 SDK 必须通过 `conformance/` 一致性测试；账号权限中心的每条拒绝规则都有测试 |
 | 社区 | CONTRIBUTING.md、issue 和 PR 模板、行为准则；社区贡献新语言 SDK 按一致性测试验收，新框架适配包按示例子应用跑通验收 |
 
@@ -581,10 +585,10 @@ CI 里用本系统的发布密钥（在门户的系统管理页生成，只能�
 1. **1.0 稳定版（一次到位）**
     - 账号权限中心：登录、会话与续期、管理员、角色、权限码、路由表、系统注册与版本、服务密钥与发布密钥、`authz` 与 `introspect` 内部接口、审计、健康检查与指标。
     - 前端：壳库（与框架无关）、React 适配包、Chakra 主题包、门户（React + Chakra UI 3）、子应用模板（React + Chakra UI 3，另有原生 JS 模板，用来证明接入协议不依赖框架）。
-    - 后端：Go SDK、一致性测试（先只跑 Go）、Nginx 网关转发鉴权示例。
-    - 命令行工具：`publish`、`rollback`、`push`；上传支持 SSH 目录和 S3 兼容存储。
+    - 后端：Go SDK、一致性测试（先只跑 Go）、Nginx 网关转发鉴权示例（附 Traefik、Caddy 配置要点）。
+    - 命令行工具：`publish`、`rollback`、`versions`、`push`；上传支持 SSH 目录、S3 兼容存储和本机目录。
     - 部署：docker compose 体验环境、生产部署文档。
     - 冻结：账号权限中心接口 `/v1`、声明文件格式、网关请求头、子应用接入协议（清单与 `ctx`）。
     - 验收：一个真实的管理后台前端作为子应用、一个真实的 Go 后端用 Go SDK 接入，在测试环境跑通登录、菜单、接口权限拦截、发布与回滚；用模板新建的子应用和原生 JS 子应用在同一个门户里切换使用；Go SDK 通过一致性测试；达到「可用性与运维」里的性能目标。
 2. **1.x 按需增加（都是兼容改动，不影响已接入的系统）**
-    - Vue 等框架的适配包和模板；Node/TS、Java、Python 官方 SDK；Traefik、Caddy、Envoy、ingress-nginx 示例；老系统 iframe 接入；OIDC 登录；同框架子应用共享依赖。
+    - Vue 等框架的适配包，Vue、Svelte 等模板，Svelte、Angular、Solid 示例子应用；Node/TS、Java、Python 官方 SDK；Traefik、Caddy、Envoy、ingress-nginx 完整示例配置；老系统 iframe 接入；OIDC 登录；同框架子应用共享依赖。

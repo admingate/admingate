@@ -43,9 +43,13 @@ Read this before deploying.
 - **Internal port.** `/internal/*` and `/metrics` listen on a separate port that must not
   be reachable from the internet.
 - **Secrets.** Passwords are argon2id hashes; refresh credentials, service keys and
-  publish keys are stored as SHA-256 hashes and shown once. Revocation (logout, disabled
-  account, password change, kicked session, permission change) reaches every system
-  within 30 seconds.
+  publish keys are stored as SHA-256 hashes and shown once.
+- **Revocation latency.** Revocation (logout, disabled account, password change, kicked
+  session, role or permission change) reaches every system within 30 seconds, in gateway
+  mode and SDK mode alike: the server caches a token's validation result for up to 20 s,
+  and the Go SDK caches allow decisions for up to 10 s on top of that. A gateway that calls
+  `/internal/v1/authz` on every request sees only the 20 s server cache; if your gateway
+  or your own integration caches authz answers, keep that cache at 10 s or less.
 - **Login protection.** argon2id with at most 4 concurrent hashes per instance; per-IP and
   per-username rate limits; 10 consecutive wrong passwords (login or password change)
   lock the account for 15 minutes. Usernames are case-insensitive. Behind a proxy, set
