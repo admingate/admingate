@@ -28,6 +28,9 @@ func publish(c *config, env environment, skipBuild bool, outDir string) error {
 		}
 		portal = u.Scheme + "://" + u.Host
 	}
+	if err := secureURL("portal", portal); err != nil {
+		return err
+	}
 	var info struct{ Protocols []int }
 	if err := callJSON("GET", portal+"/adminhub-portal.json", nil, nil, &info); err != nil {
 		return fmt.Errorf("checking the portal (set portal: in the environment if it is not at the server's origin): %w", err)
@@ -92,13 +95,28 @@ func publish(c *config, env environment, skipBuild bool, outDir string) error {
 		Pruned []string
 	}
 	if err := callJSON("POST", env.Server+"/v1/apps/register", auth, reg, &res); err != nil {
-		// 409: that version is already registered, so the files we uploaded belong to it; keep them.
-		if he := (*httpError)(nil); !errors.As(err, &he) || he.status != http.StatusConflict {
+		he := (*httpError)(nil)
+		switch {
+		case errors.As(err, &he) && he.status/100 == 4 && he.status != http.StatusConflict:
+			// Explicitly rejected: nothing points at the files, remove them so a retry can upload again.
 			if rerr := up.remove(dst); rerr != nil {
 				fmt.Fprintf(os.Stderr, "warning: could not delete uploaded files of %s: %v\n", dst, rerr)
 			}
+			return fmt.Errorf("registering %s %s: %w", code, ver, err)
+		case errors.As(err, &he) && he.status == http.StatusConflict:
+			// That version is already registered, so the files belong to it; keep them.
+			return fmt.Errorf("registering %s %s: %w", code, ver, err)
 		}
-		return fmt.Errorf("registering %s %s: %w", code, ver, err)
+		// Network error or 5xx: the register may have committed with the response lost.
+		// Never delete files a live version may use; ask the server what it has.
+		items, lerr := listVersions(c, env, auth)
+		if lerr != nil || !slices.ContainsFunc(items, func(v versionItem) bool { return v.Version == ver }) {
+			return fmt.Errorf("registering %s %s: %w\nThe uploaded files were left in place at %s. Run `adminhub versions --env <env>`: "+
+				"if %s is listed, the publish succeeded; if not, delete %s from the upload target and publish again", code, ver, err, dst, ver, dst)
+		}
+		fmt.Fprintf(os.Stderr, "warning: the register response was lost (%v), but the server lists %s; files of pruned versions (if any) were not deleted\n", err, ver)
+		fmt.Printf("Published %s %s\n", code, ver)
+		return nil
 	}
 	for _, v := range res.Pruned {
 		if !versionRe.MatchString(v) { // never build a delete path from an unexpected value
@@ -128,25 +146,31 @@ func rollback(c *config, env environment, ver string) error {
 	return nil
 }
 
+type versionItem struct {
+	Version     string `json:"version"`
+	PublishedBy string `json:"published_by"`
+	CreatedAt   string `json:"created_at"`
+	Current     bool   `json:"current"`
+}
+
+func listVersions(c *config, env environment, auth http.Header) ([]versionItem, error) {
+	var res struct{ Items []versionItem }
+	err := callJSON("GET", env.Server+"/v1/admin/apps/"+c.App.Code+"/versions", auth, nil, &res)
+	return res.Items, err
+}
+
 func versions(c *config, env environment) error {
 	auth, err := credentials(env.Server)
 	if err != nil {
 		return err
 	}
-	var raw struct {
-		Items []struct {
-			Version     string `json:"version"`
-			PublishedBy string `json:"published_by"`
-			CreatedAt   string `json:"created_at"`
-			Current     bool   `json:"current"`
-		} `json:"items"`
-	}
-	if err := callJSON("GET", env.Server+"/v1/admin/apps/"+c.App.Code+"/versions", auth, nil, &raw); err != nil {
+	items, err := listVersions(c, env, auth)
+	if err != nil {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "VERSION\tCURRENT\tPUBLISHED BY\tCREATED AT")
-	for _, v := range raw.Items {
+	for _, v := range items {
 		cur := ""
 		if v.Current {
 			cur = "*"

@@ -166,7 +166,7 @@ func TestDirUpload(t *testing.T) {
 // A fake ssh that runs the remote script locally exercises the whole ssh/tar path.
 func TestSSHUpload(t *testing.T) {
 	bin := t.TempDir()
-	writeFiles(t, bin, map[string]string{"ssh": "#!/bin/sh\n[ \"$1\" = static-host ] || exit 255\nexec sh -c \"$2\"\n"})
+	writeFiles(t, bin, map[string]string{"ssh": "#!/bin/sh\n[ \"$1\" = -- ] && [ \"$2\" = static-host ] || exit 255\nexec sh -c \"$3\"\n"})
 	os.Chmod(filepath.Join(bin, "ssh"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := filepath.Join(t.TempDir(), "it's apps") // quoting
@@ -342,7 +342,7 @@ func TestPush(t *testing.T) {
 
 func TestPublishEndToEnd(t *testing.T) {
 	var reg map[string]any
-	registerStatus, protocols := 200, "[1]"
+	registerStatus, protocols, listed := 200, "[1]", false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/adminhub-portal.json":
@@ -353,12 +353,23 @@ func TestPublishEndToEnd(t *testing.T) {
 				return
 			}
 			json.NewDecoder(r.Body).Decode(&reg)
+			if registerStatus == 0 { // response lost: drop the connection
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				conn.Close()
+				return
+			}
 			w.WriteHeader(registerStatus)
 			if registerStatus != 200 {
 				w.Write([]byte(`{"error":"bad_request","message":"nope"}`))
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"app": map[string]any{"entry": reg["entry"]}, "pruned": []string{"0.9.0", "../../etc"}})
+		case "/api/v1/admin/apps/orders/versions":
+			items := []map[string]any{{"version": "0.9.0"}}
+			if listed {
+				items = append(items, map[string]any{"version": reg["version"], "current": true})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"items": items})
 		default:
 			w.WriteHeader(404)
 		}
@@ -407,6 +418,34 @@ func TestPublishEndToEnd(t *testing.T) {
 		t.Fatalf("upload not cleaned after failed register: %v", entries)
 	}
 
+	// 5xx / lost response: never delete (the register may have committed); ask the server.
+	uploaded := func() bool {
+		v, _ := reg["version"].(string)
+		_, err := os.Stat(filepath.Join(root, "orders", v, "index.js"))
+		return err == nil
+	}
+	for _, tc := range []struct {
+		status  int
+		listed  bool
+		wantErr string
+	}{
+		{502, false, "left in place"},
+		{0, false, "left in place"},
+		{502, true, ""},
+		{0, true, ""},
+	} {
+		os.RemoveAll(filepath.Join(root, "orders"))
+		registerStatus, listed = tc.status, tc.listed
+		err := run([]string{"publish", "--env", "staging", "--config", cfg, "--skip-build"})
+		if (tc.wantErr == "" && err != nil) || (tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr))) {
+			t.Fatalf("register %d listed=%v: got %v", tc.status, tc.listed, err)
+		}
+		if !uploaded() {
+			t.Fatalf("register %d listed=%v: uploaded files were deleted", tc.status, tc.listed)
+		}
+	}
+	registerStatus = 200
+
 	protocols = "[2]"
 	if err := run([]string{"publish", "--env", "staging", "--config", cfg, "--skip-build"}); err == nil || !strings.Contains(err.Error(), "needs protocol 1") {
 		t.Fatalf("unsupported portal: %v", err)
@@ -417,4 +456,35 @@ func TestPublishEndToEnd(t *testing.T) {
 	if err := run([]string{"rollback", "--env", "staging", "--config", cfg}); err == nil || !strings.Contains(err.Error(), "wrong number of arguments") {
 		t.Fatalf("rollback without version: %v", err)
 	}
+}
+
+func TestSecureURLAndSSHHost(t *testing.T) {
+	for u, ok := range map[string]bool{
+		"https://admin.example.com/api": true,
+		"http://localhost:8080/api":     true,
+		"http://127.0.0.1:8080":         true,
+		"http://[::1]:8080":             true,
+		"http://admin.example.com/api":  false,
+		"http://localhost.evil.com":     false,
+		"ftp://localhost":               false,
+		"admin.example.com":             false,
+	} {
+		if err := secureURL("server", u); (err == nil) != ok {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	err := run([]string{"versions", "--env", "staging", "--config", writeConfig(t, "http://admin.example.com/api")})
+	if err == nil || !strings.Contains(err.Error(), "must use https") {
+		t.Fatalf("plain http server: %v", err)
+	}
+	if _, err := newUploader(uploadConfig{Type: "ssh", Host: "-oProxyCommand=touch /tmp/x", Dir: "/srv"}, ""); err == nil {
+		t.Fatal("ssh host starting with '-' must be rejected")
+	}
+}
+
+func writeConfig(t *testing.T, server string) string {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"adminhub.config.ts": `export default { app: { code: 'orders', name: 'Orders', pages: [] },
+  environments: { staging: { server: '` + server + `', upload: { type: 'dir', dir: 'srv' } } } }`})
+	return filepath.Join(dir, "adminhub.config.ts")
 }
