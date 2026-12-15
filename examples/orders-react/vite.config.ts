@@ -1,3 +1,4 @@
+import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 // AdminHub sub-app build (protocol 1): one ES module entry `index.js` whose default export is the app,
@@ -5,6 +6,7 @@ import { defineConfig } from 'vite'
 // index.html is only used by `bun run dev` (standalone mode).
 export default defineConfig({
   base: './',
+  plugins: [react()], // Fast Refresh in `bun run dev`
   build: {
     manifest: true,
     rollupOptions: {
