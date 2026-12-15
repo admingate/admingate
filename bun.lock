@@ -99,8 +99,15 @@
       "name": "@adminhub/shell",
       "version": "0.1.0",
       "devDependencies": {
+        "@adminhub/portal": "workspace:*",
         "typescript": "^5.9.3",
       },
+      "peerDependencies": {
+        "@adminhub/portal": "*",
+      },
+      "optionalPeers": [
+        "@adminhub/portal",
+      ],
     },
     "packages/shell-react": {
       "name": "@adminhub/shell-react",
