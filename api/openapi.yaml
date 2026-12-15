@@ -82,12 +82,16 @@ components:
       properties:
         error:
           type: string
-          description: bad_request, unsupported_protocol, unauthenticated, forbidden, not_found, conflict, account_locked, rate_limited, invalid_service_key, internal
+          description: |
+            Common: bad_request, unauthenticated, forbidden, not_found, conflict, account_locked, rate_limited, internal.
+            Specific (user-fixable, docs/spec.md §6): invalid_app_code (400), invalid_username (400), username_taken (409),
+            password_too_short (400), wrong_password (400), unsupported_protocol (400). Internal port: invalid_service_key (500),
+            route_not_declared (403). Clients must treat unknown codes generically; `message` is English, for logs and CLIs.
         message: { type: string }
     AppCode:
       type: string
       pattern: "^[a-z][a-z0-9-]{1,31}$"
-      description: Reserved — adminhub, api, apps, assets.
+      description: Reserved — adminhub, api, apps, assets, login (portal routes and static paths).
     FullCode:
       type: string
       pattern: "^[a-z][a-z0-9-]{1,31}/[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$"
@@ -388,7 +392,9 @@ paths:
     post:
       tags: [auth]
       summary: Change own password; revokes the admin's other sessions
-      description: 5 attempts / minute / admin. A wrong old_password counts toward the login lockout (423 once locked).
+      description: |
+        5 attempts / minute / admin. A wrong old_password is 400 `wrong_password` and counts toward the login lockout
+        (423 `account_locked` once locked). A new_password under 10 characters is 400 `password_too_short`.
       security: [{ jwt: [] }]
       requestBody:
         required: true
@@ -427,7 +433,7 @@ paths:
       tags: [apps]
       summary: Register a new version (creates the app if missing, JWT only) and prune old versions
       security: [{ publishKey: [] }, { jwt: [] }]
-      description: JWT requires `adminhub/apps:publish`.
+      description: JWT requires `adminhub/apps:publish`. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
       requestBody:
         required: true
         content:
@@ -492,6 +498,7 @@ paths:
     post:
       tags: [admin]
       summary: Create an app (requires adminhub/apps:write)
+      description: 400 `invalid_app_code` for a code not matching the pattern or reserved; 409 `conflict` if it exists.
       security: [{ jwt: [] }]
       requestBody:
         required: true
@@ -625,7 +632,9 @@ paths:
     post:
       tags: [admin]
       summary: Create an admin (requires adminhub/admins:write; is_super only by a super admin)
-      description: Username is stored lower-case. A non-super admin may only assign roles whose permissions ⊆ their own (else 403).
+      description: |
+        Username is stored lower-case. A non-super admin may only assign roles whose permissions ⊆ their own (else 403).
+        Errors: 400 `invalid_username`, 400 `password_too_short`, 409 `username_taken` (case-insensitive).
       security: [{ jwt: [] }]
       requestBody:
         required: true
@@ -834,10 +843,14 @@ paths:
                   next_before_id: { type: [integer, "null"] }
 
   /internal/v1/authz:
-    get:
+    # Every method is accepted with the same contract (gateways forward the original method, or call with
+    # their own); the operation is shared through a YAML anchor.
+    get: &authz
       tags: [internal]
       summary: Gateway authorization decision (§6.3); any HTTP method is accepted
       description: |
+        Accepts GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS with the same behaviour. The original method comes from
+        X-Original-Method / X-Forwarded-Method, else the authz request's own method (an OPTIONS original method → 200, no admin).
         400 when the original URI is missing, or when X-Original-* and X-Forwarded-Method/Uri headers are both present.
         Paths with encoded %2f/%2e/%5c, ';', '\', or dot segments / '//' are route_not_declared.
         Unknown or revoked service keys are cached for 30 s.
@@ -865,6 +878,12 @@ paths:
         "401": { description: unauthenticated, content: { application/json: { schema: { $ref: "#/components/schemas/AuthzResponse" } } } }
         "403": { description: forbidden or route_not_declared, content: { application/json: { schema: { $ref: "#/components/schemas/AuthzResponse" } } } }
         "500": { description: invalid_service_key or internal, content: { application/json: { schema: { $ref: "#/components/schemas/AuthzResponse" } } } }
+    head: *authz
+    post: *authz
+    put: *authz
+    patch: *authz
+    delete: *authz
+    options: *authz
   /internal/v1/introspect:
     post:
       tags: [internal]
