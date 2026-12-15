@@ -90,6 +90,19 @@ func mayAssign(ctx context.Context, q dbtx, p *principal, roleIDs []int64) error
 	return nil
 }
 
+func sameIDs(a, b []int64) bool {
+	set := map[int64]bool{}
+	for _, x := range a {
+		set[x] = true
+	}
+	for _, x := range b {
+		if !set[x] {
+			return false
+		}
+	}
+	return len(set) == len(b) // b comes from the DB: no duplicates
+}
+
 func setRoles(ctx context.Context, tx pgx.Tx, adminID int64, roleIDs []int64) error {
 	if _, err := tx.Exec(ctx, "delete from admin_roles where admin_id = $1", adminID); err != nil {
 		return err
@@ -170,14 +183,6 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		badRequest(w, "password must be at least 10 characters")
 		return
 	}
-	if id == p.ID && !p.IsSuper && (req.RoleIDs != nil || req.Enabled != nil || req.IsSuper != nil || req.Password != nil) {
-		writeErr(w, 403, "forbidden", "you cannot change your own roles, enabled or is_super; change your password via /v1/auth/password")
-		return
-	}
-	if req.IsSuper != nil && !p.IsSuper {
-		writeErr(w, 403, "forbidden", "only a super admin can grant or revoke is_super")
-		return
-	}
 	ctx := r.Context()
 	var hash *string
 	if req.Password != nil && !s.argon(ctx, func() { h := hashPassword(*req.Password); hash = &h }) {
@@ -189,6 +194,22 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		before, err := one[adminInfo](ctx, tx, "select "+adminCols+" from admins where id = $1 for update", id)
 		if err != nil {
 			return err
+		}
+		// A field equal to its current value is not a change (forms send every field).
+		if req.RoleIDs != nil && sameIDs(*req.RoleIDs, before.RoleIDs) {
+			req.RoleIDs = nil
+		}
+		if req.Enabled != nil && *req.Enabled == before.Enabled {
+			req.Enabled = nil
+		}
+		if req.IsSuper != nil && *req.IsSuper == before.IsSuper {
+			req.IsSuper = nil
+		}
+		if id == p.ID && !p.IsSuper && (req.RoleIDs != nil || req.Enabled != nil || req.IsSuper != nil || req.Password != nil) {
+			return errf(403, "forbidden", "you cannot change your own roles, enabled or is_super; change your password via /v1/auth/password")
+		}
+		if req.IsSuper != nil && !p.IsSuper {
+			return errf(403, "forbidden", "only a super admin can grant or revoke is_super")
 		}
 		if err := mayManage(ctx, tx, p, id); err != nil {
 			return err
@@ -408,6 +429,9 @@ func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request, p *pri
 		before, err := one[role](ctx, tx, "delete from roles where id = $1 returning "+roleCols, id)
 		if err != nil {
 			return err
+		}
+		if missing := p.lacking(before.Permissions); len(missing) > 0 { // rolls the delete back
+			return lackErr("this role grants", missing)
 		}
 		return audit(ctx, tx, p.actor(r, s), "role.deleted", "role", strconv.FormatInt(id, 10), before, nil)
 	})

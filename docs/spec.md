@@ -37,10 +37,11 @@ Names used below:
   `adminhub/keys:write`, `adminhub/audit:read`.
 - Super admins (`admins.is_super`) pass every check. Only a super admin can create/modify another super admin or grant `is_super`.
 - Delegation rules for non-super admins (super admins are unrestricted); a violation → 403 `forbidden`:
-  - create/update only roles whose permission set (before and after the change) ⊆ the actor's own effective permissions;
+  - create/update/delete only roles whose permission set (before and after the change) ⊆ the actor's own effective permissions;
   - assign (create admin / `role_ids`) only roles whose permissions ⊆ the actor's own;
   - modify, reset the password of, disable, or kick sessions of only admins whose effective permissions ⊆ the actor's own;
   - never change their own `role_ids`, `enabled`, `is_super` or password through `PATCH /v1/admin/admins/{id}` (own password: `POST /v1/auth/password`).
+  - a PATCH field equal to its current value (`role_ids` compared as a set) is not a change and is not checked.
 - `adminhub/apps:write`, `adminhub/keys:write` and `adminhub/apps:publish` are effectively super-admin level (published JavaScript runs in the portal origin; `api_base` receives users' tokens).
 
 ## 3. Tokens and sessions

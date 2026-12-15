@@ -657,6 +657,7 @@ paths:
         Only a super admin may modify a super admin or set is_super. A non-super admin may only act on
         admins whose effective permissions ⊆ their own, may only assign roles whose permissions ⊆ their own,
         and may not change their own role_ids, enabled, is_super or password (else 403).
+        Fields equal to their current value (role_ids as a set) are not changes.
         Disabling or setting a password revokes all sessions; a password reset also clears the lockout.
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
@@ -774,6 +775,7 @@ paths:
     delete:
       tags: [admin]
       summary: Delete a role (requires adminhub/roles:write)
+      description: A non-super admin may only delete roles whose permissions ⊆ their own (else 403).
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
       responses:
