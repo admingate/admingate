@@ -300,7 +300,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, p *princ
 		return
 	}
 	if len(req.New) < 10 {
-		badRequest(w, "new password must be at least 10 characters")
+		writeErr(w, 400, "password_too_short", "new password must be at least 10 characters")
 		return
 	}
 	if !s.limiter.allow("pw:"+strconv.FormatInt(p.ID, 10), 5) {
@@ -331,7 +331,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, p *princ
 		} else if locked {
 			writeErr(w, 423, "account_locked", "too many failed attempts, account locked for 15 minutes")
 		} else {
-			badRequest(w, "old password is incorrect")
+			writeErr(w, 400, "wrong_password", "old password is incorrect")
 		}
 		return
 	}

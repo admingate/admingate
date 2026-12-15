@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func TestFromHeaders(t *testing.T) {
@@ -79,5 +80,12 @@ func TestCacheBounded(t *testing.T) {
 		ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/admin/x", nil))
 	if len(h.cache) != 1 {
 		t.Fatalf("cache not cleared when full: %d entries", len(h.cache))
+	}
+}
+
+// Server token cache (20 s) + this default must stay ≤ 30 s: the revocation promise of spec §3.
+func TestDefaultCacheTTL(t *testing.T) {
+	if got := New(Config{}).cfg.CacheTTL; got != 10*time.Second {
+		t.Fatalf("default CacheTTL = %v, want 10s", got)
 	}
 }

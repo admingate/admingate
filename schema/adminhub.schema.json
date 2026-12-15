@@ -10,7 +10,7 @@
     "app": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{1,31}$",
-      "not": { "enum": ["adminhub", "api", "apps", "assets"] }
+      "not": { "enum": ["adminhub", "api", "apps", "assets", "login"] }
     },
     "permissions": {
       "type": "array",

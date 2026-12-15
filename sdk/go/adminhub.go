@@ -40,7 +40,9 @@ type Config struct {
 	ServiceKey string
 	// Timeout for each call to AdminHub. Default 2s.
 	Timeout time.Duration
-	// CacheTTL is how long an allow decision is reused. Default 30s.
+	// CacheTTL is how long an allow decision is reused. Default 10s. The server caches token
+	// checks for 20 s, so a revocation (disable, kick, permission change) reaches this backend
+	// within CacheTTL + 20 s; keep the sum ≤ 30 s to honour AdminHub's 30 s promise.
 	CacheTTL time.Duration
 	// HTTPClient is optional; default is a plain *http.Client.
 	HTTPClient *http.Client
@@ -82,7 +84,7 @@ func New(cfg Config) *Hub {
 		cfg.Timeout = 2 * time.Second
 	}
 	if cfg.CacheTTL <= 0 {
-		cfg.CacheTTL = 30 * time.Second
+		cfg.CacheTTL = 10 * time.Second
 	}
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 	c := cfg.HTTPClient

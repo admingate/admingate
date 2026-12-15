@@ -123,10 +123,10 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 	req.Username = strings.ToLower(req.Username) // usernames are case-insensitive
 	switch {
 	case !usernameRe.MatchString(req.Username):
-		badRequest(w, "username must match "+usernameRe.String())
+		writeErr(w, 400, "invalid_username", "username must match "+usernameRe.String())
 		return
 	case len(req.Password) < 10:
-		badRequest(w, "password must be at least 10 characters")
+		writeErr(w, 400, "password_too_short", "password must be at least 10 characters")
 		return
 	case req.IsSuper && !p.IsSuper:
 		writeErr(w, 403, "forbidden", "only a super admin can create a super admin")
@@ -146,6 +146,9 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		var id int64
 		if err := tx.QueryRow(ctx, "insert into admins(username, name, password_hash, is_super) values ($1,$2,$3,$4) returning id",
 			req.Username, req.Name, hash, req.IsSuper).Scan(&id); err != nil {
+			if pgCode(err) == "23505" {
+				return errf(409, "username_taken", "username "+req.Username+" already exists")
+			}
 			return err
 		}
 		if err := setRoles(ctx, tx, id, req.RoleIDs); err != nil {
@@ -180,7 +183,7 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		return
 	}
 	if req.Password != nil && len(*req.Password) < 10 {
-		badRequest(w, "password must be at least 10 characters")
+		writeErr(w, 400, "password_too_short", "password must be at least 10 characters")
 		return
 	}
 	ctx := r.Context()

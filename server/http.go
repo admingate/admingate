@@ -24,7 +24,7 @@ type Server struct {
 	db         *pgxpool.Pool
 	log        *slog.Logger
 	m          *metrics
-	tokens     *cache[*principal]     // sha256(access token) -> principal, 30 s
+	tokens     *cache[*principal]     // sha256(access token) -> principal, tokenCacheTTL
 	svcKeys    *cache[keyInfo]        // sha256(service key) -> key, 30 s
 	routes     *cache[*http.ServeMux] // app code -> route table, 5 s
 	limiter    *limiter

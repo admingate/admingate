@@ -387,8 +387,8 @@ func TestProfileAndPassword(t *testing.T) {
 	pw := func(old, nw string) resp {
 		return e.pubCall("POST", "/v1/auth/password", map[string]string{"old_password": old, "new_password": nw}, bearerHdr(tokA)...)
 	}
-	expect(t, pw("wrong-password", "new-password-1"), 400, "bad_request")
-	expect(t, pw("password-alice", "short"), 400, "bad_request")
+	expect(t, pw("wrong-password", "new-password-1"), 400, "wrong_password")
+	expect(t, pw("password-alice", "short"), 400, "password_too_short")
 	expect(t, pw("password-alice", "new-password-1"), 204, "")
 	// Other session revoked, own session kept.
 	refresh := func(c *http.Cookie) resp {
@@ -480,14 +480,14 @@ func TestPasswordEndpointLimits(t *testing.T) {
 	}
 	// Wrong old passwords count toward the login lockout.
 	e.exec("update admins set failed_logins = 8 where username = 'alice'")
-	expect(t, pw("wrong-password"), 400, "bad_request")
+	expect(t, pw("wrong-password"), 400, "wrong_password")
 	expect(t, pw("wrong-password"), 423, "account_locked")
 	expect(t, pw("password-alice"), 423, "account_locked")
 	expect(t, e.pubCall("POST", "/v1/auth/login", map[string]string{"username": "alice", "password": "password-alice"}), 423, "account_locked")
 	// 5 attempts / minute / admin.
 	e.exec("update admins set locked_until = null, failed_logins = 0 where username = 'alice'")
-	expect(t, pw("wrong-password"), 400, "bad_request")
-	expect(t, pw("wrong-password"), 400, "bad_request")
+	expect(t, pw("wrong-password"), 400, "wrong_password")
+	expect(t, pw("wrong-password"), 400, "wrong_password")
 	expect(t, pw("password-alice"), 429, "rate_limited") // 6th call this minute
 }
 

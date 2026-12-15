@@ -43,8 +43,8 @@ func TestAdminsAndSessions(t *testing.T) {
 	create := func(tok string, body map[string]any) resp {
 		return e.pubCall("POST", "/v1/admin/admins", body, bearerHdr(tok)...)
 	}
-	expect(t, create(mgr, map[string]any{"username": "bad name", "name": "x", "password": "long-enough-pw"}), 400, "bad_request")
-	expect(t, create(mgr, map[string]any{"username": "carol", "name": "x", "password": "short"}), 400, "bad_request")
+	expect(t, create(mgr, map[string]any{"username": "bad name", "name": "x", "password": "long-enough-pw"}), 400, "invalid_username")
+	expect(t, create(mgr, map[string]any{"username": "carol", "name": "x", "password": "short"}), 400, "password_too_short")
 	expect(t, create(mgr, map[string]any{"username": "carol", "name": "x", "password": "long-enough-pw", "is_super": true}), 403, "forbidden")
 	expect(t, create(mgr, map[string]any{"username": "carol", "name": "x", "password": "long-enough-pw", "role_ids": []int{999}}), 400, "bad_request")
 	r = create(mgr, map[string]any{"username": "carol", "name": "Carol", "password": "carol-password", "role_ids": []any{roleID}})
@@ -53,7 +53,7 @@ func TestAdminsAndSessions(t *testing.T) {
 		t.Fatal(r.raw)
 	}
 	carolID := int64(r.body["id"].(float64))
-	expect(t, create(mgr, map[string]any{"username": "Carol", "name": "x", "password": "long-enough-pw"}), 409, "conflict") // case-insensitive
+	expect(t, create(mgr, map[string]any{"username": "Carol", "name": "x", "password": "long-enough-pw"}), 409, "username_taken") // case-insensitive
 	if r := create(mgr, map[string]any{"username": "Dave.X", "name": "D", "password": "long-enough-pw"}); r.code != 201 || r.body["username"] != "dave.x" {
 		t.Fatal("usernames are stored lower-case:", r.raw)
 	}
@@ -166,8 +166,9 @@ func TestAppsAndKeys(t *testing.T) {
 	root, _ := e.login("root")
 	call := func(method, path string, body any) resp { return e.pubCall(method, path, body, bearerHdr(root)...) }
 
-	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "api", "name": "x"}), 400, "bad_request") // reserved
-	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "Orders", "name": "x"}), 400, "bad_request")
+	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "api", "name": "x"}), 400, "invalid_app_code")   // reserved
+	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "login", "name": "x"}), 400, "invalid_app_code") // portal route /login
+	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "Orders", "name": "x"}), 400, "invalid_app_code")
 	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "orders"}), 400, "bad_request")
 	r := call("POST", "/v1/admin/apps", map[string]any{"code": "orders", "name": "Orders", "sort": 5, "api_base": "https://o.test"})
 	if r.code != 201 || r.body["entry"] != nil || r.body["enabled"] != true || r.body["sort"] != 5.0 || fmt.Sprint(r.body["styles"]) != "[]" {
@@ -230,7 +231,7 @@ func TestRegisterAndRollback(t *testing.T) {
 		expect(t, reg(pub, "orders", "1", set("styles", []string{bad})), 400, "bad_request")
 	}
 	expect(t, reg(pub, "orders", "bad version!"), 400, "bad_request")
-	expect(t, reg(pub, "assets", "1"), 400, "bad_request")
+	expect(t, reg(pub, "assets", "1"), 400, "invalid_app_code")
 	expect(t, reg(pub, "orders", "1", set("pages", []map[string]any{{"path": "x"}})), 400, "bad_request")
 	expect(t, reg("", "orders", "1"), 401, "unauthenticated")
 

@@ -17,7 +17,7 @@ var (
 	shortCodeRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$`)
 	versionRe   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 	assetRe     = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-	reserved    = map[string]bool{"adminhub": true, "api": true, "apps": true, "assets": true}
+	reserved    = map[string]bool{"adminhub": true, "api": true, "apps": true, "assets": true, "login": true}
 )
 
 func validAppCode(code string) bool { return appCodeRe.MatchString(code) && !reserved[code] }
@@ -88,7 +88,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *prin
 		return
 	}
 	if !validAppCode(req.Code) {
-		badRequest(w, "code must match "+appCodeRe.String()+" and not be reserved")
+		writeErr(w, 400, "invalid_app_code", "code must match "+appCodeRe.String()+" and not be reserved")
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {
@@ -243,7 +243,7 @@ func (q *registerReq) validate() (code, msg string) {
 	}
 	switch {
 	case !validAppCode(q.Code):
-		return "bad_request", "invalid app code"
+		return "invalid_app_code", "invalid app code"
 	case strings.TrimSpace(q.Name) == "":
 		return "bad_request", "name is required"
 	case !versionRe.MatchString(q.Version):

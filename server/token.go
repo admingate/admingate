@@ -141,8 +141,11 @@ func (p *principal) actor(r *http.Request, s *Server) actor {
 
 var errUnauthenticated = errors.New("unauthenticated")
 
+// tokenCacheTTL plus the SDK's default allow cache (10 s) keeps revocation within the promised 30 s (§3).
+const tokenCacheTTL = 20 * time.Second
+
 // authenticate validates an access token: signature, exp, session row, admin enabled.
-// Positive results are cached 30 s per token (§3, §6.3 step 5).
+// Positive results are cached tokenCacheTTL per token (§3, §6.3 step 5).
 func (s *Server) authenticate(ctx context.Context, tok string) (*principal, error) {
 	if tok == "" {
 		return nil, errUnauthenticated
@@ -183,7 +186,7 @@ func (s *Server) authenticate(ctx context.Context, tok string) (*principal, erro
 			return nil, err
 		}
 	}
-	exp := time.Now().Add(30 * time.Second)
+	exp := time.Now().Add(tokenCacheTTL)
 	if te := time.Unix(c.Exp, 0); te.Before(exp) {
 		exp = te
 	}

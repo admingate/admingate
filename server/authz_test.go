@@ -181,7 +181,7 @@ func TestDisabledAdminWithinCache(t *testing.T) {
 	}
 	expect(t, authz(), 200, "")
 	expect(t, e.pubCall("PATCH", fmt.Sprintf("/v1/admin/admins/%d", id), map[string]any{"enabled": false}, bearerHdr(root)...), 200, "")
-	expect(t, authz(), 200, "") // still cached (≤ 30 s by contract)
+	expect(t, authz(), 200, "") // still cached (≤ tokenCacheTTL = 20 s by contract)
 	e.s.tokens.clear()
 	expect(t, authz(), 401, "unauthenticated")
 	var n int
