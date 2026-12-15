@@ -1,7 +1,7 @@
 name: release
 # v1.2.3 (or v1.2.3-rc.1) -> server and CLI binaries on the GitHub release, npm packages, images.
 # sdk/go/v1.2.3 -> a GitHub release note only (Go modules are fetched straight from the tag).
-# Secrets: NPM_TOKEN (npm automation token with publish rights to the @admingate scope and create-admingate).
+# npm: trusted publishing (OIDC) — no secret; see the npm job.
 on:
   push:
     tags: ["v*", "sdk/go/v*"]
@@ -47,25 +47,21 @@ jobs:
   npm:
     needs: binaries
     runs-on: ubuntu-latest
-    env:
-      NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+    # npm trusted publishing (OIDC): each package has GitHub Actions admingate/admingate
+    # release.yml configured as a trusted publisher on npmjs.com; no token is stored.
+    permissions: { contents: read, id-token: write }
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: "24", registry-url: "https://registry.npmjs.org" }
       - run: bun install --frozen-lockfile
       - run: bun scripts/set-version.ts "${GITHUB_REF_NAME#v}"   # before the build: the portal embeds its version
       - run: bun run build
       - uses: actions/download-artifact@v4
         with: { name: cli-platforms, path: packages/cli/platforms }
       - run: chmod +x packages/cli/platforms/*/bin/*   # artifacts lose the exec bit; the tarball keeps it
-      - name: Publish (platform binaries first, so the admingate package never points at a missing package)
-        run: |
-          set -eu
-          tag=$([[ $GITHUB_REF_NAME == *-* ]] && echo next || echo latest)
-          for dir in packages/cli/platforms/* packages/cli packages/shell packages/shell-react \
-                     packages/chakra-theme apps/portal packages/create-admingate; do
-            (cd "$dir" && bun publish --access public --tag "$tag")
-          done
+      - run: scripts/publish-npm.sh
 
   images:
     if: startsWith(github.ref_name, 'v')
