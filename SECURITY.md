@@ -25,13 +25,12 @@ Read this before deploying.
   `api_base` is deliberately not checked against an allow-list: anyone who can set it can
   already publish JavaScript into the portal, so an allow-list would add nothing. The
   protection is restricting these three permissions.
-- **A registration key is super-admin level too.** It can act only on the apps it registered
-  (and register new ones), but for those it can publish JavaScript into the portal. Keep it in
-  the deploy pipeline's secret store, one per team, never in a running backend: use
-  `admingate push --service-key-file` to give the backend its own service key. If one leaks,
-  rotate it (the old secret stops working at once), revoke the service keys it issued (named
-  `auto` on each app's Keys tab; rotating does not touch them) and check the audit log and version lists
-  of its apps.
+- **Joining needs a person.** Any caller that reaches the internal port can ask to join under any
+  name; that stores a request and has no other effect. Before approving, compare the key prefix in the portal with
+  the one the deployment printed, and look at the routes open to anyone. Approving a request for an
+  app that already exists lets that backend change its permissions and routes. A service key can
+  never publish code into the portal. If one leaks, revoke it on the app's Keys tab, delete the
+  backend's key file and deploy again.
 - **An app's super admin is confined to the app.** They hold all of its permissions and manage
   its roles and members. They cannot publish, issue keys, change `api_base`, touch accounts or
   appoint super admins, because each of those would reach every user of the portal. They do
@@ -54,8 +53,8 @@ Read this before deploying.
   explicitly in the auth snippet.
 - **Internal port.** `/internal/*` and `/metrics` listen on a separate port that must not
   be reachable from the internet.
-- **Secrets.** Passwords are argon2id hashes; refresh credentials, service, publish
-  and registration keys are stored as SHA-256 hashes and shown once.
+- **Secrets.** Passwords are argon2id hashes; refresh credentials, service keys
+  and publish keys are stored as SHA-256 hashes; keys created in the portal are shown once.
 - **CLI download.** `bunx admingate` downloads the Go binary of its own version from the GitHub
   release and runs it only if its SHA-256 matches the table inside the npm package.
 - **Revocation latency.** Revocation (logout, disabled account, password change, kicked

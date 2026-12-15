@@ -12,8 +12,8 @@ language. Users get one address, one login, and the menus they are allowed to se
 - **One login, every app governs itself.** Accounts and sessions are shared. Each app declares
   its own permissions, defines its own roles and has its own super admin; the top-level super
   admin oversees them all. One small Go service decides every admin request, deny by default.
-- **New apps register themselves.** The first deploy with a registration key creates the app
-  and the portal takes it over. No portal redeploy, no reverse-proxy change, no CDN.
+- **New apps register themselves.** A backend asks to join on its first deploy; you approve
+  it with one click in the portal. No keys to hand out, no portal redeploy, no CDN.
 - **Local development that looks like production.** `bun dev` runs one app inside the
   real portal frame, logged in against your staging server.
 - **Light.** The server depends on PostgreSQL's driver and `x/crypto` only; the Go SDK and
@@ -46,19 +46,15 @@ Open <http://localhost:8000> and sign in with the printed password.
 
 Publish the two example apps:
 
-1. In the portal, **Admin → Registration keys → New key** (shown once). In a real setup each
-   team's CI holds one.
+1. Push their permissions and routes (normally done when a backend deploys):
    ```bash
-   export ADMINGATE_REGISTER_KEY=<the key>
    go build -o bin/admingate ./cli
-   ```
-2. Push their permissions and routes (normally done when a backend deploys). This creates both
-   apps, with you as their super admin, and fetches a service key for the orders backend:
-   ```bash
    ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081 --service-key-file bin/orders.key
-   ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081
+   ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081 --service-key-file bin/billing.key
    ```
-3. Publish the frontends (each one builds, uploads to `deploy/data/apps/` and registers):
+2. In the portal, open **Admin → Apps** and approve both. The key shown there must match the one
+   the command printed. You become their super admin unless you pick someone else.
+3. Publish the frontends (each one builds, uploads to `deploy/data/apps/` and registers; sign in as `admin` when asked):
    ```bash
    (cd examples/orders-react && ../../bin/admingate publish --env local)
    (cd examples/billing-vanilla && ../../bin/admingate publish --env local)
@@ -119,8 +115,8 @@ routes:
   - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
 ```
 
-Push it on deploy with `admingate push`; with a registration key, `--service-key-file` also
-hands the backend its own service key on the first deploy. Then either put the Go SDK in front of your handlers
+Push it on deploy with `admingate push --service-key-file <file>`. The first deploy
+creates the backend's service key in that file and asks to join; approve it under **Admin → Apps**. Then either put the Go SDK in front of your handlers
 
 ```go
 hub := admingate.New(admingate.Config{BaseURL: os.Getenv("ADMINGATE_URL"), AppCode: "orders",
@@ -149,7 +145,7 @@ call the same HTTP endpoint; `conformance/` describes the expected behaviour.
 - **Three permissions are super-admin level.** `admingate/apps:write`,
   `admingate/keys:write` and `admingate/apps:publish` let their holder run JavaScript in the
   portal or redirect users' tokens to another server. Grant them only to fully trusted
-  people. The same goes for holding a registration key.
+  people.
 
 Details and the vulnerability reporting process: [SECURITY.md](SECURITY.md).
 

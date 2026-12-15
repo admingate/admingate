@@ -6,7 +6,7 @@
 
 - **微前端，不绑框架**：子应用就是一个导出 `defineApp({ code, name, pages, mount, unmount })` 的 ES 模块，React、Vue、Svelte、原生 JS 都行；每个子应用自带框架，可以各自升级。
 - **一次登录，每个系统自己管权限**：账号和会话共用。每个系统声明自己的权限码、定义自己的角色、有自己的超级管理员；顶层超级管理员统管全部。每个管理请求都由一个很小的 Go 服务统一判断，未登记的接口一律拒绝。
-- **新系统自动注册**：用注册密钥首次部署时自动创建系统，由门户接管；不用重新部署门户、不改反向代理、不需要 CDN。
+- **新系统自动注册**：后端首次部署时自动提交注册，在门户里点一次接管即可；不用发密钥、不用重新部署门户、不改反向代理、不需要 CDN。
 - **本地开发和线上一致**：`bun dev` 把单个子应用跑在真实的门户外框里，用测试环境的账号登录。
 - **轻量**：服务端只依赖 PostgreSQL 驱动和 `x/crypto`；Go SDK 和壳库没有任何第三方依赖。
 
@@ -37,17 +37,14 @@ docker compose -f deploy/docker-compose.yml exec server /admingate-server init-a
 
 发布两个示例系统：
 
-1. 在门户「管理 → 注册密钥 → 新建密钥」创建一把（只显示一次）。实际使用时由每个团队的 CI 各持一把。
+1. 推送权限码和路由表（正常情况下由后端部署时执行）：
    ```bash
-   export ADMINGATE_REGISTER_KEY=<这把密钥>
    go build -o bin/admingate ./cli
-   ```
-2. 推送权限码和路由表（正常情况下由后端部署时执行）。这一步会自动创建两个系统，由你担任超级管理员，并给订单后端领一把服务密钥：
-   ```bash
    ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081 --service-key-file bin/orders.key
-   ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081
+   ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081 --service-key-file bin/billing.key
    ```
-3. 发布前端（构建、上传到 `deploy/data/apps/`、注册）：
+2. 在门户打开「管理 → 应用」，接管这两个系统。页面上的密钥开头要和命令打印的一致。不另选人时，由你担任它们的超级管理员。
+3. 发布前端（构建、上传到 `deploy/data/apps/`、注册；按提示用 `admin` 登录）：
    ```bash
    (cd examples/orders-react && ../../bin/admingate publish --env local)
    (cd examples/billing-vanilla && ../../bin/admingate publish --env local)
@@ -89,7 +86,7 @@ routes:
   - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
 ```
 
-部署时用 `admingate push` 推送；用注册密钥时，加 `--service-key-file` 还会在首次部署时给后端领一把它自己的服务密钥。然后在 Go 后端里挂 SDK 中间件：
+部署时用 `admingate push --service-key-file <文件>` 推送。首次部署会在这个文件里生成后端的服务密钥并提交注册，到「管理 → 应用」接管即可。然后在 Go 后端里挂 SDK 中间件：
 
 ```go
 hub := admingate.New(admingate.Config{BaseURL: os.Getenv("ADMINGATE_URL"), AppCode: "orders",
@@ -101,10 +98,10 @@ mux.Handle("/admin/", hub.Middleware(adminHandler))
 
 ## 安全模型
 
-- **子应用之间没有 JS 沙箱**：子应用和门户在同一个页面、同一个 JS 环境里运行，能读到用户的访问 token。子应用是受信任的代码，发布子应用等同于修改门户；用注册密钥、发布密钥和 `admingate/apps:publish` 权限把关。系统超级管理员不能发布，也不能发密钥，所以管一个系统的权限不等于能控制门户。
+- **子应用之间没有 JS 沙箱**：子应用和门户在同一个页面、同一个 JS 环境里运行，能读到用户的访问 token。子应用是受信任的代码，发布子应用等同于修改门户；用发布密钥和 `admingate/apps:publish` 权限把关。系统超级管理员不能发布，也不能发密钥，所以管一个系统的权限不等于能控制门户。
 - **默认安全**：`admingate.yaml` 里没登记的路由一律拒绝；AdminGate 不可用时 SDK 和网关一律拒绝；访问 token 只放内存，续期凭证是 `HttpOnly`、`SameSite=Strict` 的 cookie；密码用 argon2id，登录限流并在连续失败后锁定；密钥只存哈希、只显示一次；撤销在 30 秒内到达所有系统。
 - **网关模式的前提**：业务后端只能经网关访问（或在代码里用 SDK 保护）。网关必须用 AdminGate 返回的值覆盖所有 `X-Admingate-*` 请求头，不能透传客户端自带的同名头。
-- **三个权限等同超级管理员**：`admingate/apps:write`、`admingate/keys:write`、`admingate/apps:publish` 的持有人能在门户里运行 JS，或把用户的 token 引到别的服务器。只授予完全可信的人；持有注册密钥也是同一级别。
+- **三个权限等同超级管理员**：`admingate/apps:write`、`admingate/keys:write`、`admingate/apps:publish` 的持有人能在门户里运行 JS，或把用户的 token 引到别的服务器。只授予完全可信的人。
 
 详细说明和漏洞报告方式见 [SECURITY.md](SECURITY.md)。
 

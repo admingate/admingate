@@ -31,17 +31,6 @@ components:
       type: http
       scheme: bearer
       description: App publish key `agp_...`, only valid for its own app.
-    registerKey:
-      type: http
-      scheme: bearer
-      description: |
-        Registration key `agr_...` (§2.2): registers new apps and acts on the apps it registered; any other app → 403.
-        Unknown or revoked → 401.
-    registerKeyInternal:
-      type: apiKey
-      in: header
-      name: X-Admingate-Service-Key
-      description: The same registration key on the internal port. Never accepted by authz/introspect.
     refreshCookie:
       type: apiKey
       in: cookie
@@ -273,27 +262,22 @@ components:
         is_app_super: { type: boolean, description: Super admin of this app }
         role_ids: { type: array, items: { type: integer }, description: Roles of this app }
         via_top: { type: boolean, description: A top-level role also grants permissions of this app }
-    RegisterKey:
+    Registration:
       type: object
-      required: [id, name, owner_id, owner, key_prefix, apps, created_by, created_at, last_used_at, revoked_at]
+      description: A backend that asked to join on deploy and waits for approval (§2.2).
+      required: [id, app_code, name, key_prefix, app_exists, permissions, routes, public, ip, created_at, updated_at]
       properties:
         id: { type: integer }
+        app_code: { type: string }
         name: { type: string }
-        owner_id: { type: integer, description: Super admin of the apps this key registers }
-        owner: { type: string, description: Username of the owner }
-        key_prefix: { type: string, description: First 12 characters of the secret }
-        apps: { type: array, items: { type: string }, description: Codes of the apps it registered }
-        created_by: { type: string }
+        key_prefix: { type: string, description: First 12 characters of its service key; the CLI prints the same }
+        app_exists: { type: boolean, description: Approving adds the key to this app instead of creating it }
+        permissions: { type: array, items: { $ref: "#/components/schemas/ShortCode" } }
+        routes: { type: array, items: { type: string }, description: 'Declared routes, e.g. "GET /admin/orders"' }
+        public: { type: array, items: { type: string }, description: The routes anyone may call }
+        ip: { type: string }
         created_at: { $ref: "#/components/schemas/Time" }
-        last_used_at: { type: [string, "null"], format: date-time }
-        revoked_at: { type: [string, "null"], format: date-time }
-    RegisterKeySecret:
-      allOf:
-        - $ref: "#/components/schemas/RegisterKey"
-        - type: object
-          required: [secret]
-          properties:
-            secret: { type: string, description: "agr_..., returned only here" }
+        updated_at: { $ref: "#/components/schemas/Time" }
     KeySecret:
       allOf:
         - $ref: "#/components/schemas/Key"
@@ -342,7 +326,7 @@ components:
       properties:
         version: { type: integer, const: 1 }
         app: { $ref: "#/components/schemas/AppCode" }
-        name: { type: string, description: Display name when a registration key creates the app; ignored afterwards }
+        name: { type: string, description: Display name when the app joins; ignored afterwards }
         permissions:
           type: array
           items:
@@ -497,9 +481,9 @@ paths:
   /v1/apps/register:
     post:
       tags: [apps]
-      summary: Register a new version (creates the app if missing; JWT or registration key) and prune old versions
-      security: [{ publishKey: [] }, { registerKey: [] }, { jwt: [] }]
-      description: JWT requires `admingate/apps:publish`. The caller, or the owner of the registration key, becomes super admin of an app created here. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
+      summary: Register a new version (creates the app if missing; JWT only) and prune old versions
+      security: [{ publishKey: [] }, { jwt: [] }]
+      description: JWT requires `admingate/apps:publish`. The caller becomes super admin of an app created here. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
       requestBody:
         required: true
         content:
@@ -524,7 +508,7 @@ paths:
     post:
       tags: [apps]
       summary: Make an existing version current
-      security: [{ publishKey: [] }, { registerKey: [] }, { jwt: [] }]
+      security: [{ publishKey: [] }, { jwt: [] }]
       description: JWT requires `admingate/apps:publish`.
       requestBody:
         required: true
@@ -614,8 +598,8 @@ paths:
   /v1/admin/apps/{code}/versions:
     get:
       tags: [admin]
-      summary: Versions, newest first (JWT with admingate/apps:read, this app's publish key, or the registration key that registered it)
-      security: [{ jwt: [] }, { publishKey: [] }, { registerKey: [] }]
+      summary: Versions, newest first (JWT with admingate/apps:read or this app's publish key)
+      security: [{ jwt: [] }, { publishKey: [] }]
       parameters: [{ $ref: "#/components/parameters/AppCode" }]
       responses:
         "200":
@@ -825,53 +809,42 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
-  /v1/admin/register-keys:
+  /v1/admin/registrations:
     get:
       tags: [admin]
-      summary: Registration keys without secrets (requires admingate/apps:read)
+      summary: Backends waiting for approval (top-level super admins only)
       security: [{ jwt: [] }]
       responses:
         "200":
-          description: Keys
+          description: Join requests
           content:
             application/json:
-              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RegisterKey" } } } }
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Registration" } } } }
         "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/registrations/{id}/approve:
     post:
       tags: [admin]
-      summary: Create a registration key; the secret is returned only here (requires admingate/keys:write)
+      summary: Create the app with its super admin, activate the backend's key and apply its declaration (top-level super admins only)
       security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/ID" }]
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [name], properties: { name: { type: string }, owner_id: { type: integer, description: Default the caller; someone else only by a top-level super admin } } }
-      responses:
-        "201":
-          description: Created
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RegisterKeySecret" }
-        "400": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-  /v1/admin/register-keys/{id}/rotate:
-    post:
-      tags: [admin]
-      summary: Replace the secret and keep the apps; the old secret stops working at once (requires admingate/keys:write)
-      security: [{ jwt: [] }]
-      parameters: [{ $ref: "#/components/parameters/ID" }]
+            schema: { type: object, properties: { owner_id: { type: integer, description: Super admin of the new app; default the caller; ignored if the app exists } } }
       responses:
         "200":
-          description: Rotated
+          description: Approved
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RegisterKeySecret" }
+              schema: { $ref: "#/components/schemas/AppAdmin" }
+        "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-  /v1/admin/register-keys/{id}:
+  /v1/admin/registrations/{id}:
     delete:
       tags: [admin]
-      summary: Revoke a registration key (requires admingate/keys:write)
+      summary: Reject a join request (top-level super admins only)
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
       responses:
@@ -1182,9 +1155,11 @@ paths:
     put:
       tags: [internal]
       summary: Push the declaration; upserts permissions, marks absent ones unused, replaces routes (one transaction)
-      security: [{ serviceKey: [] }, { registerKeyInternal: [] }]
-      description: With a registration key the app is created if missing, and 401/403 apply instead of 500 (§2.2).
-      parameters: [{ $ref: "#/components/parameters/AppCode" }]
+      security: [{ serviceKey: [] }]
+      description: With `register=1` an unknown service key asks to join instead of failing (§2.2).
+      parameters:
+        - $ref: "#/components/parameters/AppCode"
+        - { name: register, in: query, schema: { type: string, enum: ["1"] } }
       requestBody:
         required: true
         content:
@@ -1202,25 +1177,14 @@ paths:
                   permissions: { type: integer }
                   routes: { type: integer }
                   unused: { type: array, items: { $ref: "#/components/schemas/FullCode" } }
-        "400": { description: "Invalid declaration; message names the entry, e.g. routes[3] \"GET /a/{x}\" conflicts with routes[1] ...", $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "500": { $ref: "#/components/responses/Error" }
-  /internal/v1/apps/{code}/service-keys:
-    post:
-      tags: [internal]
-      summary: Issue a service key for an app the calling registration key registered
-      security: [{ registerKeyInternal: [] }]
-      parameters: [{ $ref: "#/components/parameters/AppCode" }]
-      responses:
-        "201":
-          description: Created
+        "202":
+          description: Asked to join; waits for approval in the portal
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/KeySecret" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
+              schema: { type: object, required: [pending], properties: { pending: { type: boolean, const: true } } }
+        "400": { description: "Invalid declaration; message names the entry, e.g. routes[3] \"GET /a/{x}\" conflicts with routes[1] ...", $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
   /healthz:
     get:
       tags: [internal]

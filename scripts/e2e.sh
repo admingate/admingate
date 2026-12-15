@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end test of the try-out stack (deploy/docker-compose.yml) on a fresh docker compose project:
-# orders registers itself with a registration key and is governed by its own super admin, billing is
+# orders asks to join, is approved and then governed by its own super admin, billing is
 # created in the portal; both example sub-apps published into one portal, the Go SDK backend and the
 # nginx forward-auth gateway (examples/nginx) checked for allow/deny, publish + rollback via the CLI,
 # and a server container recreated mid-run without restarting the web nginx.
@@ -86,17 +86,22 @@ must 201 POST "$WEB/api/v1/admin/apps" "$ADMIN" '{"code":"billing","name":"Billi
 key() { must 201 POST "$WEB/api/v1/admin/apps/$1/keys" "$ADMIN" "{\"kind\":\"$2\",\"name\":\"e2e\"}"; field secret; }
 BILLING_SVC=$(key billing service)
 BILLING_AUTH=ADMINGATE_PUBLISH_KEY=$(key billing publish)
-# orders is not created here: its registration key does that on the first push.
 must 201 POST "$WEB/api/v1/admin/admins" "$ADMIN" '{"username":"orders-lead","name":"Orders Lead","password":"lead-password-1"}'
-must 201 POST "$WEB/api/v1/admin/register-keys" "$ADMIN" "{\"name\":\"orders-team\",\"owner_id\":$(field id)}"
-ORDERS_AUTH=ADMINGATE_REGISTER_KEY=$(field secret)
+LEAD_ID=$(field id)
 
 echo "== admingate push"
-for _ in 1 2; do # every deploy runs the same command; the second keeps the service key
-  env "$ORDERS_AUTH" "$CLI" push --file "$ROOT/examples/orders-backend-go/admingate.yaml" --server "$INTERNAL" --service-key-file "$WORK/orders.key" | tee "$WORK/push.log"
-done
-check "second push keeps the service key" 1 "$(grep -c '^Service key: kept' "$WORK/push.log")"
+push_orders() { "$CLI" push --file "$ROOT/examples/orders-backend-go/admingate.yaml" --server "$INTERNAL" --service-key-file "$WORK/orders.key" | tee "$WORK/push.log"; }
+orders_authz() { curl -s -o /dev/null -w '%{http_code}' -H "X-Admingate-Service-Key: $ORDERS_SVC" -H 'X-Original-Method: GET' -H 'X-Original-URI: /admin/health' "$INTERNAL/internal/v1/authz?app=orders"; }
+push_orders
 ORDERS_SVC=$(cat "$WORK/orders.key")
+check "orders waits for approval" 1 "$(grep -c "with key ${ORDERS_SVC:0:12}" "$WORK/push.log")"
+check "its key does nothing before that" 500 "$(orders_authz)"
+must 200 GET "$WEB/api/v1/admin/registrations" "$ADMIN"
+must 200 POST "$WEB/api/v1/admin/registrations/$(field id)/approve" "$ADMIN" "{\"owner_id\":$LEAD_ID}"
+check "approval makes key and routes work without another push" 200 "$(orders_authz)"
+push_orders # every later deploy runs the same command
+check "later pushes apply at once" 1 "$(grep -c '^Pushed orders: 2 permissions' "$WORK/push.log")"
+ORDERS_AUTH=ADMINGATE_PUBLISH_KEY=$(key orders publish)
 ADMINGATE_SERVICE_KEY=$BILLING_SVC "$CLI" push --file "$ROOT/examples/billing-vanilla/admingate.yaml" --server "$INTERNAL"
 
 # The examples' `local` environment points at the default ports and deploy/data/apps; this

@@ -48,16 +48,27 @@
 
 账号和登录是共用的，权限不集中管理。分两层：
 
-- **系统超级管理员**（`app_admins`）：通过本系统的所有检查，以后新声明的权限码也自动包含；对其他系统没有任何权限。每个系统创建时就有一个：创建它的管理员（或顶层超级管理员用 `owner_id` 指定的人），或注册它的那把注册密钥的归属人。只有顶层超级管理员能任命和撤换，随时可以。
+- **系统超级管理员**（`app_admins`）：通过本系统的所有检查，以后新声明的权限码也自动包含；对其他系统没有任何权限。每个系统创建时就有一个：创建它的管理员（或顶层超级管理员用 `owner_id` 指定的人），或接管注册申请时指定的人（§2.2）。只有顶层超级管理员能任命和撤换，随时可以。
 - **系统角色**（`roles.app_code` = 该系统）：只能包含本系统的权限码；由本系统超级管理员通过 `/v1/admin/apps/{code}/…` 创建、修改、授予。名称在系统内唯一。
 - **顶层角色**（`roles.app_code` = `''`）：可以包含任意系统和 AdminGate 自身的权限码；通过 `/v1/admin/roles` 和管理员的 `role_ids` 管理。管理员的有效权限是两类角色的并集；改一类不会动另一类。
 - 系统超级管理员能看到所有账号（id、用户名、名称、是否启用），因为授权的对象是已有账号；但不能创建、修改、停用账号或踢下线，也不能管理密钥、版本和系统设置，这些操作的影响都会超出本系统（见上一条）。
 - authz、introspect、`ctx.user.isSuper` 和 SDK 里的 `is_super` 表示“本系统的超级管理员”：本系统超级管理员和顶层超级管理员都为 true。
 - 上面的委派规则把系统超级管理员视为持有本系统的全部权限码；非超级管理员如果自己不是某系统的超级管理员，就不能修改该系统的超级管理员或把其踢下线。
 
-### 2.2 注册密钥
+### 2.2 注册与接管
 
-注册密钥（`agr_…`）让部署流水线自己注册系统，不用有人先打开门户。用它第一次执行 `admingate push` 或 `admingate publish` 时，如果系统代号不存在就创建系统，密钥的归属人成为该系统超级管理员。之后它可以推送、发布、回滚、查看版本、签发服务密钥，但**只限由它注册的系统**：在门户里创建的、或由别的密钥注册的系统 → 403 `forbidden`。它不能当作服务密钥用于 authz/introspect，也不能当作访问 token。换发会替换密钥、保留它的系统；吊销后永久失效（它的系统继续运行，之后要改用各自的密钥）。两者都不影响它签发过的服务密钥（名称 `auto`，创建者 `register-key:<名称>`）；如果是泄露，这些也要一并吊销。持有它等同超级管理员级别，和 `admingate/apps:publish` 一样；建议每个团队一把。
+后端部署时自己提交注册，顶层超级管理员点一次接管。不需要事先发任何密钥。
+
+1. `admingate push --service-key-file <file>` 生成一把服务密钥，存进文件，并随声明一起发给 `PUT /internal/v1/apps/{code}/manifest?register=1`。
+2. 服务端不认识这把密钥，于是存成一条待接管申请：密钥的哈希和前 12 个字符、声明内容、来源 IP，返回 **202** `{"pending":true}`。待接管的申请没有任何效果：不创建系统、权限码、路由，这把密钥在所有地方都和未知密钥一样被拒绝。
+3. 顶层超级管理员在门户里看到申请，把密钥前缀和部署时打印的核对一致后接管。一个事务内完成：创建系统并设好名称和超级管理员（`owner_id`，默认接管人自己）、启用密钥、应用已存的声明。不用重新部署。拒绝会删除申请；下次部署会再次申请。
+
+规则：
+
+- 只有带 `register=1` 才会申请注册；不带时未知密钥仍是 **500** `invalid_service_key`，所以密钥填错会直接报错。密钥必须是 `ags_` 加 43 个 base64url 字符。
+- 系统已存在时（前端先发布了，或密钥文件丢了），接管会给系统加上这把密钥并应用声明；它的超级管理员和其他密钥不变。门户会在接管前说明。
+- 同一把密钥再次申请会更新原申请；一把密钥只属于一个系统；已吊销或属于别的系统的密钥不能再申请。
+- 申请来自没有凭据的调用方，所以同时最多 100 条待接管（超出返回 429 `rate_limited`），提交申请不写审计；接管和拒绝都写审计。
 
 ## 3. Token 与会话
 
@@ -108,12 +119,11 @@ role_permissions(role_id → roles on delete cascade, perm text, pk(role_id, per
 admin_roles(admin_id → admins on delete cascade, role_id → roles on delete cascade, pk(admin_id, role_id))
 apps(code text pk, name text, entry text null, styles jsonb default '[]', version text null, protocol int null,
      api_base text default '', pages jsonb default '[]', sort int default 0, enabled bool default true,
-     published_by text, published_at timestamptz, created_at, updated_at,
-     register_key_id → register_keys null /* the key that registered it; null = created by an admin */)
+     published_by text, published_at timestamptz, created_at, updated_at)
 app_admins(app_code → apps on delete cascade, admin_id → admins on delete cascade, created_at,
            pk(app_code, admin_id)) /* super admins of one app */
-register_keys(id bigserial pk, name text, owner_id → admins /* super admin of the apps it registers */,
-              key_hash text unique, key_prefix text, created_by text, created_at, last_used_at, revoked_at)
+registrations(id bigserial pk, app_code text, name text, key_hash text unique, key_prefix text,
+              manifest jsonb, ip text, created_at, updated_at) /* join requests waiting for approval, §2.2 */
 app_versions(id bigserial pk, app_code → apps on delete cascade, version text, name text, entry text, styles jsonb,
              protocol int, api_base text, pages jsonb, published_by text, created_at, unique(app_code, version))
 permissions(code text pk /* full */, app_code text, name text, type text /* 'menu'|'api' */, sort int,
@@ -127,15 +137,15 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
           actor_name text, action text, target_type text, target_id text, before jsonb, after jsonb, ip text)
 ```
 
-密钥：服务密钥为 `ags_` + 32 字节随机数 base64url，发布密钥为 `agp_` + …，注册密钥为 `agr_` + …。只在创建时显示一次；存 sha256 十六进制。
+密钥：服务密钥为 `ags_` + 32 字节随机数 base64url，发布密钥为 `agp_` + …。在门户里创建的密钥只显示一次；后端注册时用自己生成的密钥（§2.2）。两种都只存 sha256 十六进制。
 
-审计动作（至少包括）：`auth.login`、`auth.login_failed`、`auth.logout`、`auth.password_changed`、`session.revoked`、`admin.created`、`admin.updated`、`role.created`、`role.updated`、`role.deleted`、`permission.deleted`、`app.created`、`app.updated`、`app.published`、`app.rolled_back`、`app.manifest_pushed`、`app.member_updated`、`app.super_granted`、`app.super_revoked`、`key.created`、`key.revoked`、`register_key.created`、`register_key.rotated`、`register_key.revoked`。`before`/`after` 里绝不包含密码哈希或密钥。
+审计动作（至少包括）：`auth.login`、`auth.login_failed`、`auth.logout`、`auth.password_changed`、`session.revoked`、`admin.created`、`admin.updated`、`role.created`、`role.updated`、`role.deleted`、`permission.deleted`、`app.created`、`app.updated`、`app.published`、`app.rolled_back`、`app.manifest_pushed`、`app.member_updated`、`app.super_granted`、`app.super_revoked`、`key.created`、`key.revoked`、`registration.approved`、`registration.rejected`。`before`/`after` 里绝不包含密码哈希或密钥。
 
 ## 6. HTTP 接口
 
 所有请求体和返回体都是 JSON（`Content-Type: application/json`）。错误：`{"error":"<code>","message":"<给人看的英文说明>"}`。通用错误码：`bad_request` 400、`unauthenticated` 401、`forbidden` 403、`not_found` 404、`conflict` 409、`account_locked` 423、`rate_limited` 429、`internal` 500。用户可以自行修正的问题有专门的错误码：`invalid_app_code` 400（创建系统、注册）、`invalid_username` 400 和 `username_taken` 409（创建管理员）、`permission_in_use` 409（在系统内删除权限码）、`password_too_short` 400（创建/修改管理员、修改密码）、`wrong_password` 400（修改密码：`old_password` 不正确）、`unsupported_protocol` 400（注册）；内网端口：`invalid_service_key` 500、`route_not_declared` 403。客户端按错误码显示自己的本地化文案（门户的 `en`/`zh-CN` 文案表包含所有错误码，未知错误码显示通用文案）；`message` 供日志和命令行使用。1.x 可能新增错误码，客户端必须对未知错误码做通用处理。时间戳为 RFC 3339 字符串。管理员、角色、密钥的 ID 是 JSON 数字。列表接口返回 `{"items":[...]}`。
 
-`Authorization: Bearer <token>`，token 为访问 JWT，或（仅在注明处）`agp_` 发布密钥或 `agr_` 注册密钥。下文“`code` 的发布密钥”同时接受注册了 `code` 的那把注册密钥。
+`Authorization: Bearer <token>`，token 为访问 JWT，或（仅在注明处）`agp_` 发布密钥。
 
 ### 6.1 公网端口（`/v1`，反向代理挂在 `/api/` 下）
 
@@ -151,7 +161,7 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
 | `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?,owner_id?}` → `AppAdmin` 201。`owner_id`：新系统的超级管理员，默认是调用者；指定别人需要顶层超级管理员 |
 | `PATCH /v1/admin/apps/{code}` | `apps:write` | `{name?,sort?,enabled?,api_base?}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/versions` | `apps:read`，或 `code` 的发布密钥 | → `{"items":[AppVersion]}`，最新的在前（`admingate versions` 用 `ADMINGATE_PUBLISH_KEY` 调用它） |
-| `POST /v1/apps/register` | `code` 的发布密钥，或 JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`。系统不存在时创建（JWT：调用者成为其超级管理员；注册密钥：密钥归属人成为其超级管理员）。该版本已存在时 409。`protocol` 不为 1 时 400 `unsupported_protocol`。 |
+| `POST /v1/apps/register` | `code` 的发布密钥，或 JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`。系统不存在时创建（仅限 JWT：调用者成为其超级管理员）。该版本已存在时 409。`protocol` 不为 1 时 400 `unsupported_protocol`。 |
 | `POST /v1/apps/rollback` | `code` 的发布密钥，或 JWT + `apps:publish` | `{code,version}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/keys` | `apps:read` | → `{"items":[Key]}`（不含密钥明文） |
 | `POST /v1/admin/apps/{code}/keys` | `keys:write` | `{kind:"service"|"publish",name}` → `Key` + `"secret":"ags_..."` 201 |
@@ -161,10 +171,9 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
 | `PUT`、`DELETE /v1/admin/apps/{code}/super-admins/{id}` | 顶层超级管理员 | 任命 / 撤换 → `Member`；幂等 |
 | `GET`、`POST /v1/admin/apps/{code}/roles`，`PATCH`、`DELETE …/roles/{id}` | `code` 的超级管理员 | 同下面的 `/v1/admin/roles`，对象是本系统的角色；包含其他系统的权限码 → 400 |
 | `GET`、`DELETE /v1/admin/apps/{code}/permissions` | `code` 的超级管理员 | 同下面的 `/v1/admin/permissions`，只限本系统；顶层角色仍包含该权限码时 `DELETE` → 409 `permission_in_use` |
-| `GET /v1/admin/register-keys` | `apps:read` | → `{"items":[RegisterKey]}`（不含密钥明文） |
-| `POST /v1/admin/register-keys` | `keys:write` | `{name,owner_id?}`（`owner_id` 规则同创建系统）→ `RegisterKey` + `"secret":"agr_..."` 201 |
-| `POST /v1/admin/register-keys/{id}/rotate` | `keys:write` | → `RegisterKey` + 新的 `secret`；旧密钥立即失效 |
-| `DELETE /v1/admin/register-keys/{id}` | `keys:write` | → 204（设置 `revoked_at`） |
+| `GET /v1/admin/registrations` | 顶层超级管理员 | → `{"items":[Registration]}`：待接管的注册申请（§2.2） |
+| `POST /v1/admin/registrations/{id}/approve` | 顶层超级管理员 | `{owner_id?}`（默认调用者；系统已存在时忽略）→ `AppAdmin` |
+| `DELETE /v1/admin/registrations/{id}` | 顶层超级管理员 | 拒绝 → 204 |
 | `GET /v1/admin/admins` | `admins:read` | → `{"items":[AdminInfo]}` |
 | `POST /v1/admin/admins` | `admins:write` | `{username,name,password,role_ids?,is_super?}` → `AdminInfo` 201 |
 | `PATCH /v1/admin/admins/{id}` | `admins:write` | `{name?,enabled?,role_ids?,password?,is_super?}` → `AdminInfo`。停用或重置密码会作废该管理员的所有会话。 |
@@ -194,7 +203,7 @@ Session     {id, created_at, last_active_at, expires_at, ip, user_agent}
 Role        {id, app_code, name, description, permissions:[fullcode], created_at, updated_at}
 Permission  {code, app_code, name, type, sort, unused}
 Member      {id, username, name, enabled, is_super, is_app_super, role_ids:[id], via_top}   // role_ids: roles of this app; via_top: a top-level role also grants codes of it
-RegisterKey {id, name, owner_id, owner, key_prefix, apps:[code], created_by, created_at, last_used_at, revoked_at}
+Registration {id, app_code, name, key_prefix, app_exists, permissions:[code], routes:[match], public:[match], ip, created_at, updated_at}   // codes and routes as declared; public: routes anyone may call
 AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, target_id, before, after, ip}
 ```
 
@@ -208,13 +217,12 @@ AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, targ
 | --- | --- | --- |
 | 任意方法 `/internal/v1/authz?app=<code>` | `X-Admingate-Service-Key: ags_...` | 见 §6.3 |
 | `POST /internal/v1/introspect` | 服务密钥 | `{token}` → `{active:false}` 或 `{active:true, admin_id, username, name, is_super, permissions:[该密钥所属系统的短码]}` |
-| `PUT /internal/v1/apps/{code}/manifest` | `{code}` 的服务密钥，或注册密钥（§2.2；系统不存在时创建，名称取 `name`） | 请求体 = JSON 格式的声明文件（§7）→ `{"permissions":n,"routes":n,"unused":["fullcode",...]}` |
-| `POST /internal/v1/apps/{code}/service-keys` | 注册了 `{code}` 的那把注册密钥 | → `Key` + `"secret":"ags_..."` 201 |
+| `PUT /internal/v1/apps/{code}/manifest` | `{code}` 的服务密钥 | 请求体 = JSON 格式的声明文件（§7）→ `{"permissions":n,"routes":n,"unused":["fullcode",...]}`；带 `?register=1` 且密钥未知 → 202 `{"pending":true}`（§2.2） |
 | `GET /healthz` | 无 | 200 `ok`（进程存活） |
 | `GET /readyz` | 无 | 数据库 ping < 1 秒时 200，否则 503 |
 | `GET /metrics` | 无 | Prometheus 文本格式 |
 
-服务密钥缺失、未知、已撤销，或所属系统不是 `app` / `{code}` → **500** `{"error":"invalid_service_key"}`（这是配置错误；对网关来说绝不能看起来像用户的 401/403）。注册密钥只由命令行使用，按普通规则返回：未知或已吊销 → 401，不是它注册的系统 → 403。
+服务密钥缺失、未知、已撤销，或所属系统不是 `app` / `{code}` → **500** `{"error":"invalid_service_key"}`（这是配置错误；对网关来说绝不能看起来像用户的 401/403）。还在等待接管的密钥也一样。
 
 ### 6.3 authz 判断（只在服务端实现一次）
 
@@ -247,7 +255,7 @@ AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, targ
 ```yaml
 version: 1
 app: orders
-name: Orders              # optional; display name when a registration key creates the app
+name: Orders              # optional; display name when the app joins (§2.2)
 permissions:
   - { code: "order:view",     name: "View orders" }              # type defaults to api
   - { code: "refund:approve", name: "Approve refunds", type: api, sort: 20 }
@@ -286,7 +294,7 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 - React + Chakra UI 3，渲染在 Shadow DOM 内（宿主为 `#admingate`）。Chakra 配置：`cssVarsRoot: ":host"`，preflight 限定在 shadow root 内，emotion cache 的 `container` = shadow root，portal 和 toast 都渲染在 shadow root 内。
 - 子应用容器是宿主的 light DOM 子节点，通过 `<slot>` 投影；子应用的样式留在 light DOM 里。
 - 运行时配置 `GET /config.json`：`{ "title": "AdminGate", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }`，全部可选。`primaryColor` 同时以 CSS 变量 `--admingate-primary` 挂在 `document.documentElement` 上供子应用使用。
-- 保留路由（永远不会是系统代号，§2）：`/login`、`/_admin/*`（管理员、顶层角色、系统（成员、角色、权限码、设置、版本、回滚、密钥）、注册密钥、权限码、审计）、`/_account`（修改密码）。管理页只显示用户有权限的部分；系统超级管理员能看到自己的系统及其成员、角色、权限码。
+- 保留路由（永远不会是系统代号，§2）：`/login`、`/_admin/*`（管理员、顶层角色、系统（成员、角色、权限码、设置、版本、回滚、密钥、待接管申请）、权限码、审计）、`/_account`（修改密码）。管理页只显示用户有权限的部分；系统超级管理员能看到自己的系统及其成员、角色、权限码。
 - 库构建 `admingate/portal` 导出 `start({ container, config, localApp? })`（预构建，内含 React/Chakra）。`admingate/standalone` 里的 `runStandalone(app, opts?)`（单独的入口，所以生产构建从不引用门户）执行 `import('admingate/portal')`，并以 `localApp = app` 调用 `start`：外框只显示这一个系统，使用 `opts.server`（默认 `import.meta.env.VITE_ADMINGATE_SERVER`）和 `opts.apiBase`（默认 `import.meta.env.VITE_API_BASE`），通过开发登录流程（§3）登录。
 - CSP（由 Web 服务器设置，见 `deploy/nginx.conf`）：`script-src https://$host/assets/ https://$host/apps/; object-src 'none'; base-uri 'self'`。
 
@@ -321,9 +329,9 @@ admingate version
   ```
 - publish：GET `<portal>/admingate-portal.json`，不支持协议 1 则中止 → 运行构建 → 读取 Vite manifest → 把 `outDir/*` 上传到 `<root>/<code>/<version>/`（从不覆盖：目标已存在则中止）→ `POST /v1/apps/register` → 删除被清理版本的目录 → 打印新的 entry。
 - `server` 和 `portal` 必须是 `https://`；只有 `localhost`、`127.0.0.1`、`::1`，或该环境设置了 `insecure: true` 时的任意主机，才接受明文 `http://`（此时命令行工具打印一行警告）。否则命令行工具在发送凭据之前中止。
-- push：`--service-key-file`（仅限注册密钥）在推送后申请一把服务密钥写入该文件；文件里已有内容则不动，所以每次部署都可以执行同一条命令。先打开文件并设为 0600，再申请密钥。后端从这个文件读服务密钥；注册密钥本身不进入运行中的后端。用明文 http 把注册密钥发往其他主机时，push 会打印警告。
+- push：`--service-key-file` 指定存放本系统服务密钥的文件，优先于 `ADMINGATE_SERVICE_KEY`。文件不存在或为空时，push 先生成新密钥写入（权限 0600），再发请求。每次部署都执行同一条命令：第一次提交注册申请（§2.2），打印密钥前缀并以 0 退出；接管之后，以后每次都直接应用声明。后端从同一个文件读密钥，所以这个文件要在多次部署之间保留。
 - 构建命令和配置文件在运行时拿不到 `ADMINGATE_*_KEY` 环境变量。
-- 凭据：先看 `ADMINGATE_REGISTER_KEY`（publish 和 push），再看 `ADMINGATE_PUBLISH_KEY`（publish）或 `ADMINGATE_SERVICE_KEY`（push）。publish 两个都没有时在 TTY 上提示输入用户名和密码（通过 `stty` 关闭回显），并只在本次运行中使用新拿到的访问 token。不往磁盘写任何东西。
+- 凭据：publish 用 `ADMINGATE_PUBLISH_KEY`，push 用 `--service-key-file` 或 `ADMINGATE_SERVICE_KEY`。publish 没有密钥时在 TTY 上提示输入用户名和密码（通过 `stty` 关闭回显），并只在本次运行中使用新拿到的访问 token。除服务密钥文件外不往磁盘写任何东西。
 - npm 分发：`bunx admingate` 是 `admingate` 包里的包装脚本。首次运行从 GitHub Release 下载与自身版本和平台对应的二进制（darwin/linux/windows × amd64/arm64）到用户缓存目录；每次运行都用包内附带的 SHA-256 表校验，不一致就绝不执行。`ADMINGATE_CLI_BASE_URL` 指向镜像（仍然校验），`ADMINGATE_CLI_BINARY` 指向本地二进制（不下载、不校验）。
 
 ## 11. Go SDK
