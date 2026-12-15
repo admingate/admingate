@@ -91,8 +91,22 @@ func run(args []string) error {
 			return fmt.Errorf("environment %q has no server", *envName)
 		}
 		env.Server = strings.TrimRight(env.Server, "/")
-		if err := secureURL("server", env.Server); err != nil {
-			return err
+		env.Portal = strings.TrimRight(env.Portal, "/")
+		if env.Portal == "" { // default: origin of server
+			if u, err := url.Parse(env.Server); err == nil {
+				env.Portal = (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+			}
+		}
+		plain := false
+		for what, u := range map[string]string{"server": env.Server, "portal": env.Portal} {
+			ok, err := secureURL(what, u, env.Insecure)
+			if err != nil {
+				return err
+			}
+			plain = plain || !ok
+		}
+		if plain {
+			fmt.Fprintf(os.Stderr, "warning: environment %q has insecure: true; using plain http, credentials are sent in clear text\n", *envName)
 		}
 		switch cmd {
 		case "publish":
@@ -128,6 +142,7 @@ type page struct {
 type environment struct {
 	Server, Portal, APIBase string
 	Upload                  uploadConfig
+	Insecure                bool // allow plain http to non-loopback hosts (e.g. CI inside a docker network)
 }
 
 type uploadConfig struct {
@@ -250,18 +265,22 @@ func redact(u string) string {
 	return p.Redacted()
 }
 
-// secureURL refuses plain http except for loopback hosts: passwords, tokens and
-// publish keys would otherwise travel in clear text.
-func secureURL(what, raw string) error {
+// secureURL refuses plain http except for loopback hosts, or when the environment opted in
+// with insecure: true: passwords, tokens and publish keys would otherwise travel in clear text.
+// secure is false when the URL is only accepted because of insecure.
+func secureURL(what, raw string, insecure bool) (secure bool, err error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("%s %q is not an absolute URL", what, raw)
+		return false, fmt.Errorf("%s %q is not an absolute URL", what, raw)
 	}
 	switch h := u.Hostname(); {
 	case u.Scheme == "https":
-		return nil
+		return true, nil
 	case u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1"):
-		return nil
+		return true, nil
+	case u.Scheme == "http" && insecure:
+		return false, nil
 	}
-	return fmt.Errorf("%s %q must use https (plain http is only allowed for localhost, 127.0.0.1 and ::1): credentials would be sent in clear text", what, raw)
+	return false, fmt.Errorf("%s %q must use https (plain http is only allowed for localhost, 127.0.0.1 and ::1, "+
+		"or with insecure: true in the environment): credentials would be sent in clear text", what, raw)
 }

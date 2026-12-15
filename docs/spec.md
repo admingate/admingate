@@ -273,6 +273,7 @@ adminhub version
         server: 'https://admin-staging.example.com/api',
         portal: 'https://admin-staging.example.com',   // optional, default = origin of server
         apiBase: 'https://orders-api-staging.example.com',
+        insecure: false,                 // optional; true allows plain http to non-loopback hosts (CI in a docker network)
         upload: { type: 'ssh', host: 'static-staging', dir: '/srv/admin/apps' },
         // or { type: 's3', bucket, prefix?, region, endpoint? }  creds: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
         // or { type: 'dir', dir: '/srv/admin/apps' }               local filesystem (quick start, CI)
@@ -281,6 +282,7 @@ adminhub version
   }
   ```
 - publish: GET `<portal>/adminhub-portal.json`, abort if protocol 1 unsupported → run build → read Vite manifest → upload `outDir/*` to `<root>/<code>/<version>/` (never overwrite: abort if the target exists) → `POST /v1/apps/register` → delete pruned versions' directories → print the new entry.
+- `server` and `portal` must be `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1`, `::1`, or for any host when the environment sets `insecure: true` (the CLI then prints a one-line warning). Otherwise the CLI aborts before sending credentials.
 - Credentials: `ADMINHUB_PUBLISH_KEY` (CI). Without it, prompt for username/password on the TTY (echo off via `stty`) and use a fresh access token for this run only. Nothing is written to disk.
 - `npm` distribution: `@adminhub/cli` with `bin: {adminhub}` and per-platform optional packages `@adminhub/cli-<os>-<arch>` (darwin/linux/windows × x64/arm64), esbuild-style.
 

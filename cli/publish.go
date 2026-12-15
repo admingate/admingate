@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -20,17 +19,7 @@ import (
 
 func publish(c *config, env environment, skipBuild bool, outDir string) error {
 	code := c.App.Code
-	portal := strings.TrimRight(env.Portal, "/")
-	if portal == "" {
-		u, err := url.Parse(env.Server)
-		if err != nil || u.Host == "" {
-			return fmt.Errorf("server %q is not an absolute URL", env.Server)
-		}
-		portal = u.Scheme + "://" + u.Host
-	}
-	if err := secureURL("portal", portal); err != nil {
-		return err
-	}
+	portal := env.Portal // validated and defaulted by run
 	var info struct{ Protocols []int }
 	if err := callJSON("GET", portal+"/adminhub-portal.json", nil, nil, &info); err != nil {
 		return fmt.Errorf("checking the portal (set portal: in the environment if it is not at the server's origin): %w", err)
