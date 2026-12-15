@@ -22,6 +22,7 @@ var (
 type declaration struct {
 	Version     int         `json:"version"`
 	App         string      `json:"app"`
+	Name        string      `json:"name,omitempty"`
 	Permissions []declPerm  `json:"permissions"`
 	Routes      []declRoute `json:"routes"`
 
@@ -177,7 +178,9 @@ func register(mux *http.ServeMux, pattern string) (err error) {
 	return nil
 }
 
-func push(file, server, key string) error {
+// push sends the declaration. key is a service key or a registration key (agr_...); the latter
+// creates the system on first contact, and with keyFile also fetches a service key for the backend.
+func push(file, server, key, keyFile string) error {
 	d, err := readDeclaration(file)
 	if err != nil {
 		return err
@@ -186,14 +189,17 @@ func push(file, server, key string) error {
 		return errors.New("--server or $ADMINGATE_URL (AdminGate internal URL) is required")
 	}
 	if key == "" {
-		return errors.New("$ADMINGATE_SERVICE_KEY is required")
+		return errors.New("$ADMINGATE_REGISTER_KEY or $ADMINGATE_SERVICE_KEY is required")
+	}
+	if keyFile != "" && !strings.HasPrefix(key, "agr_") {
+		return errors.New("--service-key-file needs a registration key in $ADMINGATE_REGISTER_KEY")
 	}
 	var res struct {
 		Permissions, Routes int
 		Unused              []string
 	}
-	u := strings.TrimRight(server, "/") + "/internal/v1/apps/" + d.App + "/manifest"
-	if err := callJSON("PUT", u, http.Header{"X-Admingate-Service-Key": {key}}, d, &res); err != nil {
+	base, auth := strings.TrimRight(server, "/")+"/internal/v1/apps/"+d.App, http.Header{"X-Admingate-Service-Key": {key}}
+	if err := callJSON("PUT", base+"/manifest", auth, d, &res); err != nil {
 		var he *httpError
 		if errors.As(err, &he) && he.status == 400 && he.message != "" {
 			return fmt.Errorf("%s (rejected by %s)", d.at(he.message), he.where)
@@ -204,5 +210,41 @@ func push(file, server, key string) error {
 	if len(res.Unused) > 0 {
 		fmt.Printf("No longer declared (marked unused, delete them in the portal when safe): %s\n", strings.Join(res.Unused, ", "))
 	}
+	if keyFile != "" {
+		return saveServiceKey(keyFile, base+"/service-keys", auth)
+	}
+	return nil
+}
+
+// saveServiceKey asks for a service key and stores it in file (created with mode 0600).
+// A file that already holds one is left alone, so every deploy can run the same command.
+func saveServiceKey(file, u string, auth http.Header) error {
+	// Open first: a key must not be issued if it cannot be stored.
+	f, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil {
+		return err
+	} else if st.Size() > 0 {
+		fmt.Printf("Service key: kept the one in %s\n", file)
+		return nil
+	}
+	var key struct{ Secret string }
+	if err := callJSON("POST", u, auth, nil, &key); err != nil {
+		return err
+	}
+	if key.Secret == "" {
+		return errors.New("the server returned no service key")
+	}
+	if _, err := f.WriteString(key.Secret); err != nil {
+		f.Truncate(0) // half a key must not look like a stored one
+		return fmt.Errorf("storing the service key: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("storing the service key: %w", err)
+	}
+	fmt.Printf("Service key: wrote a new one to %s\n", file)
 	return nil
 }

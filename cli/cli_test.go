@@ -344,7 +344,7 @@ routes:
 		w.Write([]byte(`{"error":"bad_request","message":"routes[1] \"GET /b\" conflicts with routes[0] \"GET /a\""}`))
 	}))
 	defer srv.Close()
-	err = push(file, srv.URL, "ags_k")
+	err = push(file, srv.URL, "ags_k", "")
 	if err == nil || !strings.HasPrefix(err.Error(), file+`:7: routes[1] "GET /b" conflicts with routes[0] (line 6) "GET /a" (rejected by PUT `) {
 		t.Fatalf("server error not mapped to a line: %v", err)
 	}
@@ -365,19 +365,54 @@ func TestPush(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\npermissions: [{code: 'order:view', name: V}]\nroutes: [{match: 'GET /admin/orders', perm: 'order:view'}]\n"})
 	file := filepath.Join(dir, "admingate.yaml")
-	if err := push(file, srv.URL+"/", "ags_k"); err != nil {
+	if err := push(file, srv.URL+"/", "ags_k", ""); err != nil {
 		t.Fatal(err)
 	}
 	perms := got["permissions"].([]any)[0].(map[string]any)
 	if got["version"] != 1.0 || got["app"] != "orders" || perms["code"] != "order:view" || perms["type"] != "api" {
 		t.Fatalf("body %v", got)
 	}
-	err := push(file, srv.URL, "ags_wrong")
+	err := push(file, srv.URL, "ags_wrong", "")
 	if err == nil || !strings.Contains(err.Error(), "HTTP 500 invalid_service_key") {
 		t.Fatalf("got %v", err)
 	}
-	if err := push(file, "", "ags_k"); err == nil {
+	if err := push(file, "", "ags_k", ""); err == nil {
 		t.Fatal("missing server must fail")
+	}
+}
+
+func TestPushWithRegisterKey(t *testing.T) {
+	issued := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Admingate-Service-Key") != "agr_k" {
+			w.WriteHeader(401)
+		} else if r.Method+" "+r.URL.Path == "POST /internal/v1/apps/orders/service-keys" {
+			issued++
+			w.WriteHeader(201)
+			w.Write([]byte(`{"id":1,"secret":"ags_new"}`))
+		} else {
+			w.Write([]byte(`{"permissions":0,"routes":0,"unused":[]}`))
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\nname: Orders\n"})
+	file, keyFile := filepath.Join(dir, "admingate.yaml"), filepath.Join(dir, "service.key")
+	for range 2 { // the second deploy keeps the key
+		if err := push(file, srv.URL, "agr_k", keyFile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, _ := os.ReadFile(keyFile)
+	st, err := os.Stat(keyFile)
+	if err != nil || string(b) != "ags_new" || st.Mode().Perm() != 0o600 || issued != 1 {
+		t.Fatalf("key %q, issued %d, %v %v", b, issued, st, err)
+	}
+	if err := push(file, srv.URL, "agr_k", filepath.Join(dir, "missing", "k")); err == nil || issued != 1 {
+		t.Fatalf("an unwritable file must fail before a key is issued: %v, issued %d", err, issued)
+	}
+	if err := push(file, srv.URL, "ags_k", keyFile); err == nil || !strings.Contains(err.Error(), "ADMINGATE_REGISTER_KEY") {
+		t.Fatal(err)
 	}
 }
 

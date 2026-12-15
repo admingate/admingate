@@ -12,6 +12,7 @@
       "pattern": "^[a-z][a-z0-9-]{1,31}$",
       "not": { "enum": ["admingate", "api", "apps", "assets", "login"] }
     },
+    "name": { "type": "string", "description": "Display name of the system, used when a registration key creates it (default: the app code)." },
     "permissions": {
       "type": "array",
       "items": {
