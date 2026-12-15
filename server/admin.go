@@ -62,13 +62,16 @@ func lackErr(what string, missing []string) error {
 
 // mayManage: modifying, disabling, resetting or kicking target requires its effective
 // permissions to be a subset of p's (and target not to be a super admin, nor one of a system p does not head).
-func mayManage(ctx context.Context, q dbtx, p *principal, target int64) error {
+// lockOut (disabling, kicking) gains p nothing, so roles granted by the systems themselves do not count:
+// otherwise any system could keep the account managers from shutting an account.
+func mayManage(ctx context.Context, q dbtx, p *principal, target int64, lockOut bool) error {
 	var isSuper bool
 	var perms, superApps []string
 	if err := q.QueryRow(ctx, `select is_super, array(select distinct rp.perm from admin_roles ar
-			join role_permissions rp on rp.role_id = ar.role_id where ar.admin_id = a.id),
+			join roles r on r.id = ar.role_id and (r.app_code = '' or not $2)
+			join role_permissions rp on rp.role_id = r.id where ar.admin_id = a.id),
 			array(select app_code from app_admins where admin_id = a.id)
-		from admins a where id = $1`, target).Scan(&isSuper, &perms, &superApps); err != nil {
+		from admins a where id = $1`, target, lockOut).Scan(&isSuper, &perms, &superApps); err != nil {
 		return err
 	}
 	foreign := slices.DeleteFunc(superApps, p.superOf)
@@ -219,6 +222,9 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 			return err
 		}
 		// A field equal to its current value is not a change (forms send every field).
+		if req.Name != nil && *req.Name == before.Name {
+			req.Name = nil
+		}
 		if req.RoleIDs != nil && sameIDs(*req.RoleIDs, before.RoleIDs) {
 			req.RoleIDs = nil
 		}
@@ -234,7 +240,8 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		if req.IsSuper != nil && !p.IsSuper {
 			return errf(403, "forbidden", "only a super admin can grant or revoke is_super")
 		}
-		if err := mayManage(ctx, tx, p, id); err != nil {
+		disableOnly := req.Enabled != nil && !*req.Enabled && req.Name == nil && req.RoleIDs == nil && req.IsSuper == nil && req.Password == nil
+		if err := mayManage(ctx, tx, p, id, disableOnly); err != nil {
 			return err
 		}
 		if req.RoleIDs != nil {
@@ -305,7 +312,7 @@ func (s *Server) handleRevokeSessions(w http.ResponseWriter, r *http.Request, p 
 	sid := r.PathValue("sid")
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if err := mayManage(ctx, tx, p, id); err != nil {
+		if err := mayManage(ctx, tx, p, id, true); err != nil {
 			return err
 		}
 		var ids []string
@@ -486,23 +493,29 @@ func (s *Server) handleListPermissions(w http.ResponseWriter, r *http.Request, _
 }
 
 func (s *Server) handleDeletePermission(w http.ResponseWriter, r *http.Request, p *principal) {
-	code := r.URL.Query().Get("code")
+	code, app := r.URL.Query().Get("code"), r.PathValue("code")
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		before, err := one[permission](ctx, tx, "select "+permCols+" from permissions where code = $1 and ($2 = '' or app_code = $2) for update", code, r.PathValue("code"))
+		before, err := one[permission](ctx, tx, "select "+permCols+" from permissions where code = $1 and ($2 = '' or app_code = $2) for update", code, app)
 		if err != nil {
 			return err
 		}
 		if !before.Unused {
 			return errf(409, "conflict", "only unused permissions can be deleted")
 		}
-		if _, err := tx.Exec(ctx, "delete from role_permissions where perm = $1", code); err != nil {
+		var roles, top []string // "<app>/<name>"; top-level ones start with "/"
+		if err := tx.QueryRow(ctx, `with d as (delete from role_permissions where perm = $1 returning role_id),
+				r as (select app_code, app_code || '/' || name as n from roles where id in (select role_id from d))
+			select array(select n from r order by 1), array(select n from r where app_code = '' order by 1)`, code).Scan(&roles, &top); err != nil {
 			return err
+		}
+		if app != "" && len(top) > 0 { // a system does not change top-level roles (§2.1)
+			return errf(409, "permission_in_use", "top-level roles still grant it: "+strings.Join(top, ", "))
 		}
 		if _, err := tx.Exec(ctx, "delete from permissions where code = $1", code); err != nil {
 			return err
 		}
-		return audit(ctx, tx, p.actor(r, s), "permission.deleted", "permission", code, before, nil)
+		return audit(ctx, tx, p.actor(r, s), "permission.deleted", "permission", code, map[string]any{"permission": before, "roles": roles}, nil)
 	})
 	if err != nil {
 		s.fail(w, r, err)

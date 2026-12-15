@@ -381,6 +381,16 @@ func TestPush(t *testing.T) {
 	}
 }
 
+func TestEnvWithoutKeys(t *testing.T) {
+	t.Setenv("ADMINGATE_REGISTER_KEY", "agr_x")
+	t.Setenv("ADMINGATE_PUBLISH_KEY", "agp_x")
+	t.Setenv("ADMINGATE_URL", "http://x")
+	env := strings.Join(envWithoutKeys(), "\n")
+	if strings.Contains(env, "agr_x") || strings.Contains(env, "agp_x") || !strings.Contains(env, "ADMINGATE_URL=http://x") {
+		t.Fatal("keys must not reach build commands; everything else must")
+	}
+}
+
 func TestPushWithRegisterKey(t *testing.T) {
 	issued := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -396,7 +406,7 @@ func TestPushWithRegisterKey(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\nname: Orders\n"})
+	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\nname: Orders\n", "service.key": ""}) // empty and world-readable
 	file, keyFile := filepath.Join(dir, "admingate.yaml"), filepath.Join(dir, "service.key")
 	for range 2 { // the second deploy keeps the key
 		if err := push(file, srv.URL, "agr_k", keyFile); err != nil {

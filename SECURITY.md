@@ -29,7 +29,8 @@ Read this before deploying.
   (and register new ones), but for those it can publish JavaScript into the portal. Keep it in
   the deploy pipeline's secret store, one per team, never in a running backend: use
   `admingate push --service-key-file` to give the backend its own service key. If one leaks,
-  rotate it (the old secret stops working at once) and check the audit log and version lists
+  rotate it (the old secret stops working at once), revoke the service keys it issued (named
+  `auto` on each app's Keys tab; rotating does not touch them) and check the audit log and version lists
   of its apps.
 - **An app's super admin is confined to the app.** They hold all of its permissions and manage
   its roles and members. They cannot publish, issue keys, change `api_base`, touch accounts or
@@ -37,7 +38,8 @@ Read this before deploying.
   see the list of accounts (username, name, status) in order to grant access.
 - **Delegation is bounded.** A non-super admin can only create or edit roles, assign
   roles, and modify, disable, reset or kick admins within the permissions they hold
-  themselves, and cannot change their own roles, `enabled` or `is_super`. Super admins
+  themselves, and cannot change their own roles, `enabled` or `is_super`. Disabling or kicking alone ignores roles granted
+  within an app, so no app can keep an account from being shut. Super admins
   are unrestricted; only a super admin manages another super admin.
 - **Deny by default.** Routes not declared in `admingate.yaml` are rejected. If the
   AdminGate server is unreachable, the SDK and gateways reject requests (fail closed).

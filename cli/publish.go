@@ -43,7 +43,7 @@ func publish(c *config, env environment, skipBuild bool, outDir string) error {
 		if runtime.GOOS == "windows" {
 			sh = exec.Command("cmd", "/C", c.Build)
 		}
-		sh.Dir, sh.Stdout, sh.Stderr = c.dir, os.Stdout, os.Stderr
+		sh.Dir, sh.Env, sh.Stdout, sh.Stderr = c.dir, envWithoutKeys(), os.Stdout, os.Stderr
 		if err := sh.Run(); err != nil {
 			return fmt.Errorf("build command %q failed: %w", c.Build, err)
 		}

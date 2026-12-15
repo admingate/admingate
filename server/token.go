@@ -154,13 +154,14 @@ var errUnauthenticated = errors.New("unauthenticated")
 const tokenCacheTTL = 20 * time.Second
 
 // authenticate validates an access token: signature, exp, session row, admin enabled.
-// Positive results are cached tokenCacheTTL per token (§3, §6.3 step 5).
-func (s *Server) authenticate(ctx context.Context, tok string) (*principal, error) {
+// Positive results are cached tokenCacheTTL per token (§3, §6.3 step 5); fresh skips the cache, so that
+// someone whose rights were just withdrawn cannot use them for a last change that stays.
+func (s *Server) authenticate(ctx context.Context, tok string, fresh bool) (*principal, error) {
 	if tok == "" {
 		return nil, errUnauthenticated
 	}
 	key := string(sha256Sum(tok))
-	if p, ok := s.tokens.get(key); ok {
+	if p, ok := s.tokens.get(key); ok && !fresh {
 		s.m.inc("admingate_token_cache_total", "result", "hit")
 		return p, nil
 	}
@@ -219,7 +220,7 @@ type authedHandler func(w http.ResponseWriter, r *http.Request, p *principal)
 // authed requires a valid access JWT and, if perm != "", that permission.
 func (s *Server) authed(perm string, h authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		p, err := s.authenticate(r.Context(), bearer(r))
+		p, err := s.authenticate(r.Context(), bearer(r), r.Method != http.MethodGet)
 		if errors.Is(err, errUnauthenticated) {
 			writeErr(w, 401, "unauthenticated", "missing or invalid access token")
 			return

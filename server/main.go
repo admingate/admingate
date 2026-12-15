@@ -68,8 +68,8 @@ func run(cmd string) error {
 
 func serve(ctx context.Context, s *Server, log *slog.Logger) error {
 	servers := []*http.Server{
-		{Addr: s.cfg.Listen, Handler: s.publicHandler(), ReadHeaderTimeout: 10 * time.Second},
-		{Addr: s.cfg.InternalListen, Handler: s.internalHandler(), ReadHeaderTimeout: 10 * time.Second},
+		{Addr: s.cfg.Listen, Handler: s.publicHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second},
+		{Addr: s.cfg.InternalListen, Handler: s.internalHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second},
 	}
 	errc := make(chan error, len(servers))
 	for _, srv := range servers {

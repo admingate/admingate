@@ -39,7 +39,7 @@ Names used below:
 - Delegation rules for non-super admins at the top level (super admins are unrestricted); a violation → 403 `forbidden`:
   - create/update/delete only roles whose permission set (before and after the change) ⊆ the actor's own effective permissions;
   - assign (create admin / `role_ids`) only roles whose permissions ⊆ the actor's own;
-  - modify, reset the password of, disable, or kick sessions of only admins whose effective permissions ⊆ the actor's own;
+  - modify, reset the password of, disable, or kick sessions of only admins whose effective permissions ⊆ the actor's own. For disabling alone and for kicking, roles granted within an app do not count: they give the actor nothing, and an app must not be able to keep an account from being shut;
   - never change their own (top-level) `role_ids`, `enabled`, `is_super` or password through `PATCH /v1/admin/admins/{id}` (own password: `POST /v1/auth/password`).
   - a PATCH field equal to its current value (`role_ids` compared as a set) is not a change and is not checked.
 - `admingate/apps:write`, `admingate/keys:write` and `admingate/apps:publish` are effectively super-admin level (published JavaScript runs in the portal origin; `api_base` receives users' tokens).
@@ -57,7 +57,7 @@ Accounts and login are shared; permissions are not administered centrally. Two l
 
 ### 2.2 Registration keys
 
-A registration key (`agr_…`) lets a deploy pipeline register apps without anyone opening the portal. On the first `admingate push` or `admingate publish` with an unknown code the app is created, and the key's owner becomes its super admin. The key can then push, publish, roll back, list versions and issue service keys for **the apps it registered, and no others**: an app created in the portal or by another key → 403 `forbidden`. It is never accepted as a service key for authz/introspect or as an access token. Rotating replaces the secret and keeps its apps; revoking disables it for good (its apps keep running and then need their own keys). Holding one is super-admin level, like `admingate/apps:publish`; use one per team.
+A registration key (`agr_…`) lets a deploy pipeline register apps without anyone opening the portal. On the first `admingate push` or `admingate publish` with an unknown code the app is created, and the key's owner becomes its super admin. The key can then push, publish, roll back, list versions and issue service keys for **the apps it registered, and no others**: an app created in the portal or by another key → 403 `forbidden`. It is never accepted as a service key for authz/introspect or as an access token. Rotating replaces the secret and keeps its apps; revoking disables it for good (its apps keep running and then need their own keys). Neither touches the service keys it issued (named `auto`, created by `register-key:<name>`); after a leak revoke those too. Holding one is super-admin level, like `admingate/apps:publish`; use one per team.
 
 ## 3. Tokens and sessions
 
@@ -133,7 +133,7 @@ Audit actions (at least): `auth.login`, `auth.login_failed`, `auth.logout`, `aut
 
 ## 6. HTTP API
 
-All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code>","message":"<human readable, English>"}`. Common error codes: `bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `conflict` 409, `account_locked` 423, `rate_limited` 429, `internal` 500. Specific codes for problems a user can fix: `invalid_app_code` 400 (create app, register), `invalid_username` 400 and `username_taken` 409 (create admin), `password_too_short` 400 (create/update admin, change password), `wrong_password` 400 (change password: `old_password` is incorrect), `unsupported_protocol` 400 (register); internal port: `invalid_service_key` 500, `route_not_declared` 403. Clients show their own localized text per code (the portal has every code in its `en`/`zh-CN` tables and a generic text for unknown codes); `message` is for logs and CLIs. New codes may be added in 1.x; clients must handle unknown ones generically. Timestamps are RFC 3339 strings. IDs of admins/roles/keys are JSON numbers. List endpoints return `{"items":[...]}`.
+All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code>","message":"<human readable, English>"}`. Common error codes: `bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `conflict` 409, `account_locked` 423, `rate_limited` 429, `internal` 500. Specific codes for problems a user can fix: `invalid_app_code` 400 (create app, register), `invalid_username` 400 and `username_taken` 409 (create admin), `permission_in_use` 409 (delete a permission within an app), `password_too_short` 400 (create/update admin, change password), `wrong_password` 400 (change password: `old_password` is incorrect), `unsupported_protocol` 400 (register); internal port: `invalid_service_key` 500, `route_not_declared` 403. Clients show their own localized text per code (the portal has every code in its `en`/`zh-CN` tables and a generic text for unknown codes); `message` is for logs and CLIs. New codes may be added in 1.x; clients must handle unknown ones generically. Timestamps are RFC 3339 strings. IDs of admins/roles/keys are JSON numbers. List endpoints return `{"items":[...]}`.
 
 `Authorization: Bearer <token>` where token is an access JWT, or (only where stated) an `agp_` publish key or an `agr_` registration key. Below, "publish key of `code`" also accepts the registration key that registered `code`.
 
@@ -160,7 +160,7 @@ All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code
 | `PUT /v1/admin/apps/{code}/members/{id}` | super admin of `code` | `{role_ids}` (roles of this app, replaces the set) → `Member` |
 | `PUT`, `DELETE /v1/admin/apps/{code}/super-admins/{id}` | top-level super admin | appoint / remove → `Member`; idempotent |
 | `GET`, `POST /v1/admin/apps/{code}/roles`, `PATCH`, `DELETE …/roles/{id}` | super admin of `code` | like `/v1/admin/roles` below, for the roles of this app; a code of another app → 400 |
-| `GET`, `DELETE /v1/admin/apps/{code}/permissions` | super admin of `code` | like `/v1/admin/permissions` below, for this app |
+| `GET`, `DELETE /v1/admin/apps/{code}/permissions` | super admin of `code` | like `/v1/admin/permissions` below, for this app; `DELETE` → 409 `permission_in_use` while a top-level role still contains it |
 | `GET /v1/admin/register-keys` | `apps:read` | → `{"items":[RegisterKey]}` (no secrets) |
 | `POST /v1/admin/register-keys` | `keys:write` | `{name,owner_id?}` (`owner_id` as for creating an app) → `RegisterKey` + `"secret":"agr_..."` 201 |
 | `POST /v1/admin/register-keys/{id}/rotate` | `keys:write` | → `RegisterKey` + new `secret`; the old one stops working at once |
@@ -224,7 +224,7 @@ Input: app code, original method, original path, `Authorization` header.
 2. `OPTIONS` → 200 with no admin headers (CORS preflight never carries credentials).
 3. Match `<METHOD> <path>` against the app's route table. Matching uses a per-app `net/http.ServeMux` built from the routes (Go 1.22 pattern syntax: `{id}` one segment, `{rest...}` remainder, `GET` also matches `HEAD`, method-less pattern matches any method). Built when routes change; held in memory and refreshed from the DB at most every 5 s (so pushes reach every instance within 5 s). No match, or ServeMux would redirect (unclean path) → 403 `route_not_declared`. Also `route_not_declared`, before matching: the escaped path contains `%2f`, `%2e` or `%5c` (any case), the path contains `;` or `\`, or `path.Clean(path) != path` (a trailing `/` is kept).
 4. Route perm `public` → 200, no admin headers.
-5. Validate token (signature, exp, session row valid, admin enabled). Invalid/missing → 401 `unauthenticated`. Token validation result is cached per token for 20 s (only positive results; cache key = sha256 of token; together with the SDK's 10 s allow cache this keeps the 30 s revocation promise of §3). Service keys are cached 30 s, unknown/revoked ones too (negative cache).
+5. Validate token (signature, exp, session row valid, admin enabled). Invalid/missing → 401 `unauthenticated`. Token validation result is cached per token for 20 s (only positive results; cache key = sha256 of token; together with the SDK's 10 s allow cache this keeps the 30 s revocation promise of §3; write requests on the public port skip this cache). Service keys are cached 30 s, unknown/revoked ones too (negative cache).
 6. Super admin (top-level or of this app), or the required full code is in the admin's permission set → 200, else 403 `forbidden`.
 
 200 response headers (the frozen gateway contract):
@@ -321,7 +321,8 @@ admingate version
   ```
 - publish: GET `<portal>/admingate-portal.json`, abort if protocol 1 unsupported → run build → read Vite manifest → upload `outDir/*` to `<root>/<code>/<version>/` (never overwrite: abort if the target exists) → `POST /v1/apps/register` → delete pruned versions' directories → print the new entry.
 - `server` and `portal` must be `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1`, `::1`, or for any host when the environment sets `insecure: true` (the CLI then prints a one-line warning). Otherwise the CLI aborts before sending credentials.
-- push: `--service-key-file` (registration key only) asks for a service key after the push and writes it to the file (created 0600) unless the file already holds one, so every deploy can run the same command. The file is opened before the key is issued. The backend reads its service key from there; the registration key itself never goes to a running backend.
+- push: `--service-key-file` (registration key only) asks for a service key after the push and writes it to the file unless the file already holds one, so every deploy can run the same command. The file is opened and set to 0600 before the key is issued. The backend reads its service key from there; the registration key itself never goes to a running backend. push warns when it sends a registration key over plain http to another host.
+- The build command and the config file run without the `ADMINGATE_*_KEY` variables.
 - Credentials: `ADMINGATE_REGISTER_KEY` (publish and push), else `ADMINGATE_PUBLISH_KEY` (publish) / `ADMINGATE_SERVICE_KEY` (push). publish without either: prompt for username/password on the TTY (echo off via `stty`) and use a fresh access token for this run only. Nothing is written to disk.
 - npm distribution: `bunx admingate` is a wrapper in the `admingate` package. Its first run downloads the binary of its own version and platform (darwin/linux/windows × amd64/arm64) from the GitHub release into the user cache directory; every run checks it against the SHA-256 table shipped inside the package and executes nothing that does not match. `ADMINGATE_CLI_BASE_URL` points to a mirror (still checked), `ADMINGATE_CLI_BINARY` to a local binary (no download, no check).
 

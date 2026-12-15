@@ -7,6 +7,9 @@ All notable changes are documented here. The project follows [Semantic Versionin
 First release. Frozen contracts: the `/v1` API, the `admingate.yaml` declaration format
 (version 1), the `X-Admingate-*` gateway headers and sub-app protocol 1 (manifest and `ctx`).
 
+Upgrading from 1.0.0-rc.1: stop the old server instances before starting the new ones. Saving
+an admin's roles on an old instance would also drop the roles granted within apps.
+
 ### Server (`admingate-server`)
 
 - Login with argon2id passwords, per-IP and per-username rate limits, account lockout,

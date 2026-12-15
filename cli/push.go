@@ -194,6 +194,9 @@ func push(file, server, key, keyFile string) error {
 	if keyFile != "" && !strings.HasPrefix(key, "agr_") {
 		return errors.New("--service-key-file needs a registration key in $ADMINGATE_REGISTER_KEY")
 	}
+	if _, err := secureURL("server", server, false); err != nil && strings.HasPrefix(key, "agr_") {
+		fmt.Fprintf(os.Stderr, "warning: the registration key is sent to %s in clear text; only do this inside a trusted network\n", server)
+	}
 	var res struct {
 		Permissions, Routes int
 		Unused              []string
@@ -216,7 +219,7 @@ func push(file, server, key, keyFile string) error {
 	return nil
 }
 
-// saveServiceKey asks for a service key and stores it in file (created with mode 0600).
+// saveServiceKey asks for a service key and stores it in file (mode 0600).
 // A file that already holds one is left alone, so every deploy can run the same command.
 func saveServiceKey(file, u string, auth http.Header) error {
 	// Open first: a key must not be issued if it cannot be stored.
@@ -230,6 +233,9 @@ func saveServiceKey(file, u string, auth http.Header) error {
 	} else if st.Size() > 0 {
 		fmt.Printf("Service key: kept the one in %s\n", file)
 		return nil
+	}
+	if err := os.Chmod(file, 0o600); err != nil { // an empty file created beforehand may be readable by others
+		return err
 	}
 	var key struct{ Secret string }
 	if err := callJSON("POST", u, auth, nil, &key); err != nil {

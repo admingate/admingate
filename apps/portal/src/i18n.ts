@@ -57,7 +57,7 @@ const en = {
   'reg.note': 'An app deployed with one of these keys registers itself on first deploy. A key can only touch the apps it registered.',
   'reg.none': 'No registration keys yet', 'reg.hint': 'Set it as ADMINGATE_REGISTER_KEY in the deploy pipeline. Anyone holding it can publish code into this portal: use one key per team.',
   'reg.ownerHint': 'Becomes super admin of every app this key registers.', 'reg.apps': 'Registered apps', 'reg.rotate': 'Rotate',
-  'reg.rotateConfirm': 'Issue a new secret for "{name}"? The old one stops working at once; its apps stay.',
+  'reg.rotateConfirm': 'Issue a new secret for "{name}"? The old one stops working at once; its apps stay. If it leaked, also revoke the service keys it issued: they are named "auto" on each app\'s Keys tab.',
   'reg.revokeConfirm': 'Revoke "{name}"? Deploys using it stop working. Its running apps are not affected, but then need their own keys. To replace a leaked secret, rotate it instead.',
   'audit.at': 'Time', 'audit.actor': 'Actor', 'audit.action': 'Action', 'audit.target': 'Target', 'audit.target_type': 'Target type',
   'audit.target_id': 'Target ID', 'audit.before': 'Before', 'audit.after': 'After', 'audit.none': 'No entries match',
@@ -72,6 +72,7 @@ const en = {
   'err.invalid_app_code': 'Invalid or reserved app code.', 'err.invalid_username': 'Usernames use letters, digits and . _ @ - (at most 64).',
   'err.password_too_short': 'The password must be at least 10 characters.', 'err.wrong_password': 'The current password is incorrect.',
   'err.username_taken': 'This username is already taken.',
+  'err.permission_in_use': 'A top-level role still grants this permission. Ask a top-level admin to remove it there first.',
 }
 
 export type MessageKey = keyof typeof en
@@ -131,7 +132,7 @@ const zh: Record<MessageKey, string> = {
   'reg.note': '用注册密钥部署的应用，首次部署时会自动注册。每把密钥只能操作由它注册的应用。',
   'reg.none': '还没有注册密钥', 'reg.hint': '在部署流水线里设为 ADMINGATE_REGISTER_KEY。持有它的人可以向本门户发布代码，建议每个团队一把。',
   'reg.ownerHint': '由这把密钥注册的应用，默认由此人担任超级管理员。', 'reg.apps': '已注册的应用', 'reg.rotate': '换发',
-  'reg.rotateConfirm': '为“{name}”换发新密钥？旧密钥立即失效，已注册的应用不变。',
+  'reg.rotateConfirm': '为“{name}”换发新密钥？旧密钥立即失效，已注册的应用不变。如果是泄露了，还要在各应用的“密钥”页吊销它签发的服务密钥（名称为 auto）。',
   'reg.revokeConfirm': '吊销“{name}”？用它的部署会失败；已在运行的应用不受影响，但之后要改用各自的密钥。如果只是泄露了，请改用“换发”。',
   'audit.at': '时间', 'audit.actor': '操作人', 'audit.action': '动作', 'audit.target': '对象', 'audit.target_type': '对象类型',
   'audit.target_id': '对象 ID', 'audit.before': '修改前', 'audit.after': '修改后', 'audit.none': '没有匹配的记录',
@@ -146,6 +147,7 @@ const zh: Record<MessageKey, string> = {
   'err.invalid_app_code': '应用代码不合法或为保留字。', 'err.invalid_username': '用户名只能用字母、数字和 . _ @ -，最多 64 个字符。',
   'err.password_too_short': '密码至少 10 个字符。', 'err.wrong_password': '当前密码不正确。',
   'err.username_taken': '该用户名已被使用。',
+  'err.permission_in_use': '顶层角色仍在使用这个权限，请先让顶层管理员从角色里移除。',
 }
 
 const BASE: Record<string, Record<string, string>> = { en, 'zh-CN': zh }
@@ -165,7 +167,7 @@ export function createT(locale: string, overrides: Record<string, Record<string,
 export const ERROR_CODES = [
   'bad_request', 'unauthenticated', 'forbidden', 'not_found', 'conflict', 'account_locked', 'rate_limited', 'internal',
   'unsupported_protocol', 'invalid_service_key', 'route_not_declared', 'authz_unavailable',
-  'invalid_app_code', 'invalid_username', 'password_too_short', 'wrong_password', 'username_taken',
+  'invalid_app_code', 'invalid_username', 'password_too_short', 'wrong_password', 'username_taken', 'permission_in_use',
 ] as const
 
 /** A localized message for any error. Unknown server codes get the generic text, never the server's English message. */

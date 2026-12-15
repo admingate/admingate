@@ -117,12 +117,31 @@ func TestAppScope(t *testing.T) {
 	expect(t, as(mgr, "PATCH", fmt.Sprintf("/v1/admin/admins/%d", aliceID), map[string]any{"password": "taken-over-123"}), 403, "forbidden")
 	expect(t, as(mgr, "DELETE", fmt.Sprintf("/v1/admin/admins/%d/sessions", aliceID), nil), 403, "forbidden")
 
+	// Roles granted by a system never keep an account manager from shutting the account, but still protect it from takeover.
+	bobURL := fmt.Sprintf("/v1/admin/admins/%d", bobID)
+	expect(t, as(mgr, "PATCH", bobURL, map[string]any{"password": "taken-over-123"}), 403, "forbidden")
+	expect(t, as(mgr, "PATCH", bobURL, map[string]any{"enabled": false, "password": "taken-over-123"}), 403, "forbidden")
+	expect(t, as(mgr, "DELETE", bobURL+"/sessions", nil), 204, "")
+	expect(t, as(mgr, "PATCH", bobURL, map[string]any{"enabled": false, "name": "Name bob"}), 200, "")
+	expect(t, as(mgr, "PATCH", bobURL, map[string]any{"enabled": true}), 403, "forbidden")
+	expect(t, as(root, "PATCH", bobURL, map[string]any{"enabled": true}), 200, "")
+
+	// A system cleans up its own roles only: a permission a top-level role still grants stays.
+	e.exec("update permissions set unused = true where app_code = 'orders'")
+	expect(t, as(alice, "DELETE", o+"/permissions?code=orders/order:view", nil), 409, "permission_in_use")
+	expect(t, as(alice, "DELETE", o+"/permissions?code=orders/refund:approve", nil), 204, "")
+	if r = as(root, "GET", "/v1/admin/audit?action=permission.deleted", nil); !strings.Contains(r.raw, "orders/Clerk") {
+		t.Fatal(r.raw)
+	}
+
 	// Only a top-level super admin appoints and removes; removal takes effect, and it is audited.
 	expect(t, as(root, "PUT", fmt.Sprintf("%s/super-admins/%d", o, bobID), nil), 200, "")
 	expect(t, as(root, "PUT", fmt.Sprintf("%s/super-admins/%d", o, bobID), nil), 200, "") // idempotent
 	expect(t, as(root, "PUT", o+"/super-admins/999", nil), 404, "not_found")
 	expect(t, as(fresh("bob"), "GET", o+"/roles", nil), 200, "")
+	expect(t, as(alice, "GET", o+"/roles", nil), 200, "") // cached from here on
 	expect(t, as(root, "DELETE", fmt.Sprintf("%s/super-admins/%d", o, aliceID), nil), 200, "")
+	expect(t, as(alice, "PUT", fmt.Sprintf("%s/members/%d", o, aliceID), map[string]any{"role_ids": []int64{clerk}}), 403, "forbidden") // no last change
 	expect(t, as(fresh("alice"), "GET", o+"/roles", nil), 403, "forbidden")
 	if r = as(root, "GET", "/v1/admin/audit?action=app.super_revoked", nil); len(r.body["items"].([]any)) != 1 {
 		t.Fatal(r.raw)

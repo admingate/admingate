@@ -95,7 +95,7 @@ components:
           type: string
           description: |
             Common: bad_request, unauthenticated, forbidden, not_found, conflict, account_locked, rate_limited, internal.
-            Specific (user-fixable, docs/spec.md §6): invalid_app_code (400), invalid_username (400), username_taken (409),
+            Specific (user-fixable, docs/spec.md §6): invalid_app_code (400), invalid_username (400), username_taken (409), permission_in_use (409),
             password_too_short (400), wrong_password (400), unsupported_protocol (400). Internal port: invalid_service_key (500),
             route_not_declared (403). Clients must treat unknown codes generically; `message` is English, for logs and CLIs.
         message: { type: string }

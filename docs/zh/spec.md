@@ -39,7 +39,7 @@
 - 顶层的非超级管理员委派规则（超级管理员不受限）；违反时返回 403 `forbidden`：
   - 只能创建、修改、删除权限集合（修改前和修改后）⊆ 自己有效权限的角色；
   - 只能分配（创建管理员 / `role_ids`）权限 ⊆ 自己权限的角色；
-  - 只能修改、重置密码、停用、踢下线有效权限 ⊆ 自己权限的管理员；
+  - 只能修改、重置密码、停用、踢下线有效权限 ⊆ 自己权限的管理员。仅停用账号或踢下线时，不计各系统自己授予的角色：这两个操作不会让操作者得到任何权限，任何系统也不应该能让一个账号停用不了；
   - 不能通过 `PATCH /v1/admin/admins/{id}` 修改自己的（顶层）`role_ids`、`enabled`、`is_super` 或密码（改自己的密码用 `POST /v1/auth/password`）。
   - PATCH 里与当前值相同的字段（`role_ids` 按集合比较）不算修改，不做检查。
 - `admingate/apps:write`、`admingate/keys:write` 和 `admingate/apps:publish` 实际上等同超级管理员（发布的 JavaScript 运行在门户源下；`api_base` 会收到用户的 token）。
@@ -57,7 +57,7 @@
 
 ### 2.2 注册密钥
 
-注册密钥（`agr_…`）让部署流水线自己注册系统，不用有人先打开门户。用它第一次执行 `admingate push` 或 `admingate publish` 时，如果系统代号不存在就创建系统，密钥的归属人成为该系统超级管理员。之后它可以推送、发布、回滚、查看版本、签发服务密钥，但**只限由它注册的系统**：在门户里创建的、或由别的密钥注册的系统 → 403 `forbidden`。它不能当作服务密钥用于 authz/introspect，也不能当作访问 token。换发会替换密钥、保留它的系统；吊销后永久失效（它的系统继续运行，之后要改用各自的密钥）。持有它等同超级管理员级别，和 `admingate/apps:publish` 一样；建议每个团队一把。
+注册密钥（`agr_…`）让部署流水线自己注册系统，不用有人先打开门户。用它第一次执行 `admingate push` 或 `admingate publish` 时，如果系统代号不存在就创建系统，密钥的归属人成为该系统超级管理员。之后它可以推送、发布、回滚、查看版本、签发服务密钥，但**只限由它注册的系统**：在门户里创建的、或由别的密钥注册的系统 → 403 `forbidden`。它不能当作服务密钥用于 authz/introspect，也不能当作访问 token。换发会替换密钥、保留它的系统；吊销后永久失效（它的系统继续运行，之后要改用各自的密钥）。两者都不影响它签发过的服务密钥（名称 `auto`，创建者 `register-key:<名称>`）；如果是泄露，这些也要一并吊销。持有它等同超级管理员级别，和 `admingate/apps:publish` 一样；建议每个团队一把。
 
 ## 3. Token 与会话
 
@@ -133,7 +133,7 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
 
 ## 6. HTTP 接口
 
-所有请求体和返回体都是 JSON（`Content-Type: application/json`）。错误：`{"error":"<code>","message":"<给人看的英文说明>"}`。通用错误码：`bad_request` 400、`unauthenticated` 401、`forbidden` 403、`not_found` 404、`conflict` 409、`account_locked` 423、`rate_limited` 429、`internal` 500。用户可以自行修正的问题有专门的错误码：`invalid_app_code` 400（创建系统、注册）、`invalid_username` 400 和 `username_taken` 409（创建管理员）、`password_too_short` 400（创建/修改管理员、修改密码）、`wrong_password` 400（修改密码：`old_password` 不正确）、`unsupported_protocol` 400（注册）；内网端口：`invalid_service_key` 500、`route_not_declared` 403。客户端按错误码显示自己的本地化文案（门户的 `en`/`zh-CN` 文案表包含所有错误码，未知错误码显示通用文案）；`message` 供日志和命令行使用。1.x 可能新增错误码，客户端必须对未知错误码做通用处理。时间戳为 RFC 3339 字符串。管理员、角色、密钥的 ID 是 JSON 数字。列表接口返回 `{"items":[...]}`。
+所有请求体和返回体都是 JSON（`Content-Type: application/json`）。错误：`{"error":"<code>","message":"<给人看的英文说明>"}`。通用错误码：`bad_request` 400、`unauthenticated` 401、`forbidden` 403、`not_found` 404、`conflict` 409、`account_locked` 423、`rate_limited` 429、`internal` 500。用户可以自行修正的问题有专门的错误码：`invalid_app_code` 400（创建系统、注册）、`invalid_username` 400 和 `username_taken` 409（创建管理员）、`permission_in_use` 409（在系统内删除权限码）、`password_too_short` 400（创建/修改管理员、修改密码）、`wrong_password` 400（修改密码：`old_password` 不正确）、`unsupported_protocol` 400（注册）；内网端口：`invalid_service_key` 500、`route_not_declared` 403。客户端按错误码显示自己的本地化文案（门户的 `en`/`zh-CN` 文案表包含所有错误码，未知错误码显示通用文案）；`message` 供日志和命令行使用。1.x 可能新增错误码，客户端必须对未知错误码做通用处理。时间戳为 RFC 3339 字符串。管理员、角色、密钥的 ID 是 JSON 数字。列表接口返回 `{"items":[...]}`。
 
 `Authorization: Bearer <token>`，token 为访问 JWT，或（仅在注明处）`agp_` 发布密钥或 `agr_` 注册密钥。下文“`code` 的发布密钥”同时接受注册了 `code` 的那把注册密钥。
 
@@ -160,7 +160,7 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
 | `PUT /v1/admin/apps/{code}/members/{id}` | `code` 的超级管理员 | `{role_ids}`（本系统的角色，整体替换）→ `Member` |
 | `PUT`、`DELETE /v1/admin/apps/{code}/super-admins/{id}` | 顶层超级管理员 | 任命 / 撤换 → `Member`；幂等 |
 | `GET`、`POST /v1/admin/apps/{code}/roles`，`PATCH`、`DELETE …/roles/{id}` | `code` 的超级管理员 | 同下面的 `/v1/admin/roles`，对象是本系统的角色；包含其他系统的权限码 → 400 |
-| `GET`、`DELETE /v1/admin/apps/{code}/permissions` | `code` 的超级管理员 | 同下面的 `/v1/admin/permissions`，只限本系统 |
+| `GET`、`DELETE /v1/admin/apps/{code}/permissions` | `code` 的超级管理员 | 同下面的 `/v1/admin/permissions`，只限本系统；顶层角色仍包含该权限码时 `DELETE` → 409 `permission_in_use` |
 | `GET /v1/admin/register-keys` | `apps:read` | → `{"items":[RegisterKey]}`（不含密钥明文） |
 | `POST /v1/admin/register-keys` | `keys:write` | `{name,owner_id?}`（`owner_id` 规则同创建系统）→ `RegisterKey` + `"secret":"agr_..."` 201 |
 | `POST /v1/admin/register-keys/{id}/rotate` | `keys:write` | → `RegisterKey` + 新的 `secret`；旧密钥立即失效 |
@@ -224,7 +224,7 @@ AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, targ
 2. `OPTIONS` → 200，不带管理员信息头（CORS 预检从不携带凭据）。
 3. 用 `<METHOD> <path>` 匹配该系统的路由表。匹配用每个系统一个、由路由构建的 `net/http.ServeMux`（Go 1.22 模式语法：`{id}` 匹配一段，`{rest...}` 匹配余下部分，`GET` 同时匹配 `HEAD`，不带方法的模式匹配任意方法）。路由变化时构建；保存在内存中，最多每 5 秒从数据库刷新一次（所以推送在 5 秒内到达所有实例）。没有匹配，或 ServeMux 会重定向（路径不规整）→ 403 `route_not_declared`。以下情况在匹配前也返回 `route_not_declared`：转义后的路径包含 `%2f`、`%2e` 或 `%5c`（不区分大小写），路径包含 `;` 或 `\`，或 `path.Clean(path) != path`（保留末尾的 `/`）。
 4. 路由 perm 为 `public` → 200，不带管理员信息头。
-5. 校验 token（签名、exp、会话记录有效、管理员已启用）。无效或缺失 → 401 `unauthenticated`。token 校验结果按 token 缓存 20 秒（只缓存通过的结果；缓存键 = token 的 sha256；加上 SDK 10 秒的放行缓存，满足 §3 承诺的 30 秒撤销时限）。服务密钥缓存 30 秒，未知或已撤销的也缓存（负缓存）。
+5. 校验 token（签名、exp、会话记录有效、管理员已启用）。无效或缺失 → 401 `unauthenticated`。token 校验结果按 token 缓存 20 秒（只缓存通过的结果；缓存键 = token 的 sha256；加上 SDK 10 秒的放行缓存，满足 §3 承诺的 30 秒撤销时限；公网端口的写请求不走这个缓存）。服务密钥缓存 30 秒，未知或已撤销的也缓存（负缓存）。
 6. 超级管理员（顶层或本系统的），或所需的完整权限码在管理员的权限集合中 → 200，否则 403 `forbidden`。
 
 200 返回头（冻结的网关约定）：
@@ -321,7 +321,8 @@ admingate version
   ```
 - publish：GET `<portal>/admingate-portal.json`，不支持协议 1 则中止 → 运行构建 → 读取 Vite manifest → 把 `outDir/*` 上传到 `<root>/<code>/<version>/`（从不覆盖：目标已存在则中止）→ `POST /v1/apps/register` → 删除被清理版本的目录 → 打印新的 entry。
 - `server` 和 `portal` 必须是 `https://`；只有 `localhost`、`127.0.0.1`、`::1`，或该环境设置了 `insecure: true` 时的任意主机，才接受明文 `http://`（此时命令行工具打印一行警告）。否则命令行工具在发送凭据之前中止。
-- push：`--service-key-file`（仅限注册密钥）在推送后申请一把服务密钥写入该文件（以 0600 创建）；文件里已有内容则不动，所以每次部署都可以执行同一条命令。先打开文件再申请密钥。后端从这个文件读服务密钥；注册密钥本身不进入运行中的后端。
+- push：`--service-key-file`（仅限注册密钥）在推送后申请一把服务密钥写入该文件；文件里已有内容则不动，所以每次部署都可以执行同一条命令。先打开文件并设为 0600，再申请密钥。后端从这个文件读服务密钥；注册密钥本身不进入运行中的后端。用明文 http 把注册密钥发往其他主机时，push 会打印警告。
+- 构建命令和配置文件在运行时拿不到 `ADMINGATE_*_KEY` 环境变量。
 - 凭据：先看 `ADMINGATE_REGISTER_KEY`（publish 和 push），再看 `ADMINGATE_PUBLISH_KEY`（publish）或 `ADMINGATE_SERVICE_KEY`（push）。publish 两个都没有时在 TTY 上提示输入用户名和密码（通过 `stty` 关闭回显），并只在本次运行中使用新拿到的访问 token。不往磁盘写任何东西。
 - npm 分发：`bunx admingate` 是 `admingate` 包里的包装脚本。首次运行从 GitHub Release 下载与自身版本和平台对应的二进制（darwin/linux/windows × amd64/arm64）到用户缓存目录；每次运行都用包内附带的 SHA-256 表校验，不一致就绝不执行。`ADMINGATE_CLI_BASE_URL` 指向镜像（仍然校验），`ADMINGATE_CLI_BINARY` 指向本地二进制（不下载、不校验）。
 

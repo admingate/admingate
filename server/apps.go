@@ -239,7 +239,7 @@ func (s *Server) publisher(w http.ResponseWriter, r *http.Request, code, perm st
 		}
 		return a, false
 	}
-	p, err := s.authenticate(r.Context(), tok)
+	p, err := s.authenticate(r.Context(), tok, r.Method != http.MethodGet)
 	switch {
 	case err == errUnauthenticated:
 		writeErr(w, 401, "unauthenticated", "missing or invalid access token")
@@ -358,8 +358,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 			select array(select version from d)`, req.Code, req.Version, s.cfg.VersionKeep).Scan(&pruned); err != nil {
 			return err
 		}
-		return audit(ctx, tx, who.actor, "app.published", "app", req.Code, map[string]any{"version": before.Version},
-			map[string]any{"version": req.Version, "entry": req.Entry, "pruned": pruned})
+		return audit(ctx, tx, who.actor, "app.published", "app", req.Code, map[string]any{"version": before.Version, "api_base": before.APIBase},
+			map[string]any{"version": req.Version, "entry": req.Entry, "api_base": req.APIBase, "pruned": pruned})
 	})
 	if err != nil {
 		s.fail(w, r, err)
@@ -398,8 +398,8 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 			where code = $1 returning `+appCols, req.Code, req.Version); err != nil {
 			return err
 		}
-		return audit(ctx, tx, who.actor, "app.rolled_back", "app", req.Code, map[string]any{"version": before.Version},
-			map[string]any{"version": req.Version})
+		return audit(ctx, tx, who.actor, "app.rolled_back", "app", req.Code, map[string]any{"version": before.Version, "api_base": before.APIBase},
+			map[string]any{"version": req.Version, "api_base": out.APIBase})
 	})
 	if err != nil {
 		s.fail(w, r, err)

@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -176,7 +177,7 @@ func loadConfig(file string) (*config, error) {
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = filepath.Dir(abs)
-	cmd.Env = append(os.Environ(), "ADMINGATE_CONFIG_FILE="+abs)
+	cmd.Env = append(envWithoutKeys(), "ADMINGATE_CONFIG_FILE="+abs)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -270,6 +271,15 @@ func redact(u string) string {
 		return u
 	}
 	return p.Redacted()
+}
+
+// envWithoutKeys is the environment for commands of the project (build, config): a malicious
+// build dependency must not find the deploy keys there.
+func envWithoutKeys() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return strings.HasPrefix(name, "ADMINGATE_") && strings.HasSuffix(name, "_KEY")
+	})
 }
 
 // secureURL refuses plain http except for loopback hosts, or when the environment opted in

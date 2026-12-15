@@ -192,7 +192,7 @@ func (s *Server) handleAuthz(w http.ResponseWriter, r *http.Request) {
 		respond(200, "allow", map[string]any{"allow": true})
 		return
 	}
-	p, err := s.authenticate(ctx, bearer(r))
+	p, err := s.authenticate(ctx, bearer(r), false)
 	if err == errUnauthenticated {
 		deny(401, "unauthenticated")
 		return
@@ -230,7 +230,7 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	p, err := s.authenticate(r.Context(), req.Token)
+	p, err := s.authenticate(r.Context(), req.Token, false)
 	if err == errUnauthenticated {
 		writeJSON(w, 200, map[string]any{"active": false})
 		return
@@ -338,7 +338,12 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	codes, unused := []string{}, []string{}
+	codes, unused, public := []string{}, []string{}, []string{}
+	for _, rt := range routes {
+		if rt.Perm == "public" {
+			public = append(public, rt.pattern())
+		}
+	}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if reg != nil {
 			if err := reg.claim(ctx, tx, app, m.Name); err != nil {
@@ -369,7 +374,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		return audit(ctx, tx, who, "app.manifest_pushed", "app", app, nil, map[string]any{"permissions": codes, "routes": len(routes), "unused": unused})
+		return audit(ctx, tx, who, "app.manifest_pushed", "app", app, nil, map[string]any{"permissions": codes, "routes": len(routes), "public": public, "unused": unused})
 	})
 	if err != nil {
 		s.fail(w, r, err)
