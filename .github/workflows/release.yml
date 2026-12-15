@@ -44,7 +44,7 @@ jobs:
           pre=$([[ $GITHUB_REF_NAME == *-* ]] && echo --prerelease || true)
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
       - uses: actions/upload-artifact@v4
-        with: { name: sha256sums, path: dist/SHA256SUMS }
+        with: { name: sha256sums, path: dist/SHA256SUMS, overwrite: true }
 
   npm:
     needs: binaries
