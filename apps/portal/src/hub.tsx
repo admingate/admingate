@@ -1,7 +1,7 @@
 import {
   Alert, Box, Button, Center, Checkbox, CloseButton, createToaster, Switch, Dialog, EmptyState, Portal, Spinner, Stack, Text, Toast, Toaster,
 } from '@chakra-ui/react'
-import { fail, type Page, type PortalConfig, type Profile, type Session } from '@admingate/shell'
+import { fail, type Page, type PortalConfig, type Profile, type Session } from 'admingate'
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { errorText, type T } from './i18n'
 import { ICONS } from './route'

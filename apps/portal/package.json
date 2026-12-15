@@ -1,22 +1,15 @@
 {
-  "name": "@admingate/portal",
-  "version": "0.1.0",
-  "description": "AdminGate portal: the site, and a prebuilt start() used by runStandalone",
-  "license": "Apache-2.0",
+  "name": "admingate-portal",
+  "private": true,
   "type": "module",
-  "exports": {
-    ".": { "types": "./lib.d.ts", "default": "./dist/lib/index.js" },
-    "./package.json": "./package.json"
-  },
-  "files": ["dist", "lib.d.ts"],
   "scripts": {
     "dev": "vite --port 15173 --strictPort",
-    "build": "vite build && vite build --mode lib",
+    "build": "vite build",
+    "build:lib": "vite build --mode lib",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test",
     "mock": "bun dev/mock.ts"
   },
-  "peerDependencies": { "@admingate/shell": "^0.1.0" },
   "devDependencies": {
     "@chakra-ui/react": "^3.38.0",
     "@emotion/cache": "^11.14.0",

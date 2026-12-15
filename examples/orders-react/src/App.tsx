@@ -1,8 +1,8 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { Box, ChakraProvider, Spinner } from '@chakra-ui/react'
-import { system } from '@admingate/chakra-theme'
-import { useShell } from '@admingate/shell-react'
+import { system } from 'admingate/chakra'
+import { useShell } from 'admingate/react'
 import './app.css'
 
 // Pages are separate chunks, loaded on first visit.

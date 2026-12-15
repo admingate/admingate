@@ -1,5 +1,5 @@
 import { Alert, Badge, Box, Button, Code, DataList, Field, HStack, Input, Link, NativeSelect, SimpleGrid, Stack, Table, Tabs, Text } from '@chakra-ui/react'
-import { navigate } from '@admingate/shell'
+import { navigate } from 'admingate'
 import { useState } from 'react'
 import { Empty, ErrorBox, errorText, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, TableBox, Toggle, useHub, useLoad, type App } from './hub'
 

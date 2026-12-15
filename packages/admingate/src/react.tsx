@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { AppContext, AppDefinition } from '@admingate/shell'
+import type { AppContext, AppDefinition } from './types'
 
 // rev changes on every `profile` event, so every useShell() consumer re-renders with the new permissions.
 const Shell = createContext<{ ctx: AppContext; rev: number } | null>(null)

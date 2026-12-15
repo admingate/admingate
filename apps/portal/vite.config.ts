@@ -1,14 +1,16 @@
 import { defineConfig } from 'vite'
-import pkg from './package.json' with { type: 'json' }
+import pkg from '../../packages/admingate/package.json' with { type: 'json' }
 
 const src = (p: string) => decodeURIComponent(new URL(p, import.meta.url).pathname)
 
-// `vite build` = the site (dist/site); `vite build --mode lib` = start() with React/Chakra bundled (dist/lib).
+// `vite build` = the site (dist/site); `vite build --mode lib` = start() with React/Chakra bundled,
+// written into the npm package as `admingate/portal` (packages/admingate/dist/portal.js).
 export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
-      '@admingate/shell': src('../../packages/shell/src/index.ts'),
-      '@admingate/chakra-theme': src('../../packages/chakra-theme/src/index.ts'),
+      // The first match wins and `admingate` also matches `admingate/*`: keep it last.
+      'admingate/chakra': src('../../packages/admingate/src/chakra.ts'),
+      admingate: src('../../packages/admingate/src/index.ts'),
     },
   },
   publicDir: mode === 'lib' ? false : 'public',
@@ -18,7 +20,7 @@ export default defineConfig(({ mode }) => ({
       onLog: (level, log, next) => void (log.code !== 'MODULE_LEVEL_DIRECTIVE' && next(level, log)),
     },
     ...(mode === 'lib'
-      ? { outDir: 'dist/lib', minify: true, lib: { entry: 'src/start.tsx', formats: ['es' as const], fileName: 'index' } }
+      ? { outDir: '../../packages/admingate/dist', emptyOutDir: false, minify: true, lib: { entry: 'src/start.tsx', formats: ['es' as const], fileName: 'portal' } }
       : { outDir: 'dist/site' }),
     chunkSizeWarningLimit: 1200, // React + Chakra in one file is expected
   },

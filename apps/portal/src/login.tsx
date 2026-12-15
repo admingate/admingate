@@ -1,5 +1,5 @@
 import { Alert, Box, Button, Center, Field, Image, Input, Stack, Text } from '@chakra-ui/react'
-import { HubError, type PortalConfig } from '@admingate/shell'
+import { HubError, type PortalConfig } from 'admingate'
 import { useState, type FormEvent } from 'react'
 import { errorText } from './hub'
 import type { T } from './i18n'

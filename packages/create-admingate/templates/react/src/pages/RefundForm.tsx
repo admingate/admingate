@@ -3,7 +3,7 @@
 // Rename it, point it at your own API, and update `pages` in admingate.config.ts and the routes in App.tsx.
 import { useState, type FormEvent } from 'react'
 import { Alert, Button, Field, Heading, Input, Stack, Text } from '@chakra-ui/react'
-import { useShell } from '@admingate/shell-react'
+import { useShell } from 'admingate/react'
 import { errorText, type Order } from '../api'
 
 type Fields = { order_id: string; amount: string }

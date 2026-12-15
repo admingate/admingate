@@ -5,9 +5,9 @@
     "resolveJsonModule": true,
     "types": ["vite/client"],
     "paths": {
-      "@admingate/shell": ["../../packages/shell/src/index.ts"],
-      "@admingate/chakra-theme": ["../../packages/chakra-theme/src/index.ts"]
+      "admingate": ["../../packages/admingate/src/index.ts"],
+      "admingate/chakra": ["../../packages/admingate/src/chakra.ts"]
     }
   },
-  "include": ["src", "vite.config.ts", "lib.d.ts"]
+  "include": ["src", "vite.config.ts"]
 }

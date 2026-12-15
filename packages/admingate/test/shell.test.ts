@@ -208,3 +208,8 @@ test('mount gets a ctx that names members an older portal does not provide', asy
   expect((seen as unknown as Record<string, unknown>).somethingElse).toBeUndefined() // only known members throw
   expect(() => seen!.getToken).toThrow('admingate: ctx.getToken is not provided by this portal (protocol 1); upgrade the portal')
 })
+
+test('the main entry bundles without any dependency and without the portal', async () => {
+  const r = await Bun.build({ entrypoints: [new URL('../src/index.ts', import.meta.url).pathname], packages: 'external' })
+  expect(await r.outputs[0].text()).not.toMatch(/\bimport\b|\brequire\(/)
+})

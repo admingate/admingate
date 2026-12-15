@@ -93,7 +93,7 @@ export interface PortalConfig {
   apiBase?: string
 }
 
-/** Argument of `start()` exported by `@admingate/portal`. */
+/** Argument of `start()` exported by `admingate/portal`. */
 export interface StartOptions {
   /** The portal creates its `#admingate` shadow host inside this element. */
   container: HTMLElement

@@ -4,7 +4,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { Alert, Badge, Button, Center, HStack, Heading, Input, Spinner, Stack, Table, Text } from '@chakra-ui/react'
-import { Can, useShell } from '@admingate/shell-react'
+import { Can, useShell } from 'admingate/react'
 import { errorText, type Order } from '../api'
 
 const PAGE_SIZE = 20

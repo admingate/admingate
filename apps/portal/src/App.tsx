@@ -1,5 +1,5 @@
 import { Avatar, Box, Button, Flex, Image, Link, Menu, Portal, Stack, Text } from '@chakra-ui/react'
-import { can, navigate, type DefinedApp, type PortalConfig, type Profile, type Session } from '@admingate/shell'
+import { can, navigate, type DefinedApp, type PortalConfig, type Profile, type Session } from 'admingate'
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { AdminArea } from './admin'
 import { Account } from './account'
