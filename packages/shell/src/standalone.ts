@@ -1,13 +1,13 @@
 // Separate entry (`@adminhub/shell/standalone`) so production builds of sub-apps never see
 // the dynamic import of @adminhub/portal, which only dev installs provide.
-import type { DefinedApp, StandaloneOptions, StartOptions } from './types'
+import type { DefinedApp, StandaloneOptions } from './types'
 
 /** Runs one sub-app inside the real portal frame for local development (needs `@adminhub/portal` installed). */
 export async function runStandalone(app: DefinedApp, opts: StandaloneOptions = {}): Promise<void> {
   const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {}
-  let portal: { start(o: StartOptions): Promise<void> }
+  let portal: typeof import('@adminhub/portal')
   try {
-    // @ts-ignore -- a bare specifier on purpose: the consuming app's bundler resolves it (dev dependency of the app)
+    // A bare specifier on purpose: the consuming app's bundler resolves it (dev dependency of the app).
     portal = await import('@adminhub/portal')
   } catch (e) {
     throw new Error('adminhub: runStandalone needs @adminhub/portal — run `bun add -d @adminhub/portal`', { cause: e })
