@@ -203,7 +203,7 @@ export function AppDetail({ code }: { code: string }) {
         </HStack>
       </PageHeader>
       <Tabs.Root key={code} defaultValue={own ? 'members' : 'settings'} variant="line" lazyMount unmountOnExit>
-        <Tabs.List mb="4" overflowX="auto" overflowY="hidden">
+        <Tabs.List mb="4" whiteSpace="nowrap" overflowX="auto" overflowY="hidden">
           {own && (
             <>
               <Tabs.Trigger value="members">{t('members')}</Tabs.Trigger>

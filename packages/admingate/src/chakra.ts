@@ -42,7 +42,7 @@ export const shadowRootConfig = defineConfig({
   cssVarsRoot: ':host',
   conditions: { light: ':host &, .light &' },
   preflight: { scope: ':host' },
-  globalCss: { ':host': { ...defaultConfig.globalCss?.html, colorPalette: 'brand' } },
+  globalCss: { ':host': { ...defaultConfig.globalCss?.html, colorPalette: 'brand' }, th: { whiteSpace: 'nowrap' } },
 })
 
 export function createAdmingateSystem(...overrides: SystemConfig[]) {

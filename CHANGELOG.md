@@ -9,6 +9,8 @@ First release. Frozen contracts: the `/v1` API, the `admingate.yaml` declaration
 
 Upgrading from 1.0.0-rc.1: stop the old server instances before starting the new ones. Saving
 an admin's roles on an old instance would also drop the roles granted within apps.
+Existing roles become top-level roles and keep working. Existing apps have no super admin of
+their own until a top-level super admin appoints one (Apps → the app → Members).
 
 ### Server (`admingate-server`)
 
