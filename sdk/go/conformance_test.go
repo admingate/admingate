@@ -19,6 +19,9 @@ const (
 	confKey      = "ahs_conformance"
 )
 
+// confGroups are the conformance groups (protocol/contract versions, conformance/README.md) this SDK passes.
+var confGroups = []string{"1"}
+
 type confCase struct {
 	Name   string
 	Route  struct{ Method, Path string }
@@ -42,9 +45,16 @@ func TestConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cases []confCase
-	if err := json.Unmarshal(raw, &cases); err != nil {
+	var file struct{ Groups map[string][]confCase }
+	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
+	}
+	var cases []confCase
+	for _, g := range confGroups {
+		if len(file.Groups[g]) == 0 {
+			t.Fatalf("conformance group %q is missing or empty", g)
+		}
+		cases = append(cases, file.Groups[g]...)
 	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {

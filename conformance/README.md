@@ -2,8 +2,19 @@
 
 `cases.json` describes how every AdminHub backend SDK must behave in front of the
 authz endpoint (spec §11, §12). An SDK in any language passes when its runner
-executes every case below and all checks hold. The Go runner is
+executes every case of the groups it declares and all checks hold. The Go runner is
 [`sdk/go/conformance_test.go`](../sdk/go/conformance_test.go) — copy its shape.
+
+## Groups
+
+```jsonc
+{ "groups": { "1": [ /* cases */ ] } }
+```
+
+Cases are grouped by contract version. Group `"1"` is the AdminHub 1.x authz contract. A later
+version adds a new group with the cases for its new behaviour; existing groups never change meaning.
+Each SDK declares the groups it passes in its runner (Go: `confGroups` in `conformance_test.go`);
+the runner runs exactly those groups and fails when a declared group is missing.
 
 ## Runner parameters (fixed)
 
