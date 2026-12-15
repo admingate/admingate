@@ -165,7 +165,7 @@ bun create adminhub orders
 
 - `src/app.ts`：`defineApp` 和 `reactMount`，清单从 `adminhub.config.ts` 的 `app` 读取。
 - `src/main.tsx`：本地入口，调用 `runStandalone`。
-- `src/App.tsx`：Chakra Provider（使用 `@adminhub/chakra-theme`）和路由，basename 取 `basePath`。
+- `src/theme.ts`：引入 `@adminhub/chakra-theme`；`src/App.tsx` 用它包 Chakra Provider 并设置路由，basename 取 `basePath`。
 - 一个示例列表页：表格、分页、搜索，用 `ctx.request()` 请求数据，用 `<Can>` 控制按钮显示。
 - 一个示例表单页：带校验和提交，以及无权限时的处理。
 - `adminhub.config.ts`：清单（`code`、`name` 按命令参数填好，页面和权限）以及测试、正式环境的地址；凭据从环境变量读取。
@@ -184,7 +184,7 @@ bun create adminhub orders
 
 | 字段 | 示例 | 说明 |
 | --- | --- | --- |
-| `code` | `orders` | 系统代号，唯一；也是路由前缀和权限前缀 |
+| `code` | `orders` | 系统代号，唯一；也是路由前缀和权限前缀。`adminhub`、`api`、`apps`、`assets`、`login` 与门户的顶层路径冲突，保留不用 |
 | `name` | 订单系统 | 系统切换器里的名字 |
 | `entry` | `/apps/orders/1.4.0-a1b2c3/index.js` | 当前生效版本的入口 |
 | `version` | `1.4.0-a1b2c3` | 版本号加 git 短 SHA |
@@ -542,7 +542,7 @@ README 的快速上手据此分几步：在门户里创建 `orders`、`billing` 
 | 子应用接入协议 | 清单里的 `protocol` 由壳库自动写入。门户构建时生成 `/adminhub-portal.json`，写明支持哪些协议版本；`adminhub publish` 先读这个文件，不支持就拒绝发布，避免发布后白屏 |
 | 门户与壳库升级 | 子应用自带框架，门户和壳库升级不要求子应用重新发布；门户至少同时支持当前和上一个协议版本 |
 | 子应用清单与 `ctx` | 字段只增不改；门户遇到不认识的字段直接忽略，子应用用到门户还没提供的 `ctx` 能力时由壳库给出明确报错 |
-| 账号权限中心接口 | `/v1` 只增加字段和接口，不改含义、不删除；破坏性改动走 `/v2`，旧版本至少保留一个大版本周期 |
+| 账号权限中心接口 | `/v1` 只增加字段、接口和错误码，不改含义、不删除，客户端对不认识的错误码按通用错误处理；破坏性改动走 `/v2`，旧版本至少保留一个大版本周期 |
 | 声明文件 | 顶层带 `version: 1`；账号权限中心同时接受当前和上一个格式版本 |
 | 网关请求头 | `X-Adminhub-*` 在 1.0 冻结；之后只增加新头，不改、不删已有的头 |
 | 各语言 SDK | 写明支持的账号权限中心最低版本；一致性测试按版本分组，SDK 声明通过哪一组 |

@@ -165,7 +165,7 @@ The default template uses the same stack as the portal: Vite, React 19, Chakra U
 
 - `src/app.ts`: `defineApp` and `reactMount`; the manifest is read from `app` in `adminhub.config.ts`.
 - `src/main.tsx`: local entry, calls `runStandalone`.
-- `src/App.tsx`: Chakra Provider (using `@adminhub/chakra-theme`) and router, with basename taken from `basePath`.
+- `src/theme.ts`: imports `@adminhub/chakra-theme`; `src/App.tsx` wraps the app in a Chakra Provider with it and sets up the router, with basename taken from `basePath`.
 - An example list page: table, pagination, search; fetches data with `ctx.request()` and shows buttons with `<Can>`.
 - An example form page: validation and submit, plus handling of missing permissions.
 - `adminhub.config.ts`: the manifest (`code` and `name` filled from the command arguments, pages and permissions) and the staging and production addresses; credentials are read from environment variables.
@@ -184,7 +184,7 @@ Each sub-app has one row in the registry, written automatically by the publish t
 
 | Field | Example | Meaning |
 | --- | --- | --- |
-| `code` | `orders` | System code, unique; also the route prefix and permission prefix |
+| `code` | `orders` | System code, unique; also the route prefix and permission prefix. `adminhub`, `api`, `apps`, `assets` and `login` collide with the portal's top-level paths and are reserved |
 | `name` | Orders | Name in the app switcher |
 | `entry` | `/apps/orders/1.4.0-a1b2c3/index.js` | Entry of the active version |
 | `version` | `1.4.0-a1b2c3` | Version plus git short SHA |
@@ -542,7 +542,7 @@ Every part is released independently; the rules below ensure that upgrading one 
 | Sub-app protocol | `protocol` in the manifest is written automatically by the shell. The portal build generates `/adminhub-portal.json` listing the supported protocol versions; `adminhub publish` reads this file first and refuses to publish if unsupported, avoiding a blank screen after publishing |
 | Portal and shell upgrades | Sub-apps bundle their own framework, so upgrading the portal or the shell does not require republishing sub-apps; the portal supports at least the current and the previous protocol version |
 | Sub-app manifest and `ctx` | Fields are only added, never changed; the portal ignores fields it does not know, and if a sub-app uses a `ctx` capability the portal does not provide yet, the shell reports a clear error |
-| Account and permission center API | `/v1` only gains fields and endpoints, never changes meanings or removes anything; breaking changes go to `/v2`, and the old version is kept for at least one major version cycle |
+| Account and permission center API | `/v1` only gains fields, endpoints and error codes, never changes meanings or removes anything, and clients treat unknown error codes as generic errors; breaking changes go to `/v2`, and the old version is kept for at least one major version cycle |
 | Declaration file | Top level carries `version: 1`; the account and permission center accepts the current and the previous format version |
 | Gateway headers | `X-Adminhub-*` is frozen in 1.0; later only new headers are added, existing ones are never changed or removed |
 | Language SDKs | Each states the minimum account and permission center version it supports; conformance tests are grouped by version, and an SDK declares which group it passes |
