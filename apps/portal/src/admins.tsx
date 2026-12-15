@@ -115,7 +115,10 @@ export function Admins() {
                                 {editable(a) && (
                                   <>
                                     <Menu.Item value="edit" onSelect={() => setDlg({ kind: 'edit', admin: a })}>{t('edit')}</Menu.Item>
-                                    <Menu.Item value="password" onSelect={() => setDlg({ kind: 'password', admin: a })}>{t('admins.resetPassword')}</Menu.Item>
+                                    {/* Own password: user menu → change password (needs the old one). */}
+                                    {a.id !== profile.id && (
+                                      <Menu.Item value="password" onSelect={() => setDlg({ kind: 'password', admin: a })}>{t('admins.resetPassword')}</Menu.Item>
+                                    )}
                                   </>
                                 )}
                                 <Menu.Item value="sessions" onSelect={() => setDlg({ kind: 'sessions', admin: a })}>{t('admins.sessions')}</Menu.Item>
