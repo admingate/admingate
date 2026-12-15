@@ -1,9 +1,9 @@
-import { Avatar, Box, Button, Flex, Image, Link, Menu, Portal, Stack, Text } from '@chakra-ui/react'
+import { Avatar, Badge, Box, Button, Flex, Image, Link, Menu, Portal, Stack, Text } from '@chakra-ui/react'
 import { can, isSuperOf, navigate, type DefinedApp, type PortalConfig, type Profile, type Session } from 'admingate'
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { AdminArea } from './admin'
 import { Account } from './account'
-import { callApi, Empty, ErrorBox, HubContext, Icon, Loading, redirect, Toasts, useHub, usePath, type App, type Hub } from './hub'
+import { callApi, Empty, ErrorBox, HubContext, Icon, Loading, redirect, Toasts, useHub, useLoad, usePath, type App, type Hub, type Join } from './hub'
 import type { T } from './i18n'
 import { Login } from './login'
 import { adminSections, matchPage, menuPages, splitPath } from './route'
@@ -77,6 +77,11 @@ export function Root({ session, config, t, locale, host, localApp }: Props) {
     if (loggedIn && path === '/login') redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/')
   }, [status, loggedIn, path, next])
 
+  // Looked up again on every navigation, so the count next to "Admin" stays current.
+  const decides = !!loggedIn && profile.is_super && !localApp
+  const joins = useLoad<{ items: Join[] }>(
+    () => (decides ? callApi(session, '/v1/admin/registrations') : Promise.resolve({ items: [] })), [decides, path])
+
   const hub = useMemo<Hub | null>(
     () =>
       profile && {
@@ -84,8 +89,10 @@ export function Root({ session, config, t, locale, host, localApp }: Props) {
         can: (full) => can(profile, 'admingate', full),
         api: (p, method, body) => callApi(session, p, method, body),
         reloadApps: loadApps,
+        joins: joins.data?.items ?? [],
+        reloadJoins: joins.reload,
       },
-    [session, config, t, locale, profile, apps, localApp, loadApps],
+    [session, config, t, locale, profile, apps, localApp, loadApps, joins.data],
   )
 
   let body: ReactNode
@@ -118,10 +125,11 @@ interface NavItem {
   href: string
   icon?: string
   active: boolean
+  count?: number
 }
 
 function Frame({ hub, path, host, localApp, appsError, appsLoaded }: { hub: Hub; path: string; host: HTMLElement; localApp?: DefinedApp; appsError: unknown; appsLoaded: boolean }) {
-  const { t, apps, profile, standalone } = hub
+  const { t, apps, profile, standalone, joins } = hub
   const [navOpen, setNavOpen] = useState(false)
   useEffect(() => setNavOpen(false), [path])
   const [first, rest] = splitPath(path)
@@ -134,7 +142,7 @@ function Frame({ hub, path, host, localApp, appsError, appsLoaded }: { hub: Hub;
   if (first === '_account') content = <Account />
   else if (first === '_admin' && !standalone) {
     const [section = '', sub = ''] = rest.split(/\/(.*)/s)
-    nav = sections.map((s) => ({ label: t(`admin.${s.key}`), href: `/_admin/${s.key}`, icon: s.icon, active: s.key === section }))
+    nav = sections.map((s) => ({ label: t(`admin.${s.key}`), href: `/_admin/${s.key}`, icon: s.icon, active: s.key === section, count: s.key === 'apps' ? joins.length : 0 }))
     content = <AdminArea section={section} sub={sub} />
   } else if (appsError) content = <ErrorBox error={appsError} retry={hub.reloadApps} />
   else if (!appsLoaded) content = <Loading />
@@ -208,7 +216,8 @@ function SideNav({ items, open }: { items: NavItem[]; open: boolean }) {
             aria-current={i.active ? 'page' : undefined}
           >
             <Icon name={i.icon} />
-            <Text truncate>{i.label}</Text>
+            <Text truncate flex="1">{i.label}</Text>
+            <Count n={i.count} />
           </Link>
         ))}
       </Stack>
@@ -216,8 +225,14 @@ function SideNav({ items, open }: { items: NavItem[]; open: boolean }) {
   )
 }
 
+function Count({ n }: { n?: number }) {
+  const { t } = useHub()
+  return n ? <Badge colorPalette="orange" variant="solid" size="sm" borderRadius="full" title={t('join.title')}>{n}</Badge> : null
+}
+
 function TopBar({ app, adminActive, hasAdmin, hasNav, onToggleNav }: { app?: App; adminActive: boolean; hasAdmin: boolean; hasNav: boolean; onToggleNav(): void }) {
-  const { config, t, apps, profile, session, standalone } = useHub()
+  const { config, t, apps, profile, session, standalone, joins } = useHub()
+  const adminHref = joins.length ? '/_admin/apps' : '/_admin'
   const title = config.title ?? 'AdminGate'
   return (
     <Flex as="header" h="52px" px={{ base: '2', md: '4' }} gap="2" align="center" bg="bg" borderBottomWidth="1px" position="sticky" top="0" zIndex="sticky">
@@ -261,11 +276,12 @@ function TopBar({ app, adminActive, hasAdmin, hasNav, onToggleNav }: { app?: App
       <Box flex="1" />
       {hasAdmin && (
         <Button asChild colorPalette="gray" variant={adminActive ? 'subtle' : 'ghost'} size="sm">
-          <a href="/_admin" onClick={go('/_admin')}>
+          <a href={adminHref} onClick={go(adminHref)}>
             <Icon name="settings" />
             <Box as="span" display={{ base: 'none', sm: 'inline' }}>
               {t('admin')}
             </Box>
+            <Count n={joins.length} />
           </a>
         </Button>
       )}

@@ -3,7 +3,7 @@ import { isSuperOf, navigate } from 'admingate'
 import { useState } from 'react'
 import { Permissions } from './admin'
 import { Members } from './members'
-import { OwnerField } from './register-keys'
+import { Joins, OwnerField } from './joins'
 import { Roles } from './roles'
 import { Empty, ErrorBox, errorText, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, TableBox, Toggle, useHub, useLoad, type App } from './hub'
 
@@ -79,6 +79,7 @@ function AllApps() {
       <PageHeader title={t('admin.apps')}>
         {can('admingate/apps:write') && <Button size="sm" onClick={() => setCreating(true)}>{t('apps.new')}</Button>}
       </PageHeader>
+      <Joins onApproved={list.reload} />
       <ListView load={list}>
         {(items) => (
           <TableBox>

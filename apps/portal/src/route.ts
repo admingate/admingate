@@ -27,7 +27,6 @@ export const ADMIN_SECTIONS = [
   { key: 'admins', perm: 'admingate/admins:read', icon: 'users' },
   { key: 'roles', perm: 'admingate/roles:read', icon: 'shield' },
   { key: 'apps', perm: 'admingate/apps:read', icon: 'box' },
-  { key: 'register-keys', perm: 'admingate/apps:read', icon: 'key' },
   { key: 'permissions', perm: 'admingate/roles:read', icon: 'list' },
   { key: 'audit', perm: 'admingate/audit:read', icon: 'clock' },
 ] as const

@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Admins } from './admins'
 import { AppDetail, Apps } from './apps'
 import { Empty, ErrorBox, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, redirect, TableBox, Check, useHub, useLoad } from './hub'
-import { RegisterKeys } from './register-keys'
 import { Roles, scopeBase, type Permission } from './roles'
 import { ADMIN_SECTIONS, adminSections } from './route'
 
@@ -24,7 +23,6 @@ export function AdminArea({ section, sub }: { section: string; sub: string }) {
   if (section === 'admins') return <Admins />
   if (section === 'roles') return <Roles />
   if (section === 'apps') return sub ? <AppDetail code={sub} /> : <Apps />
-  if (section === 'register-keys') return <RegisterKeys />
   if (section === 'permissions') return <Permissions />
   return <Audit />
 }

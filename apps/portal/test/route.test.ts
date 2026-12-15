@@ -36,7 +36,7 @@ test('pages the user lacks are denied; super admins and unknown pages pass', () 
 
 test('admin sections follow admingate permissions', () => {
   expect(adminSections(profile(['admingate/roles:read'])).map((s) => s.key)).toEqual(['roles', 'permissions'])
-  expect(adminSections(profile([], true)).length).toBe(6)
+  expect(adminSections(profile([], true)).length).toBe(5)
   expect(adminSections(profile(['orders/x:y']))).toEqual([])
 })
 
