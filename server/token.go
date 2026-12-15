@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,21 +111,29 @@ func (s *Server) verifyAccess(tok string) (*claims, error) {
 // ---- principal: a validated admin session ----
 
 type principal struct {
-	ID       int64
-	Username string
-	Name     string
-	IsSuper  bool
-	Session  string
-	Perms    map[string]bool // full codes
-	PermList []string        // sorted full codes
+	ID        int64
+	Username  string
+	Name      string
+	IsSuper   bool
+	Session   string
+	Perms     map[string]bool // full codes
+	PermList  []string        // sorted full codes
+	SuperApps []string        // systems this admin is a super admin of
 }
 
-func (p *principal) can(perm string) bool { return p.IsSuper || p.Perms[perm] }
+// superOf: a super admin of the system, or of everything. AdminGate's own code is reserved,
+// so it is never in SuperApps and admingate/* always takes a role or a top-level super admin.
+func (p *principal) superOf(app string) bool { return p.IsSuper || slices.Contains(p.SuperApps, app) }
 
-// shortPerms returns the admin's permissions in app as sorted short codes (empty for super).
+func (p *principal) can(perm string) bool {
+	app, _, _ := strings.Cut(perm, "/")
+	return p.superOf(app) || p.Perms[perm]
+}
+
+// shortPerms returns the admin's permissions in app as sorted short codes (empty for its super admins).
 func (p *principal) shortPerms(app string) []string {
 	out := []string{}
-	if p.IsSuper {
+	if p.superOf(app) {
 		return out
 	}
 	for _, c := range p.PermList {
@@ -168,9 +177,10 @@ func (s *Server) authenticate(ctx context.Context, tok string) (*principal, erro
 			a.enabled and s.revoked_at is null and s.expires_at > now() and s.last_active_at > now() - make_interval(secs => $3),
 			s.last_active_at,
 			array(select distinct rp.perm from admin_roles ar join role_permissions rp on rp.role_id = ar.role_id
-			      where ar.admin_id = a.id order by 1)
+			      where ar.admin_id = a.id order by 1),
+			array(select app_code from app_admins where admin_id = a.id order by 1)
 		from sessions s join admins a on a.id = s.admin_id where s.id = $1 and s.admin_id = $2`,
-		c.Sid, adminID, s.cfg.SessionIdle.Seconds()).Scan(&p.Username, &p.Name, &p.IsSuper, &ok, &lastActive, &p.PermList)
+		c.Sid, adminID, s.cfg.SessionIdle.Seconds()).Scan(&p.Username, &p.Name, &p.IsSuper, &ok, &lastActive, &p.PermList, &p.SuperApps)
 	if err != nil || !ok {
 		if err != nil && !isNoRows(err) {
 			return nil, err

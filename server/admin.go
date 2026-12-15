@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,14 +22,19 @@ type adminInfo struct {
 	Name        string     `json:"name"`
 	Enabled     bool       `json:"enabled"`
 	IsSuper     bool       `json:"is_super"`
-	RoleIDs     []int64    `json:"role_ids"`
+	RoleIDs     []int64    `json:"role_ids"`   // top-level roles
+	SuperApps   []string   `json:"super_apps"` // systems this admin is a super admin of
+	AppRoles    []string   `json:"app_roles"`  // roles granted by the systems, as "<app>/<role name>"
 	LockedUntil *time.Time `json:"locked_until"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 const adminCols = `id, username, name, enabled, is_super,
-	array(select role_id from admin_roles where admin_id = admins.id order by 1), locked_until, created_at, updated_at`
+	array(select ar.role_id from admin_roles ar join roles r on r.id = ar.role_id where ar.admin_id = admins.id and r.app_code = '' order by 1),
+	array(select app_code from app_admins where admin_id = admins.id order by 1),
+	array(select r.app_code || '/' || r.name from admin_roles ar join roles r on r.id = ar.role_id where ar.admin_id = admins.id and r.app_code <> '' order by 1),
+	locked_until, created_at, updated_at`
 
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
 
@@ -55,20 +61,24 @@ func lackErr(what string, missing []string) error {
 }
 
 // mayManage: modifying, disabling, resetting or kicking target requires its effective
-// permissions to be a subset of p's (and target not to be a super admin).
+// permissions to be a subset of p's (and target not to be a super admin, nor one of a system p does not head).
 func mayManage(ctx context.Context, q dbtx, p *principal, target int64) error {
 	var isSuper bool
-	var perms []string
+	var perms, superApps []string
 	if err := q.QueryRow(ctx, `select is_super, array(select distinct rp.perm from admin_roles ar
-			join role_permissions rp on rp.role_id = ar.role_id where ar.admin_id = a.id)
-		from admins a where id = $1`, target).Scan(&isSuper, &perms); err != nil {
+			join role_permissions rp on rp.role_id = ar.role_id where ar.admin_id = a.id),
+			array(select app_code from app_admins where admin_id = a.id)
+		from admins a where id = $1`, target).Scan(&isSuper, &perms, &superApps); err != nil {
 		return err
 	}
+	foreign := slices.DeleteFunc(superApps, p.superOf)
 	switch {
 	case p.IsSuper:
 		return nil
 	case isSuper:
 		return errf(403, "forbidden", "only a super admin can manage a super admin")
+	case len(foreign) > 0:
+		return errf(403, "forbidden", "this admin is a super admin of "+strings.Join(foreign, ", "))
 	case len(p.lacking(perms)) > 0:
 		return lackErr("this admin holds", p.lacking(perms))
 	}
@@ -103,8 +113,18 @@ func sameIDs(a, b []int64) bool {
 	return len(set) == len(b) // b comes from the DB: no duplicates
 }
 
-func setRoles(ctx context.Context, tx pgx.Tx, adminID int64, roleIDs []int64) error {
-	if _, err := tx.Exec(ctx, "delete from admin_roles where admin_id = $1", adminID); err != nil {
+// setRoles replaces the admin's roles within one scope: a system, or "" for top-level roles.
+func setRoles(ctx context.Context, tx pgx.Tx, app string, adminID int64, roleIDs []int64) error {
+	var foreign []int64
+	if err := tx.QueryRow(ctx, `select array(select i from unnest($1::bigint[]) i
+		where not exists (select 1 from roles where id = i and app_code = $2))`, roleIDs, app).Scan(&foreign); err != nil {
+		return err
+	}
+	if len(foreign) > 0 {
+		return errf(400, "bad_request", fmt.Sprintf("unknown role ids in this scope: %v", foreign))
+	}
+	if _, err := tx.Exec(ctx, `delete from admin_roles where admin_id = $1
+		and role_id in (select id from roles where app_code = $2)`, adminID, app); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, "insert into admin_roles(admin_id, role_id) select $1, unnest($2::bigint[]) on conflict do nothing", adminID, roleIDs)
@@ -151,7 +171,7 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 			}
 			return err
 		}
-		if err := setRoles(ctx, tx, id, req.RoleIDs); err != nil {
+		if err := setRoles(ctx, tx, "", id, req.RoleIDs); err != nil {
 			return err
 		}
 		var err error
@@ -230,7 +250,7 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 			return err
 		}
 		if req.RoleIDs != nil {
-			if err := setRoles(ctx, tx, id, *req.RoleIDs); err != nil {
+			if err := setRoles(ctx, tx, "", id, *req.RoleIDs); err != nil {
 				return err
 			}
 		}
@@ -308,9 +328,11 @@ func (s *Server) handleRevokeSessions(w http.ResponseWriter, r *http.Request, p 
 }
 
 // ---- roles ----
+// The handlers below serve both scopes: r.PathValue("code") is the system, or "" for top-level roles.
 
 type role struct {
 	ID          int64     `json:"id"`
+	AppCode     string    `json:"app_code"`
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	Permissions []string  `json:"permissions"`
@@ -318,10 +340,10 @@ type role struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-const roleCols = `id, name, description, array(select perm from role_permissions where role_id = roles.id order by 1), created_at, updated_at`
+const roleCols = `id, app_code, name, description, array(select perm from role_permissions where role_id = roles.id order by 1), created_at, updated_at`
 
 func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request, _ *principal) {
-	list[role](s, w, r, "select "+roleCols+" from roles order by name")
+	list[role](s, w, r, "select "+roleCols+" from roles where app_code = $1 order by name", r.PathValue("code"))
 }
 
 type roleReq struct {
@@ -331,14 +353,14 @@ type roleReq struct {
 }
 
 // saveRole inserts (id == 0) or updates a role inside tx and returns before/after.
-func saveRole(ctx context.Context, tx pgx.Tx, id int64, req roleReq) (before *role, after role, err error) {
+func saveRole(ctx context.Context, tx pgx.Tx, app string, id int64, req roleReq) (before *role, after role, err error) {
 	if req.Name != nil && strings.TrimSpace(*req.Name) == "" {
 		return nil, after, errf(400, "bad_request", "name is required")
 	}
 	if req.Permissions != nil {
 		var unknown []string
 		if err := tx.QueryRow(ctx, `select array(select c from unnest($1::text[]) c
-			where not exists (select 1 from permissions where code = c))`, *req.Permissions).Scan(&unknown); err != nil {
+			where not exists (select 1 from permissions where code = c and ($2 = '' or app_code = $2)))`, *req.Permissions, app).Scan(&unknown); err != nil {
 			return nil, after, err
 		}
 		if len(unknown) > 0 {
@@ -346,10 +368,10 @@ func saveRole(ctx context.Context, tx pgx.Tx, id int64, req roleReq) (before *ro
 		}
 	}
 	if id == 0 {
-		err = tx.QueryRow(ctx, "insert into roles(name, description) values ($1, coalesce($2, '')) returning id", req.Name, req.Description).Scan(&id)
+		err = tx.QueryRow(ctx, "insert into roles(app_code, name, description) values ($1, $2, coalesce($3, '')) returning id", app, req.Name, req.Description).Scan(&id)
 	} else {
 		var b role
-		if b, err = one[role](ctx, tx, "select "+roleCols+" from roles where id = $1 for update", id); err != nil {
+		if b, err = one[role](ctx, tx, "select "+roleCols+" from roles where id = $1 and app_code = $2 for update", id, app); err != nil {
 			return nil, after, err
 		}
 		before = &b
@@ -398,7 +420,7 @@ func (s *Server) writeRole(w http.ResponseWriter, r *http.Request, p *principal,
 	ctx := r.Context()
 	var after role
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		before, a, err := saveRole(ctx, tx, id, req)
+		before, a, err := saveRole(ctx, tx, r.PathValue("code"), id, req)
 		if err != nil {
 			return err
 		}
@@ -429,7 +451,7 @@ func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request, p *pri
 	}
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		before, err := one[role](ctx, tx, "delete from roles where id = $1 returning "+roleCols, id)
+		before, err := one[role](ctx, tx, "delete from roles where id = $1 and app_code = $2 returning "+roleCols, id, r.PathValue("code"))
 		if err != nil {
 			return err
 		}
@@ -460,14 +482,14 @@ const permCols = "code, app_code, name, type, sort, unused"
 
 func (s *Server) handleListPermissions(w http.ResponseWriter, r *http.Request, _ *principal) {
 	list[permission](s, w, r, "select "+permCols+" from permissions where $1 = '' or app_code = $1 order by app_code, sort, code",
-		r.URL.Query().Get("app"))
+		firstNonEmpty(r.PathValue("code"), r.URL.Query().Get("app")))
 }
 
 func (s *Server) handleDeletePermission(w http.ResponseWriter, r *http.Request, p *principal) {
 	code := r.URL.Query().Get("code")
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		before, err := one[permission](ctx, tx, "select "+permCols+" from permissions where code = $1 for update", code)
+		before, err := one[permission](ctx, tx, "select "+permCols+" from permissions where code = $1 and ($2 = '' or app_code = $2) for update", code, r.PathValue("code"))
 		if err != nil {
 			return err
 		}

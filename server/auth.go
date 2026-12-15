@@ -272,13 +272,24 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 type roleRef struct {
-	ID   int64  `json:"id"`
+	ID      int64  `json:"id"`
+	AppCode string `json:"app_code"` // "" = top-level role
+	Name    string `json:"name"`
+}
+
+type appRef struct {
+	Code string `json:"code"`
 	Name string `json:"name"`
 }
 
 func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request, p *principal) {
-	roles, err := collect[roleRef](r.Context(), s.db, `select r.id, r.name from roles r
+	roles, err := collect[roleRef](r.Context(), s.db, `select r.id, r.app_code, r.name from roles r
 		join admin_roles ar on ar.role_id = r.id where ar.admin_id = $1 order by r.name`, p.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	superApps, err := collect[appRef](r.Context(), s.db, "select code, name from apps where code = any($1) order by sort, code", p.SuperApps)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -288,7 +299,7 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request, p *princi
 		perms = []string{}
 	}
 	writeJSON(w, 200, map[string]any{"id": p.ID, "username": p.Username, "name": p.Name, "is_super": p.IsSuper,
-		"roles": roles, "permissions": perms})
+		"super_apps": superApps, "roles": roles, "permissions": perms})
 }
 
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, p *principal) {

@@ -315,7 +315,7 @@ func TestDelegation(t *testing.T) {
 	mgrPerms := []string{"admingate/admins:read", "admingate/admins:write", "admingate/sessions:write",
 		"admingate/roles:read", "admingate/roles:write", "admingate/apps:read"}
 	mgrID := e.admin("mgr", false, mgrPerms...)
-	weakID := e.admin("weak", false, "admingate/apps:read")                            // ⊆ mgr
+	weakID := e.admin("weak", false, "admingate/apps:read")                             // ⊆ mgr
 	strongID := e.admin("strong", false, "admingate/apps:read", "admingate/keys:write") // ⊄ mgr
 	root, _ := e.login("root")
 	mgr, _ := e.login("mgr")

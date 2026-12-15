@@ -211,9 +211,9 @@ func (s *Server) handleAuthz(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Admingate-Admin-Id", strconv.FormatInt(p.ID, 10))
 	h.Set("X-Admingate-Admin-Name", url.QueryEscape(p.Name))
 	h.Set("X-Admingate-Permissions", strings.Join(short, ","))
-	h.Set("X-Admingate-Super", strconv.FormatBool(p.IsSuper))
+	h.Set("X-Admingate-Super", strconv.FormatBool(p.superOf(app)))
 	respond(200, "allow", map[string]any{"allow": true, "admin": map[string]any{
-		"id": p.ID, "name": p.Name, "username": p.Username, "is_super": p.IsSuper, "permissions": short}})
+		"id": p.ID, "name": p.Name, "username": p.Username, "is_super": p.superOf(app), "permissions": short}})
 }
 
 func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +240,7 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"active": true, "admin_id": p.ID, "username": p.Username, "name": p.Name,
-		"is_super": p.IsSuper, "permissions": p.shortPerms(key.App)})
+		"is_super": p.superOf(key.App), "permissions": p.shortPerms(key.App)})
 }
 
 // ---- manifest push (§7) ----
@@ -253,6 +253,7 @@ type declPerm struct {
 type manifest struct {
 	Version     int
 	App         string
+	Name        string // display name, used when a registration key registers the system
 	Permissions []declPerm
 	Routes      []struct{ Match, Perm string }
 }
@@ -308,13 +309,24 @@ func (m *manifest) parse(app string) ([]route, error) {
 
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	app, ctx := r.PathValue("code"), r.Context()
-	key, ok, err := s.serviceKey(ctx, r.Header.Get("X-Admingate-Service-Key"))
+	raw := r.Header.Get("X-Admingate-Service-Key")
+	var who actor
+	var reg *registrar
+	var err error
+	if strings.HasPrefix(raw, registerKeyPrefix) {
+		if reg, err = s.registrar(r, raw); err == nil {
+			who = reg.actor
+		}
+	} else {
+		var key keyInfo
+		var ok bool
+		if key, ok, err = s.serviceKey(ctx, raw); err == nil && (!ok || key.App != app) {
+			err = errf(500, "invalid_service_key", "invalid service key")
+		}
+		who = actor{"key", strconv.FormatInt(key.ID, 10), "key:" + key.Name, s.clientIP(r)}
+	}
 	if err != nil {
 		s.fail(w, r, err)
-		return
-	}
-	if !ok || key.App != app {
-		writeErr(w, 500, "invalid_service_key", "invalid service key")
 		return
 	}
 	var m manifest
@@ -328,6 +340,11 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	codes, unused := []string{}, []string{}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if reg != nil {
+			if err := reg.claim(ctx, tx, app, m.Name); err != nil {
+				return err
+			}
+		}
 		for _, p := range m.Permissions {
 			codes = append(codes, p.Code)
 			if _, err := tx.Exec(ctx, `insert into permissions(code, app_code, name, type, sort) values ($1,$2,$3,$4,$5)
@@ -352,8 +369,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		return audit(ctx, tx, actor{"key", strconv.FormatInt(key.ID, 10), "key:" + key.Name, s.clientIP(r)},
-			"app.manifest_pushed", "app", app, nil, map[string]any{"permissions": codes, "routes": len(routes), "unused": unused})
+		return audit(ctx, tx, who, "app.manifest_pushed", "app", app, nil, map[string]any{"permissions": codes, "routes": len(routes), "unused": unused})
 	})
 	if err != nil {
 		s.fail(w, r, err)
