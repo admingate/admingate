@@ -6,7 +6,8 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./standalone": { "types": "./dist/standalone.d.ts", "default": "./dist/standalone.js" }
   },
   "files": ["dist"],
   "scripts": { "build": "tsc -p tsconfig.json", "test": "bun test" },

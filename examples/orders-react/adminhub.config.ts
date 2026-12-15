@@ -9,6 +9,12 @@ export default {
     ],
   },
   environments: {
+    // docker compose try-out environment (deploy/docker-compose.yml)
+    local: {
+      server: 'http://localhost:8000/api',
+      apiBase: 'http://localhost:9000',
+      upload: { type: 'dir', dir: '../../deploy/data/apps' },
+    },
     staging: {
       server: 'https://admin-staging.example.com/api',
       apiBase: 'https://orders-api-staging.example.com',

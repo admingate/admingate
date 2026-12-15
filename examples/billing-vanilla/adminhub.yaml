@@ -1,0 +1,7 @@
+# Billing has no backend in this example, so its declaration only lists permission codes.
+version: 1
+app: billing
+permissions:
+  - { code: "invoice:view",   name: "View invoices", type: menu }
+  - { code: "invoice:export", name: "Export invoices", type: menu }
+routes: []

@@ -6,6 +6,12 @@ export default {
     pages: [{ path: 'invoices', title: 'Invoices', perm: 'invoice:view', menu: true, icon: 'list' }],
   },
   environments: {
+    // docker compose try-out environment (deploy/docker-compose.yml)
+    local: {
+      server: 'http://localhost:8000/api',
+      apiBase: '',
+      upload: { type: 'dir', dir: '../../deploy/data/apps' },
+    },
     staging: {
       server: 'https://admin-staging.example.com/api',
       apiBase: 'https://billing-api-staging.example.com',

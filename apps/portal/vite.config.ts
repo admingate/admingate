@@ -9,8 +9,6 @@ export default defineConfig(({ mode }) => ({
     alias: {
       '@adminhub/shell': src('../../packages/shell/src/index.ts'),
       '@adminhub/chakra-theme': src('../../packages/chakra-theme/src/index.ts'),
-      // runStandalone (unused here, tree-shaken) imports the portal itself.
-      '@adminhub/portal': src('src/start.tsx'),
     },
   },
   publicDir: mode === 'lib' ? false : 'public',

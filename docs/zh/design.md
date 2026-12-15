@@ -139,7 +139,7 @@ Svelte、Angular、Solid、原生 JS 等手写 `mount` / `unmount`，大约十�
 
 ```ts
 // src/main.ts —— 本地 bun dev 的入口
-import { runStandalone } from '@adminhub/shell'
+import { runStandalone } from '@adminhub/shell/standalone'
 import app from './app'
 
 runStandalone(app)   // 启动和线上相同的外框（登录页、菜单、顶栏），只挂载本应用

@@ -12,6 +12,8 @@
     "@adminhub/shell": "workspace:*"
   },
   "devDependencies": {
+    "@adminhub/cli": "workspace:*",
+    "@adminhub/portal": "workspace:*",
     "typescript": "^5.9.3",
     "vite": "^7.3.8"
   }
