@@ -9,11 +9,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@adminhub/shell": "workspace:*"
+    "@admingate/shell": "workspace:*"
   },
   "devDependencies": {
-    "@adminhub/cli": "workspace:*",
-    "@adminhub/portal": "workspace:*",
+    "admingate": "workspace:*",
+    "@admingate/portal": "workspace:*",
     "typescript": "^5.9.3",
     "vite": "^7.3.8"
   }

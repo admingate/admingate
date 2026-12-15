@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { HubError } from '@adminhub/shell'
+import { HubError } from '@admingate/shell'
 import { createT, ERROR_CODES, errorText, pickLocale } from '../src/i18n'
 import { loginError } from '../src/login'
 

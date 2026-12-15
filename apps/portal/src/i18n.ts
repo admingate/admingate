@@ -1,5 +1,5 @@
 // Every user-visible portal string. `config.messages[locale]` overrides any key.
-import { HubError } from '@adminhub/shell'
+import { HubError } from '@admingate/shell'
 
 
 const en = {

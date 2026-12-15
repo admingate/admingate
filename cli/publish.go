@@ -21,7 +21,7 @@ func publish(c *config, env environment, skipBuild bool, outDir string) error {
 	code := c.App.Code
 	portal := env.Portal // validated and defaulted by run
 	var info struct{ Protocols []int }
-	if err := callJSON("GET", portal+"/adminhub-portal.json", nil, nil, &info); err != nil {
+	if err := callJSON("GET", portal+"/admingate-portal.json", nil, nil, &info); err != nil {
 		return fmt.Errorf("checking the portal (set portal: in the environment if it is not at the server's origin): %w", err)
 	}
 	if !slices.Contains(info.Protocols, 1) {
@@ -100,7 +100,7 @@ func publish(c *config, env environment, skipBuild bool, outDir string) error {
 		// Never delete files a live version may use; ask the server what it has.
 		items, lerr := listVersions(c, env, auth)
 		if lerr != nil || !slices.ContainsFunc(items, func(v versionItem) bool { return v.Version == ver }) {
-			return fmt.Errorf("registering %s %s: %w\nThe uploaded files were left in place at %s. Run `adminhub versions --env <env>`: "+
+			return fmt.Errorf("registering %s %s: %w\nThe uploaded files were left in place at %s. Run `admingate versions --env <env>`: "+
 				"if %s is listed, the publish succeeded; if not, delete %s from the upload target and publish again", code, ver, err, dst, ver, dst)
 		}
 		fmt.Fprintf(os.Stderr, "warning: the register response was lost (%v), but the server lists %s; files of pruned versions (if any) were not deleted\n", err, ver)
@@ -169,19 +169,19 @@ func versions(c *config, env environment) error {
 	return w.Flush()
 }
 
-// credentials returns the Authorization header: $ADMINHUB_PUBLISH_KEY, or a fresh access
+// credentials returns the Authorization header: $ADMINGATE_PUBLISH_KEY, or a fresh access
 // token from a username/password typed on the terminal. Nothing is written to disk.
 func credentials(server string) (http.Header, error) {
-	if k := os.Getenv("ADMINHUB_PUBLISH_KEY"); k != "" {
+	if k := os.Getenv("ADMINGATE_PUBLISH_KEY"); k != "" {
 		return http.Header{"Authorization": {"Bearer " + k}}, nil
 	}
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return nil, errors.New("ADMINHUB_PUBLISH_KEY is not set and there is no terminal to ask for a username and password")
+		return nil, errors.New("ADMINGATE_PUBLISH_KEY is not set and there is no terminal to ask for a username and password")
 	}
 	defer tty.Close()
 	in := bufio.NewReader(tty)
-	fmt.Fprint(tty, "AdminHub username: ")
+	fmt.Fprint(tty, "AdminGate username: ")
 	user, _ := in.ReadString('\n')
 	fmt.Fprint(tty, "Password: ")
 	stty := func(arg string) {

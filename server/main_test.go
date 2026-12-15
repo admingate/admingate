@@ -17,8 +17,8 @@ import (
 
 // Tests need PostgreSQL; default matches the docker container in the README of this package:
 //
-//	docker run -d --rm --name adminhub-test-pg-server -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:17-alpine
-var testDSN = firstNonEmpty(os.Getenv("ADMINHUB_TEST_DATABASE_URL"), "postgres://postgres:test@localhost:55432/postgres?sslmode=disable")
+//	docker run -d --rm --name admingate-test-pg-server -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:17-alpine
+var testDSN = firstNonEmpty(os.Getenv("ADMINGATE_TEST_DATABASE_URL"), "postgres://postgres:test@localhost:55432/postgres?sslmode=disable")
 
 const (
 	portal = "https://admin.test"
@@ -148,8 +148,8 @@ func expect(t testing.TB, r resp, code int, errCode string) {
 func TestConfig(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 	base := map[string]string{
-		"ADMINHUB_DATABASE_URL": "postgres://x", "ADMINHUB_JWT_KEYS": "a:" + key + ",b:" + key,
-		"ADMINHUB_PORTAL_ORIGINS": "https://admin.example.com/",
+		"ADMINGATE_DATABASE_URL": "postgres://x", "ADMINGATE_JWT_KEYS": "a:" + key + ",b:" + key,
+		"ADMINGATE_PORTAL_ORIGINS": "https://admin.example.com/",
 	}
 	load := func(over map[string]string) (*Config, error) {
 		return loadConfig(func(k string) string {
@@ -163,32 +163,32 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Schema != "adminhub" || c.Listen != ":8080" || c.AccessTTL != 15*time.Minute || !c.CookieSecure || !c.Production ||
+	if c.Schema != "admingate" || c.Listen != ":8080" || c.AccessTTL != 15*time.Minute || !c.CookieSecure || !c.Production ||
 		c.VersionKeep != 10 || c.Keys[0].kid != "a" || len(c.Keys) != 2 || !c.PortalOrigins["https://admin.example.com"] {
 		t.Fatalf("defaults: %+v", c)
 	}
 	bad := []map[string]string{
-		{"ADMINHUB_DEV_LOGIN_ORIGINS": "http://localhost:5173"}, // production + dev login
-		{"ADMINHUB_DATABASE_URL": ""},
-		{"ADMINHUB_JWT_KEYS": ""},
-		{"ADMINHUB_JWT_KEYS": "a:" + base64.StdEncoding.EncodeToString([]byte("short"))},
-		{"ADMINHUB_JWT_KEYS": "a:" + key + ",a:" + key},
-		{"ADMINHUB_PORTAL_ORIGINS": ""},
-		{"ADMINHUB_DB_SCHEMA": `x"; drop`},
-		{"ADMINHUB_ACCESS_TTL": "soon"},
-		{"ADMINHUB_VERSION_KEEP": "0"},
-		{"ADMINHUB_ENV": "prod"}, // only production, staging, development, test
-		{"ADMINHUB_ENV": "Production"},
+		{"ADMINGATE_DEV_LOGIN_ORIGINS": "http://localhost:5173"}, // production + dev login
+		{"ADMINGATE_DATABASE_URL": ""},
+		{"ADMINGATE_JWT_KEYS": ""},
+		{"ADMINGATE_JWT_KEYS": "a:" + base64.StdEncoding.EncodeToString([]byte("short"))},
+		{"ADMINGATE_JWT_KEYS": "a:" + key + ",a:" + key},
+		{"ADMINGATE_PORTAL_ORIGINS": ""},
+		{"ADMINGATE_DB_SCHEMA": `x"; drop`},
+		{"ADMINGATE_ACCESS_TTL": "soon"},
+		{"ADMINGATE_VERSION_KEEP": "0"},
+		{"ADMINGATE_ENV": "prod"}, // only production, staging, development, test
+		{"ADMINGATE_ENV": "Production"},
 	}
 	for _, b := range bad {
 		if _, err := load(b); err == nil {
 			t.Errorf("expected error for %v", b)
 		}
 	}
-	if c, err := load(map[string]string{"ADMINHUB_ENV": "staging"}); err != nil || c.Production {
+	if c, err := load(map[string]string{"ADMINGATE_ENV": "staging"}); err != nil || c.Production {
 		t.Fatalf("staging env: %v", err)
 	}
-	if c, err := load(map[string]string{"ADMINHUB_ENV": "development", "ADMINHUB_DEV_LOGIN_ORIGINS": "http://localhost:5173"}); err != nil || !c.DevOrigins["http://localhost:5173"] {
+	if c, err := load(map[string]string{"ADMINGATE_ENV": "development", "ADMINGATE_DEV_LOGIN_ORIGINS": "http://localhost:5173"}); err != nil || !c.DevOrigins["http://localhost:5173"] {
 		t.Fatalf("dev env: %v", err)
 	}
 }
@@ -213,7 +213,7 @@ func TestJWTAndPasswords(t *testing.T) {
 	}
 	s.cfg.Keys = []jwtKey{k1}
 	parts := strings.Split(tok, ".")
-	evil := b64url.EncodeToString([]byte(`{"iss":"adminhub","sub":"1","sid":"sid","exp":9999999999}`))
+	evil := b64url.EncodeToString([]byte(`{"iss":"admingate","sub":"1","sid":"sid","exp":9999999999}`))
 	none := b64url.EncodeToString([]byte(`{"alg":"none","kid":"k1"}`))
 	for _, bad := range []string{parts[0] + "." + evil + "." + parts[2], none + "." + parts[1] + ".", "x.y", ""} {
 		if _, err := s.verifyAccess(bad); err == nil {
@@ -293,8 +293,8 @@ func TestLogin(t *testing.T) {
 		t.Fatal("disabled account must look like a wrong password:", disabled.raw)
 	}
 
-	if m := e.call(e.int, "GET", "/metrics", nil).raw; !strings.Contains(m, `adminhub_login_total{result="rate_limited"}`) ||
-		!strings.Contains(m, `adminhub_login_total{result="locked"}`) || !strings.Contains(m, `adminhub_login_total{result="ok"}`) {
+	if m := e.call(e.int, "GET", "/metrics", nil).raw; !strings.Contains(m, `admingate_login_total{result="rate_limited"}`) ||
+		!strings.Contains(m, `admingate_login_total{result="locked"}`) || !strings.Contains(m, `admingate_login_total{result="ok"}`) {
 		t.Fatal("login metrics missing:\n" + m)
 	}
 }
@@ -410,8 +410,8 @@ func TestOpsEndpoints(t *testing.T) {
 	if r.header.Get("X-Request-Id") != "abc-123" {
 		t.Fatal("request id not echoed")
 	}
-	if m := e.call(e.int, "GET", "/metrics", nil).raw; !strings.Contains(m, "# TYPE adminhub_authz_duration_seconds histogram") ||
-		!strings.Contains(m, `adminhub_http_requests_total{port="internal",code="404"} 1`) {
+	if m := e.call(e.int, "GET", "/metrics", nil).raw; !strings.Contains(m, "# TYPE admingate_authz_duration_seconds histogram") ||
+		!strings.Contains(m, `admingate_http_requests_total{port="internal",code="404"} 1`) {
 		t.Fatal("metrics:\n" + m)
 	}
 	// Migrations are idempotent and safe to re-run (advisory lock path).

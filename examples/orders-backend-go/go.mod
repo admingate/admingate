@@ -1,7 +1,7 @@
-module github.com/adminhub-dev/adminhub/examples/orders-backend-go
+module github.com/admingate/admingate/examples/orders-backend-go
 
 go 1.22
 
-require github.com/adminhub-dev/adminhub/sdk/go v0.0.0
+require github.com/admingate/admingate/sdk/go v0.0.0
 
-replace github.com/adminhub-dev/adminhub/sdk/go => ../../sdk/go
+replace github.com/admingate/admingate/sdk/go => ../../sdk/go

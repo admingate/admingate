@@ -29,14 +29,14 @@ func TestAdminPermissionChecks(t *testing.T) {
 func TestAdminsAndSessions(t *testing.T) {
 	e := newEnv(t)
 	e.admin("root", true)
-	e.admin("mgr", false, "adminhub/admins:read", "adminhub/admins:write", "adminhub/sessions:write", "adminhub/apps:read")
+	e.admin("mgr", false, "admingate/admins:read", "admingate/admins:write", "admingate/sessions:write", "admingate/apps:read")
 	root, _ := e.login("root")
 	mgr, _ := e.login("mgr")
 	var rootID int64
 	e.s.db.QueryRow(context.Background(), "select id from admins where username = 'root'").Scan(&rootID)
 
 	// Role to assign.
-	r := e.pubCall("POST", "/v1/admin/roles", map[string]any{"name": "viewers", "description": "d", "permissions": []string{"adminhub/apps:read"}}, bearerHdr(root)...)
+	r := e.pubCall("POST", "/v1/admin/roles", map[string]any{"name": "viewers", "description": "d", "permissions": []string{"admingate/apps:read"}}, bearerHdr(root)...)
 	expect(t, r, 201, "")
 	roleID := r.body["id"]
 
@@ -109,18 +109,18 @@ func TestAdminsAndSessions(t *testing.T) {
 func TestRolesAndAudit(t *testing.T) {
 	e := newEnv(t)
 	e.admin("root", true)
-	e.admin("auditor", false, "adminhub/audit:read", "adminhub/roles:read")
+	e.admin("auditor", false, "admingate/audit:read", "admingate/roles:read")
 	root, _ := e.login("root")
 	aud, _ := e.login("auditor")
 	call := func(method, path string, body any) resp { return e.pubCall(method, path, body, bearerHdr(root)...) }
 
 	expect(t, call("POST", "/v1/admin/roles", map[string]any{"name": "r1", "permissions": []string{"orders/nope:x"}}), 400, "bad_request")
 	expect(t, call("POST", "/v1/admin/roles", map[string]any{"permissions": []string{}}), 400, "bad_request")
-	r := call("POST", "/v1/admin/roles", map[string]any{"name": "r1", "permissions": []string{"adminhub/audit:read"}})
+	r := call("POST", "/v1/admin/roles", map[string]any{"name": "r1", "permissions": []string{"admingate/audit:read"}})
 	expect(t, r, 201, "")
 	id := int64(r.body["id"].(float64))
 	expect(t, call("POST", "/v1/admin/roles", map[string]any{"name": "r1"}), 409, "conflict")
-	r = call("PATCH", fmt.Sprintf("/v1/admin/roles/%d", id), map[string]any{"description": "desc", "permissions": []string{"adminhub/apps:read", "adminhub/keys:write"}})
+	r = call("PATCH", fmt.Sprintf("/v1/admin/roles/%d", id), map[string]any{"description": "desc", "permissions": []string{"admingate/apps:read", "admingate/keys:write"}})
 	if r.code != 200 || r.body["name"] != "r1" || r.body["description"] != "desc" || len(r.body["permissions"].([]any)) != 2 {
 		t.Fatal(r.raw)
 	}
@@ -186,7 +186,7 @@ func TestAppsAndKeys(t *testing.T) {
 	expect(t, call("POST", "/v1/admin/apps/missing/keys", map[string]any{"kind": "service", "name": "x"}), 404, "not_found")
 	r = call("POST", "/v1/admin/apps/orders/keys", map[string]any{"kind": "service", "name": "gateway"})
 	secret, _ := r.body["secret"].(string)
-	if r.code != 201 || !strings.HasPrefix(secret, "ahs_") || r.body["key_prefix"] != secret[:12] || r.body["created_by"] != "root" {
+	if r.code != 201 || !strings.HasPrefix(secret, "ags_") || r.body["key_prefix"] != secret[:12] || r.body["created_by"] != "root" {
 		t.Fatal(r.raw)
 	}
 	kid := int64(r.body["id"].(float64))
@@ -205,7 +205,7 @@ func TestAppsAndKeys(t *testing.T) {
 
 func TestRegisterAndRollback(t *testing.T) {
 	e := newEnv(t) // VERSION_KEEP = 3
-	e.admin("pub", false, "adminhub/apps:publish", "orders/order:view")
+	e.admin("pub", false, "admingate/apps:publish", "orders/order:view")
 	e.admin("root", true)
 	pub, _ := e.login("pub")
 	root, _ := e.login("root")
@@ -249,7 +249,7 @@ func TestRegisterAndRollback(t *testing.T) {
 	expect(t, reg(key, "orders", "2"), 200, "")
 	expect(t, reg(otherKey, "orders", "3"), 403, "forbidden")
 	expect(t, reg(otherKey, "newapp", "1"), 403, "forbidden")
-	expect(t, reg("ahp_unknown", "orders", "3"), 401, "unauthenticated")
+	expect(t, reg("agp_unknown", "orders", "3"), 401, "unauthenticated")
 	expect(t, reg(e.key("orders", "service"), "orders", "3"), 401, "unauthenticated") // service key is not a JWT
 
 	// Retention: keep newest 3 (+ current).
@@ -303,7 +303,7 @@ func TestRegisterAndRollback(t *testing.T) {
 		t.Fatal(r.raw)
 	}
 	m := e.call(e.int, "GET", "/metrics", nil).raw
-	if !strings.Contains(m, `adminhub_publish_total{app="orders",action="publish"} 5`) || !strings.Contains(m, `action="rollback"} 1`) {
+	if !strings.Contains(m, `admingate_publish_total{app="orders",action="publish"} 5`) || !strings.Contains(m, `action="rollback"} 1`) {
 		t.Fatal(m)
 	}
 }
@@ -312,11 +312,11 @@ func TestRegisterAndRollback(t *testing.T) {
 func TestDelegation(t *testing.T) {
 	e := newEnv(t)
 	e.admin("root", true)
-	mgrPerms := []string{"adminhub/admins:read", "adminhub/admins:write", "adminhub/sessions:write",
-		"adminhub/roles:read", "adminhub/roles:write", "adminhub/apps:read"}
+	mgrPerms := []string{"admingate/admins:read", "admingate/admins:write", "admingate/sessions:write",
+		"admingate/roles:read", "admingate/roles:write", "admingate/apps:read"}
 	mgrID := e.admin("mgr", false, mgrPerms...)
-	weakID := e.admin("weak", false, "adminhub/apps:read")                            // ⊆ mgr
-	strongID := e.admin("strong", false, "adminhub/apps:read", "adminhub/keys:write") // ⊄ mgr
+	weakID := e.admin("weak", false, "admingate/apps:read")                            // ⊆ mgr
+	strongID := e.admin("strong", false, "admingate/apps:read", "admingate/keys:write") // ⊄ mgr
 	root, _ := e.login("root")
 	mgr, _ := e.login("mgr")
 	call := func(tok, method, path string, body any) resp { return e.pubCall(method, path, body, bearerHdr(tok)...) }
@@ -326,10 +326,10 @@ func TestDelegation(t *testing.T) {
 	id := func(r resp) int64 { return int64(r.body["id"].(float64)) }
 
 	// Roles: create/update only with permissions the actor holds.
-	expect(t, role(mgr, "too-strong", "adminhub/keys:write"), 403, "forbidden")
-	small := id(role(mgr, "small", "adminhub/apps:read"))
-	expect(t, call(mgr, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", small), map[string]any{"permissions": []string{"adminhub/apps:publish"}}), 403, "forbidden")
-	big := id(role(root, "big", "adminhub/keys:write"))
+	expect(t, role(mgr, "too-strong", "admingate/keys:write"), 403, "forbidden")
+	small := id(role(mgr, "small", "admingate/apps:read"))
+	expect(t, call(mgr, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", small), map[string]any{"permissions": []string{"admingate/apps:publish"}}), 403, "forbidden")
+	big := id(role(root, "big", "admingate/keys:write"))
 	expect(t, call(mgr, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", big), map[string]any{"permissions": []string{}}), 403, "forbidden") // existing set ⊄ actor
 	expect(t, call(mgr, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", small), map[string]any{"description": "ok"}), 200, "")
 
@@ -372,10 +372,10 @@ func TestDelegation(t *testing.T) {
 	if r := call(root, "GET", "/v1/admin/roles", nil); !strings.Contains(r.raw, `"big"`) {
 		t.Fatal("forbidden delete must not remove the role")
 	}
-	tmp := id(role(mgr, "tmp", "adminhub/apps:read"))
+	tmp := id(role(mgr, "tmp", "admingate/apps:read"))
 	expect(t, call(mgr, "DELETE", fmt.Sprintf("/v1/admin/roles/%d", tmp), nil), 204, "")
 
 	// Super admins are unrestricted.
 	expect(t, call(root, "PATCH", fmt.Sprintf("/v1/admin/admins/%d", strongID), map[string]any{"role_ids": []int64{big}, "enabled": false}), 200, "")
-	expect(t, call(root, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", big), map[string]any{"permissions": []string{"adminhub/apps:publish"}}), 200, "")
+	expect(t, call(root, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", big), map[string]any{"permissions": []string{"admingate/apps:publish"}}), 200, "")
 }

@@ -1,4 +1,4 @@
-// Command adminhub-server is the AdminHub account & permission center.
+// Command admingate-server is the AdminGate account & permission center.
 package main
 
 import (
@@ -23,9 +23,9 @@ import (
 var version = "dev" // set with -ldflags "-X main.version=..."
 
 const usage = `usage:
-  adminhub-server [serve]                                start the server
-  adminhub-server init-admin --username <u> [--name <n>]  create a super admin
-  adminhub-server version`
+  admingate-server [serve]                                start the server
+  admingate-server init-admin --username <u> [--name <n>]  create a super admin
+  admingate-server version`
 
 func main() {
 	cmd := "serve"
@@ -42,7 +42,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err := run(cmd); err != nil {
-		fmt.Fprintln(os.Stderr, "adminhub-server:", err)
+		fmt.Fprintln(os.Stderr, "admingate-server:", err)
 		os.Exit(1)
 	}
 }
@@ -75,7 +75,7 @@ func serve(ctx context.Context, s *Server, log *slog.Logger) error {
 	for _, srv := range servers {
 		go func() { errc <- srv.ListenAndServe() }()
 	}
-	log.Info("adminhub-server started", "version", version, "listen", s.cfg.Listen, "internal_listen", s.cfg.InternalListen)
+	log.Info("admingate-server started", "version", version, "listen", s.cfg.Listen, "internal_listen", s.cfg.InternalListen)
 	var err error
 	select {
 	case <-ctx.Done():

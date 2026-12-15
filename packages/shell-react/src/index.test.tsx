@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { AppContext } from '@adminhub/shell'
+import type { AppContext } from '@admingate/shell'
 import { Can, ShellProvider, reactMount, usePermission, useShell } from './index'
 
 function fakeCtx(perms: string[]): AppContext {

@@ -1,7 +1,7 @@
 name: release
 # v1.2.3 (or v1.2.3-rc.1) -> server and CLI binaries on the GitHub release, npm packages, images.
 # sdk/go/v1.2.3 -> a GitHub release note only (Go modules are fetched straight from the tag).
-# Secrets: NPM_TOKEN (npm automation token with publish rights to the @adminhub scope and create-adminhub).
+# Secrets: NPM_TOKEN (npm automation token with publish rights to the @admingate scope and create-admingate).
 on:
   push:
     tags: ["v*", "sdk/go/v*"]
@@ -30,9 +30,9 @@ jobs:
             for arch in amd64 arm64; do
               ext=$([ $os = windows ] && echo .exe || true)
               cpu=$([ $arch = amd64 ] && echo x64 || echo arm64)
-              cp "packages/cli/platforms/$os-$cpu/bin/adminhub$ext" "dist/adminhub_${v}_${os}_${arch}$ext"
+              cp "packages/cli/platforms/$os-$cpu/bin/admingate$ext" "dist/admingate_${v}_${os}_${arch}$ext"
               GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$v" \
-                -o "dist/adminhub-server_${v}_${os}_${arch}$ext" ./server
+                -o "dist/admingate-server_${v}_${os}_${arch}$ext" ./server
             done
           done
           (cd dist && sha256sum * > SHA256SUMS)
@@ -58,12 +58,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: cli-platforms, path: packages/cli/platforms }
       - run: chmod +x packages/cli/platforms/*/bin/*   # artifacts lose the exec bit; the tarball keeps it
-      - name: Publish (platform binaries first, so @adminhub/cli never points at a missing package)
+      - name: Publish (platform binaries first, so the admingate package never points at a missing package)
         run: |
           set -eu
           tag=$([[ $GITHUB_REF_NAME == *-* ]] && echo next || echo latest)
           for dir in packages/cli/platforms/* packages/cli packages/shell packages/shell-react \
-                     packages/chakra-theme apps/portal packages/create-adminhub; do
+                     packages/chakra-theme apps/portal packages/create-admingate; do
             (cd "$dir" && bun publish --access public --tag "$tag")
           done
 
@@ -86,10 +86,10 @@ jobs:
           v=${GITHUB_REF_NAME#v}
           repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}   # registry names are lower-case
           latest=$([[ $v == *-* ]] || echo yes)
-          for img in adminhub-server adminhub-portal; do
+          for img in admingate-server admingate-portal; do
             t="$repo/$img:$v"
             [ -n "$latest" ] && t="$t,$repo/$img:latest"
-            echo "${img#adminhub-}=$t" >> "$GITHUB_OUTPUT"
+            echo "${img#admingate-}=$t" >> "$GITHUB_OUTPUT"
           done
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6

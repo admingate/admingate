@@ -10,16 +10,16 @@ days and publish a fix and advisory as soon as one is available.
 
 The latest minor release of the current major version receives security fixes.
 
-## What AdminHub does and does not protect against
+## What AdminGate does and does not protect against
 
 Read this before deploying.
 
 - **Every sub-app runs with the portal's full privileges.** Sub-apps share one page and
   one JavaScript realm with the portal and can read the user's access token. Publishing
   a sub-app is equivalent to changing the portal's code; control it with publish keys
-  and the `adminhub/apps:publish` permission. 1.0 has no JavaScript sandbox.
-- **Three permissions are effectively super-admin level.** `adminhub/apps:write`,
-  `adminhub/keys:write` and `adminhub/apps:publish` let their holder run JavaScript in
+  and the `admingate/apps:publish` permission. 1.0 has no JavaScript sandbox.
+- **Three permissions are effectively super-admin level.** `admingate/apps:write`,
+  `admingate/keys:write` and `admingate/apps:publish` let their holder run JavaScript in
   the portal origin (a published sub-app) or point an app's `api_base` at a server that
   then receives users' access tokens. Grant them only to fully trusted people.
   `api_base` is deliberately not checked against an allow-list: anyone who can set it can
@@ -29,12 +29,12 @@ Read this before deploying.
   roles, and modify, disable, reset or kick admins within the permissions they hold
   themselves, and cannot change their own roles, `enabled` or `is_super`. Super admins
   are unrestricted; only a super admin manages another super admin.
-- **Deny by default.** Routes not declared in `adminhub.yaml` are rejected. If the
-  AdminHub server is unreachable, the SDK and gateways reject requests (fail closed).
+- **Deny by default.** Routes not declared in `admingate.yaml` are rejected. If the
+  AdminGate server is unreachable, the SDK and gateways reject requests (fail closed).
 - **Gateway mode prerequisites.** When a gateway calls `/internal/v1/authz`
   (forward auth): the business backend must accept traffic only from the gateway, and
-  the gateway must overwrite every `X-Adminhub-*` request header with the values
-  returned by AdminHub, never pass through client-supplied ones. The gateway must also
+  the gateway must overwrite every `X-Admingate-*` request header with the values
+  returned by AdminGate, never pass through client-supplied ones. The gateway must also
   set (overwrite) the original-request headers it uses (`X-Original-Method` +
   `X-Original-URI`, or `X-Forwarded-Method` + `X-Forwarded-Uri`); a request carrying both
   families is rejected. ingress-nginx sets `X-Original-URL`/`X-Original-Method`, not
@@ -53,7 +53,7 @@ Read this before deploying.
 - **Login protection.** argon2id with at most 4 concurrent hashes per instance; per-IP and
   per-username rate limits; 10 consecutive wrong passwords (login or password change)
   lock the account for 15 minutes. Usernames are case-insensitive. Behind a proxy, set
-  `ADMINHUB_TRUST_PROXY=true` only if the proxy overwrites `X-Forwarded-For` (the server
+  `ADMINGATE_TRUST_PROXY=true` only if the proxy overwrites `X-Forwarded-For` (the server
   uses its right-most hop). If a load balancer or CDN sits in front of nginx, restore the
   real client IP in nginx first (`set_real_ip_from <lb cidr>; real_ip_header
   X-Forwarded-For; real_ip_recursive on;`), otherwise every user shares one login

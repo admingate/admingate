@@ -4,10 +4,10 @@ All notable changes are documented here. The project follows [Semantic Versionin
 
 ## Unreleased (1.0.0)
 
-First release. Frozen contracts: the `/v1` API, the `adminhub.yaml` declaration format
-(version 1), the `X-Adminhub-*` gateway headers and sub-app protocol 1 (manifest and `ctx`).
+First release. Frozen contracts: the `/v1` API, the `admingate.yaml` declaration format
+(version 1), the `X-Admingate-*` gateway headers and sub-app protocol 1 (manifest and `ctx`).
 
-### Server (`adminhub-server`)
+### Server (`admingate-server`)
 
 - Login with argon2id passwords, per-IP and per-username rate limits, account lockout,
   case-insensitive usernames; password change.
@@ -26,20 +26,20 @@ First release. Frozen contracts: the `/v1` API, the `adminhub.yaml` declaration 
 
 ### Frontend
 
-- `@adminhub/shell`: framework-agnostic `defineApp`, `ctx` (`request` with refresh-and-retry,
+- `@admingate/shell`: framework-agnostic `defineApp`, `ctx` (`request` with refresh-and-retry,
   `can`, `navigate`, events), `runStandalone` for local development inside the real portal frame.
-- `@adminhub/shell-react`: `reactMount`, `useShell`, `usePermission`, `<Can>`.
-- `@adminhub/chakra-theme`: the portal's Chakra UI 3 theme.
-- `@adminhub/portal`: login, app switcher, menus, sub-app loading with per-app error and
+- `@admingate/shell-react`: `reactMount`, `useShell`, `usePermission`, `<Can>`.
+- `@admingate/chakra-theme`: the portal's Chakra UI 3 theme.
+- `@admingate/portal`: login, app switcher, menus, sub-app loading with per-app error and
   no-permission views, admin pages (admins, roles, apps, versions, keys, permissions, audit),
   account page; Shadow DOM frame; English and Chinese UI; runtime `config.json` branding.
-- `create-adminhub`: React + Chakra UI 3 and plain JS templates.
+- `create-admingate`: React + Chakra UI 3 and plain JS templates.
 
 ### Tooling and backends
 
-- `adminhub` CLI: `publish`, `rollback`, `versions`, `push`; upload to an SSH directory,
+- `admingate` CLI: `publish`, `rollback`, `versions`, `push`; upload to an SSH directory,
   S3-compatible storage (SigV4) or a local directory; distributed as a Go binary and the
-  `@adminhub/cli` npm package.
+  `admingate` npm package.
 - Go SDK (`sdk/go`, stdlib only): `Middleware`, `FromHeaders`, `FromContext`, `Can`,
   `Introspect`; passes the language-neutral `conformance/` suite.
 - `api/openapi.yaml`, JSON Schemas for the declaration file and the sub-app manifest.

@@ -1,6 +1,6 @@
-# AdminHub SDK conformance suite
+# AdminGate SDK conformance suite
 
-`cases.json` describes how every AdminHub backend SDK must behave in front of the
+`cases.json` describes how every AdminGate backend SDK must behave in front of the
 authz endpoint (spec §11, §12). An SDK in any language passes when its runner
 executes every case of the groups it declares and all checks hold. The Go runner is
 [`sdk/go/conformance_test.go`](../sdk/go/conformance_test.go) — copy its shape.
@@ -11,7 +11,7 @@ executes every case of the groups it declares and all checks hold. The Go runner
 { "groups": { "1": [ /* cases */ ] } }
 ```
 
-Cases are grouped by contract version. Group `"1"` is the AdminHub 1.x authz contract. A later
+Cases are grouped by contract version. Group `"1"` is the AdminGate 1.x authz contract. A later
 version adds a new group with the cases for its new behaviour; existing groups never change meaning.
 Each SDK declares the groups it passes in its runner (Go: `confGroups` in `conformance_test.go`);
 the runner runs exactly those groups and fails when a declared group is missing.
@@ -21,7 +21,7 @@ the runner runs exactly those groups and fails when a declared group is missing.
 | Parameter | Value |
 | --- | --- |
 | App code | `orders` |
-| Service key | `ahs_conformance` |
+| Service key | `ags_conformance` |
 | SDK timeout | 200 ms |
 | SDK cache TTL | 500 ms |
 | "slow" hub delay | 1000 ms |
@@ -50,7 +50,7 @@ the runner runs exactly those groups and fails when a declared group is missing.
 
 1. Start a fake hub (HTTP server). For every request it increments a call counter, then
    **validates** it: path `/internal/v1/authz`, query `app=orders`,
-   `X-Adminhub-Service-Key: ahs_conformance`, `X-Original-Method` = `route.method`,
+   `X-Admingate-Service-Key: ags_conformance`, `X-Original-Method` = `route.method`,
    `X-Original-URI` = `route.path` (including the query), `Authorization` = `Bearer <token>`
    (absent when `token` is ""). A request that fails validation fails the case.
    Otherwise it answers `hub.status` with `hub.body` as JSON (after the delay for `"slow"`).

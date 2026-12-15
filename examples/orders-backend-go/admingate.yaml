@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../../schema/admingate.schema.json
+version: 1
+app: orders
+permissions:
+  - { code: "order:view",     name: "View orders" }
+  - { code: "refund:approve", name: "Approve refunds", sort: 20 }
+routes:
+  - { match: "GET /admin/orders",                perm: "order:view" }
+  - { match: "GET /admin/orders/{id}",           perm: "order:view" }
+  - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
+  - { match: "GET /admin/health",                perm: "public" }

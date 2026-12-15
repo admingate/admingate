@@ -36,9 +36,9 @@ type Dlg = { kind: 'create' | 'edit' | 'password' | 'sessions'; admin?: AdminInf
 export function Admins() {
   const { api, t, can, profile, locale } = useHub()
   const list = useLoad(() => api<{ items: AdminInfo[] }>('/v1/admin/admins'))
-  const roles = useLoad(() => (can('adminhub/roles:read') ? api<{ items: Role[] }>('/v1/admin/roles') : Promise.resolve({ items: [] as Role[] })))
+  const roles = useLoad(() => (can('admingate/roles:read') ? api<{ items: Role[] }>('/v1/admin/roles') : Promise.resolve({ items: [] as Role[] })))
   const [dlg, setDlg] = useState<Dlg>(null)
-  const write = can('adminhub/admins:write')
+  const write = can('admingate/admins:write')
   const editable = (a: AdminInfo) => write && (!a.is_super || profile.is_super)
   const roleName = (id: number) => roles.data?.items.find((r) => r.id === id)?.name ?? `#${id}`
 
@@ -188,7 +188,7 @@ function AdminDialog({ admin, roles, onClose, onDone }: { admin?: AdminInfo; rol
           <Field.HelperText>{t('password.min', { n: MIN_PASSWORD })}</Field.HelperText>
         </Field.Root>
       )}
-      {can('adminhub/roles:read') && (
+      {can('admingate/roles:read') && (
         <Stack gap="1.5">
           <Text textStyle="sm" fontWeight="medium">{t('admin.roles')}</Text>
           {roles?.length ? (
@@ -245,7 +245,7 @@ function PasswordDialog({ admin, onClose }: { admin: AdminInfo; onClose(): void 
 function SessionsDialog({ admin, onClose }: { admin: AdminInfo; onClose(): void }) {
   const { api, t, can, locale } = useHub()
   const list = useLoad(() => api<{ items: Session[] }>(`/v1/admin/admins/${admin.id}/sessions`))
-  const kick = can('adminhub/sessions:write')
+  const kick = can('admingate/sessions:write')
   const revoke = async (sid?: string) => {
     try {
       await api(`/v1/admin/admins/${admin.id}/sessions${sid ? `/${sid}` : ''}`, 'DELETE')

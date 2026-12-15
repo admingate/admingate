@@ -1,7 +1,7 @@
 import {
   Alert, Box, Button, Center, Checkbox, CloseButton, createToaster, Switch, Dialog, EmptyState, Portal, Spinner, Stack, Text, Toast, Toaster,
 } from '@chakra-ui/react'
-import { fail, type Page, type PortalConfig, type Profile, type Session } from '@adminhub/shell'
+import { fail, type Page, type PortalConfig, type Profile, type Session } from '@admingate/shell'
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { errorText, type T } from './i18n'
 import { ICONS } from './route'
@@ -32,7 +32,7 @@ export interface Hub {
   standalone: boolean
   /** Full-code check, super admins pass. */
   can(full: string): boolean
-  /** JSON call against the AdminHub server; throws HubError. */
+  /** JSON call against the AdminGate server; throws HubError. */
   api<R = unknown>(path: string, method?: string, body?: unknown): Promise<R>
   reloadApps(): void
 }
@@ -52,16 +52,16 @@ export async function callApi<R>(session: Session, path: string, method = 'GET',
 
 // ---- location (the portal patches pushState/replaceState so sub-app navigation is observed) ----
 
-const LOCATION_EVENT = 'adminhub:location'
+const LOCATION_EVENT = 'admingate:location'
 export function patchHistory() {
   for (const m of ['pushState', 'replaceState'] as const) {
     const orig = history[m]
-    if ((orig as { adminhub?: boolean }).adminhub) continue
+    if ((orig as { admingate?: boolean }).admingate) continue
     const patched = function (this: History, ...args: Parameters<History['pushState']>) {
       orig.apply(this, args)
       dispatchEvent(new Event(LOCATION_EVENT))
     }
-    history[m] = Object.assign(patched, { adminhub: true })
+    history[m] = Object.assign(patched, { admingate: true })
   }
 }
 const subscribe = (cb: () => void) => {

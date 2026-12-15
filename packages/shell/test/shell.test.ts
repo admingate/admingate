@@ -54,7 +54,7 @@ test('getToken refreshes within 60 s of expiry', async () => {
 
 test('short-lived tokens refresh at a quarter of their lifetime, not on every call', async () => {
   const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
-  // ADMINHUB_ACCESS_TTL=1m: lifetime 60 s, so the margin is 15 s.
+  // ADMINGATE_ACCESS_TTL=1m: lifetime 60 s, so the margin is 15 s.
   const jwt = (n: number, iat: number, exp: number) => `${b64({ alg: 'HS256' })}.${b64({ sub: '1', n, iat, exp })}.sig`
   let n = 0
   let left = 60 // seconds the next token still has
@@ -127,13 +127,13 @@ test('dev-login keeps the refresh token in sessionStorage and sends it in bodies
   handler = (url) => (url.endsWith('/logout') ? new Response(null, { status: 204 }) : tokenBody('t', 900_000, url.endsWith('/login') ? 'r1' : 'r2'))
   const s = createSession({ server: 'https://hub.example.com/api', devLogin: true })
   await s.login('admin', 'pw')
-  expect(sessionStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBe('r1')
+  expect(sessionStorage.getItem('admingate_refresh:https://hub.example.com/api')).toBe('r1')
   await s.refresh()
   expect(JSON.parse(calls[1].init.body as string)).toEqual({ refresh_token: 'r1' })
-  expect(sessionStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBe('r2')
+  expect(sessionStorage.getItem('admingate_refresh:https://hub.example.com/api')).toBe('r2')
   await s.logout()
   expect(JSON.parse(calls[2].init.body as string)).toEqual({ refresh_token: 'r2' })
-  expect(sessionStorage.getItem('adminhub_refresh:https://hub.example.com/api')).toBeNull()
+  expect(sessionStorage.getItem('admingate_refresh:https://hub.example.com/api')).toBeNull()
 })
 
 test('cookie mode sends no refresh token', async () => {
@@ -206,5 +206,5 @@ test('mount gets a ctx that names members an older portal does not provide', asy
   expect(seen!.code).toBe('orders')
   expect(seen!.user.id).toBe(0) // getters still work through the proxy
   expect((seen as unknown as Record<string, unknown>).somethingElse).toBeUndefined() // only known members throw
-  expect(() => seen!.getToken).toThrow('adminhub: ctx.getToken is not provided by this portal (protocol 1); upgrade the portal')
+  expect(() => seen!.getToken).toThrow('admingate: ctx.getToken is not provided by this portal (protocol 1); upgrade the portal')
 })

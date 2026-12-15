@@ -18,10 +18,10 @@ type keyInfo struct {
 	App, Name string
 }
 
-// serviceKey resolves an ahs_ key. ok=false means missing/unknown/revoked. Both known and
+// serviceKey resolves an ags_ key. ok=false means missing/unknown/revoked. Both known and
 // unknown keys are cached 30 s (unknown as ID 0), so bad keys don't hit the DB on every call.
 func (s *Server) serviceKey(ctx context.Context, raw string) (k keyInfo, ok bool, err error) {
-	if !strings.HasPrefix(raw, "ahs_") {
+	if !strings.HasPrefix(raw, "ags_") {
 		return k, false, nil
 	}
 	hash := sha256hex(raw)
@@ -138,7 +138,7 @@ func (s *Server) handleAuthz(w http.ResponseWriter, r *http.Request) {
 		label = app
 	}
 	defer func() {
-		s.m.inc("adminhub_authz_total", "app", label, "result", result)
+		s.m.inc("admingate_authz_total", "app", label, "result", result)
 		s.m.observeAuthz(time.Since(start))
 	}()
 	respond := func(status int, res string, body map[string]any) {
@@ -147,7 +147,7 @@ func (s *Server) handleAuthz(w http.ResponseWriter, r *http.Request) {
 	}
 	deny := func(status int, code string) { respond(status, code, map[string]any{"allow": false, "error": code}) }
 
-	key, ok, err := s.serviceKey(ctx, r.Header.Get("X-Adminhub-Service-Key"))
+	key, ok, err := s.serviceKey(ctx, r.Header.Get("X-Admingate-Service-Key"))
 	if err != nil {
 		s.log.Error("authz service key", "err", err)
 		respond(500, "error", map[string]any{"allow": false, "error": "internal"})
@@ -208,16 +208,16 @@ func (s *Server) handleAuthz(w http.ResponseWriter, r *http.Request) {
 	}
 	short := p.shortPerms(app)
 	h := w.Header()
-	h.Set("X-Adminhub-Admin-Id", strconv.FormatInt(p.ID, 10))
-	h.Set("X-Adminhub-Admin-Name", url.QueryEscape(p.Name))
-	h.Set("X-Adminhub-Permissions", strings.Join(short, ","))
-	h.Set("X-Adminhub-Super", strconv.FormatBool(p.IsSuper))
+	h.Set("X-Admingate-Admin-Id", strconv.FormatInt(p.ID, 10))
+	h.Set("X-Admingate-Admin-Name", url.QueryEscape(p.Name))
+	h.Set("X-Admingate-Permissions", strings.Join(short, ","))
+	h.Set("X-Admingate-Super", strconv.FormatBool(p.IsSuper))
 	respond(200, "allow", map[string]any{"allow": true, "admin": map[string]any{
 		"id": p.ID, "name": p.Name, "username": p.Username, "is_super": p.IsSuper, "permissions": short}})
 }
 
 func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
-	key, ok, err := s.serviceKey(r.Context(), r.Header.Get("X-Adminhub-Service-Key"))
+	key, ok, err := s.serviceKey(r.Context(), r.Header.Get("X-Admingate-Service-Key"))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -308,7 +308,7 @@ func (m *manifest) parse(app string) ([]route, error) {
 
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	app, ctx := r.PathValue("code"), r.Context()
-	key, ok, err := s.serviceKey(ctx, r.Header.Get("X-Adminhub-Service-Key"))
+	key, ok, err := s.serviceKey(ctx, r.Header.Get("X-Admingate-Service-Key"))
 	if err != nil {
 		s.fail(w, r, err)
 		return

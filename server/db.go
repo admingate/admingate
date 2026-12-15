@@ -17,19 +17,19 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// Built-in permissions of AdminHub itself (§2), seeded on every start.
+// Built-in permissions of AdminGate itself (§2), seeded on every start.
 var builtinPerms = [][2]string{
-	{"adminhub/admins:read", "View admins"},
-	{"adminhub/admins:write", "Manage admins"},
-	{"adminhub/sessions:write", "Revoke sessions"},
-	{"adminhub/roles:read", "View roles and permissions"},
-	{"adminhub/roles:write", "Manage roles"},
-	{"adminhub/permissions:write", "Delete unused permissions"},
-	{"adminhub/apps:read", "View apps"},
-	{"adminhub/apps:write", "Manage apps"},
-	{"adminhub/apps:publish", "Publish and roll back apps"},
-	{"adminhub/keys:write", "Manage app keys"},
-	{"adminhub/audit:read", "View audit log"},
+	{"admingate/admins:read", "View admins"},
+	{"admingate/admins:write", "Manage admins"},
+	{"admingate/sessions:write", "Revoke sessions"},
+	{"admingate/roles:read", "View roles and permissions"},
+	{"admingate/roles:write", "Manage roles"},
+	{"admingate/permissions:write", "Delete unused permissions"},
+	{"admingate/apps:read", "View apps"},
+	{"admingate/apps:write", "Manage apps"},
+	{"admingate/apps:publish", "Publish and roll back apps"},
+	{"admingate/keys:write", "Manage app keys"},
+	{"admingate/audit:read", "View audit log"},
 }
 
 // openDB connects with search_path set to the schema, then migrates and seeds.
@@ -58,7 +58,7 @@ func migrate(ctx context.Context, db *pgxpool.Pool, schema string) error {
 		return err
 	}
 	defer conn.Release()
-	lock := "adminhub-migrate:" + schema
+	lock := "admingate-migrate:" + schema
 	if _, err := conn.Exec(ctx, "select pg_advisory_lock(hashtext($1))", lock); err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func migrate(ctx context.Context, db *pgxpool.Pool, schema string) error {
 		}
 	}
 	for i, p := range builtinPerms {
-		if _, err := conn.Exec(ctx, `insert into permissions(code, app_code, name, type, sort) values ($1, 'adminhub', $2, 'api', $3)
+		if _, err := conn.Exec(ctx, `insert into permissions(code, app_code, name, type, sort) values ($1, 'admingate', $2, 'api', $3)
 			on conflict (code) do update set name=excluded.name, sort=excluded.sort, unused=false`, p[0], p[1], i); err != nil {
 			return err
 		}

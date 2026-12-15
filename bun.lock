@@ -3,10 +3,10 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "adminhub-monorepo",
+      "name": "admingate-monorepo",
     },
     "apps/portal": {
-      "name": "@adminhub/portal",
+      "name": "@admingate/portal",
       "version": "0.1.0",
       "devDependencies": {
         "@chakra-ui/react": "^3.38.0",
@@ -20,18 +20,18 @@
         "vite": "^8.4.3",
       },
       "peerDependencies": {
-        "@adminhub/shell": "^0.1.0",
+        "@admingate/shell": "^0.1.0",
       },
     },
     "examples/billing-vanilla": {
       "name": "billing-admin",
       "version": "0.1.0",
       "dependencies": {
-        "@adminhub/shell": "workspace:*",
+        "@admingate/shell": "workspace:*",
       },
       "devDependencies": {
-        "@adminhub/cli": "workspace:*",
-        "@adminhub/portal": "workspace:*",
+        "admingate": "workspace:*",
+        "@admingate/portal": "workspace:*",
         "typescript": "^5.9.3",
         "vite": "^7.3.8",
       },
@@ -40,9 +40,9 @@
       "name": "orders-admin",
       "version": "0.1.0",
       "dependencies": {
-        "@adminhub/chakra-theme": "workspace:*",
-        "@adminhub/shell": "workspace:*",
-        "@adminhub/shell-react": "workspace:*",
+        "@admingate/chakra-theme": "workspace:*",
+        "@admingate/shell": "workspace:*",
+        "@admingate/shell-react": "workspace:*",
         "@chakra-ui/react": "^3.38.0",
         "@emotion/react": "^11.14.0",
         "react": "^19.3.1",
@@ -50,8 +50,8 @@
         "react-router": "^7.18.7",
       },
       "devDependencies": {
-        "@adminhub/cli": "workspace:*",
-        "@adminhub/portal": "workspace:*",
+        "admingate": "workspace:*",
+        "@admingate/portal": "workspace:*",
         "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^5.2.0",
@@ -60,7 +60,7 @@
       },
     },
     "packages/chakra-theme": {
-      "name": "@adminhub/chakra-theme",
+      "name": "@admingate/chakra-theme",
       "version": "0.1.0",
       "devDependencies": {
         "@chakra-ui/react": "^3.38.0",
@@ -74,46 +74,46 @@
       },
     },
     "packages/cli": {
-      "name": "@adminhub/cli",
+      "name": "admingate",
       "version": "0.1.0",
       "bin": {
-        "adminhub": "adminhub.js",
+        "admingate": "admingate.js",
       },
       "optionalDependencies": {
-        "@adminhub/cli-darwin-arm64": "0.1.0",
-        "@adminhub/cli-darwin-x64": "0.1.0",
-        "@adminhub/cli-linux-arm64": "0.1.0",
-        "@adminhub/cli-linux-x64": "0.1.0",
-        "@adminhub/cli-windows-arm64": "0.1.0",
-        "@adminhub/cli-windows-x64": "0.1.0",
+        "@admingate/cli-darwin-arm64": "0.1.0",
+        "@admingate/cli-darwin-x64": "0.1.0",
+        "@admingate/cli-linux-arm64": "0.1.0",
+        "@admingate/cli-linux-x64": "0.1.0",
+        "@admingate/cli-windows-arm64": "0.1.0",
+        "@admingate/cli-windows-x64": "0.1.0",
       },
     },
-    "packages/create-adminhub": {
-      "name": "create-adminhub",
+    "packages/create-admingate": {
+      "name": "create-admingate",
       "version": "0.1.0",
       "bin": {
-        "create-adminhub": "index.js",
+        "create-admingate": "index.js",
       },
     },
     "packages/shell": {
-      "name": "@adminhub/shell",
+      "name": "@admingate/shell",
       "version": "0.1.0",
       "devDependencies": {
-        "@adminhub/portal": "workspace:*",
+        "@admingate/portal": "workspace:*",
         "typescript": "^5.9.3",
       },
       "peerDependencies": {
-        "@adminhub/portal": "*",
+        "@admingate/portal": "*",
       },
       "optionalPeers": [
-        "@adminhub/portal",
+        "@admingate/portal",
       ],
     },
     "packages/shell-react": {
-      "name": "@adminhub/shell-react",
+      "name": "@admingate/shell-react",
       "version": "0.1.0",
       "dependencies": {
-        "@adminhub/shell": "workspace:*",
+        "@admingate/shell": "workspace:*",
       },
       "devDependencies": {
         "@types/react": "^19.3.4",
@@ -129,15 +129,15 @@
     },
   },
   "packages": {
-    "@adminhub/chakra-theme": ["@adminhub/chakra-theme@workspace:packages/chakra-theme"],
+    "@admingate/chakra-theme": ["@admingate/chakra-theme@workspace:packages/chakra-theme"],
 
-    "@adminhub/cli": ["@adminhub/cli@workspace:packages/cli"],
+    "admingate": ["admingate@workspace:packages/cli"],
 
-    "@adminhub/portal": ["@adminhub/portal@workspace:apps/portal"],
+    "@admingate/portal": ["@admingate/portal@workspace:apps/portal"],
 
-    "@adminhub/shell": ["@adminhub/shell@workspace:packages/shell"],
+    "@admingate/shell": ["@admingate/shell@workspace:packages/shell"],
 
-    "@adminhub/shell-react": ["@adminhub/shell-react@workspace:packages/shell-react"],
+    "@admingate/shell-react": ["@admingate/shell-react@workspace:packages/shell-react"],
 
     "@ark-ui/react": ["@ark-ui/react@5.40.0", "", { "dependencies": { "@internationalized/date": "3.12.4", "@zag-js/accordion": "1.47.0", "@zag-js/anatomy": "1.47.0", "@zag-js/angle-slider": "1.47.0", "@zag-js/async-list": "1.47.0", "@zag-js/auto-resize": "1.47.0", "@zag-js/avatar": "1.47.0", "@zag-js/carousel": "1.47.0", "@zag-js/cascade-select": "1.47.0", "@zag-js/checkbox": "1.47.0", "@zag-js/clipboard": "1.47.0", "@zag-js/collapsible": "1.47.0", "@zag-js/collection": "1.47.0", "@zag-js/color-picker": "1.47.0", "@zag-js/color-utils": "1.47.0", "@zag-js/combobox": "1.47.0", "@zag-js/core": "1.47.0", "@zag-js/date-input": "1.47.0", "@zag-js/date-picker": "1.47.0", "@zag-js/date-utils": "1.47.0", "@zag-js/dialog": "1.47.0", "@zag-js/dom-query": "1.47.0", "@zag-js/drawer": "1.47.0", "@zag-js/editable": "1.47.0", "@zag-js/file-upload": "1.47.0", "@zag-js/file-utils": "1.47.0", "@zag-js/floating-panel": "1.47.0", "@zag-js/focus-trap": "1.47.0", "@zag-js/focus-visible": "1.47.0", "@zag-js/highlight-word": "1.47.0", "@zag-js/hotkeys": "1.47.0", "@zag-js/hover-card": "1.47.0", "@zag-js/i18n-utils": "1.47.0", "@zag-js/image-cropper": "1.47.0", "@zag-js/json-tree-utils": "1.47.0", "@zag-js/listbox": "1.47.0", "@zag-js/marquee": "1.47.0", "@zag-js/menu": "1.47.0", "@zag-js/navigation-menu": "1.47.0", "@zag-js/number-input": "1.47.0", "@zag-js/pagination": "1.47.0", "@zag-js/password-input": "1.47.0", "@zag-js/pin-input": "1.47.0", "@zag-js/popover": "1.47.0", "@zag-js/presence": "1.47.0", "@zag-js/progress": "1.47.0", "@zag-js/qr-code": "1.47.0", "@zag-js/radio-group": "1.47.0", "@zag-js/rating-group": "1.47.0", "@zag-js/react": "1.47.0", "@zag-js/scroll-area": "1.47.0", "@zag-js/select": "1.47.0", "@zag-js/signature-pad": "1.47.0", "@zag-js/slider": "1.47.0", "@zag-js/splitter": "1.47.0", "@zag-js/steps": "1.47.0", "@zag-js/switch": "1.47.0", "@zag-js/tabs": "1.47.0", "@zag-js/tags-input": "1.47.0", "@zag-js/timer": "1.47.0", "@zag-js/toast": "1.47.0", "@zag-js/toc": "1.47.0", "@zag-js/toggle": "1.47.0", "@zag-js/toggle-group": "1.47.0", "@zag-js/tooltip": "1.47.0", "@zag-js/tour": "1.47.0", "@zag-js/tree-view": "1.47.0", "@zag-js/types": "1.47.0", "@zag-js/utils": "1.47.0" }, "peerDependencies": { "react": ">=18.0.0", "react-dom": ">=18.0.0" } }, "sha512-ldJ2IoIyhtpUNDgYuRel3RNyEOW9Tl2xRqGwQjz0BwLF1oVejnTBVNBamlbjWPe6++YavDZL3+aG1NrM8MoTEA=="],
 
@@ -561,7 +561,7 @@
 
     "cosmiconfig": ["cosmiconfig@7.1.0", "", { "dependencies": { "@types/parse-json": "^4.0.0", "import-fresh": "^3.2.1", "parse-json": "^5.0.0", "path-type": "^4.0.0", "yaml": "^1.10.0" } }, "sha512-AdmX6xUzdNASswsFtmwSt7Vj8po9IuqXm0UXz7QKPuEUmPB4XyjGfaAr2PSuELMwkRMVH1EpIkX5bTZGRB3eCA=="],
 
-    "create-adminhub": ["create-adminhub@workspace:packages/create-adminhub"],
+    "create-admingate": ["create-admingate@workspace:packages/create-admingate"],
 
     "csstype": ["csstype@3.2.3", "", {}, "sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ=="],
 

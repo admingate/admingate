@@ -1,5 +1,5 @@
 import { Alert, Badge, Box, Button, Code, DataList, Field, HStack, Input, Link, NativeSelect, SimpleGrid, Stack, Table, Tabs, Text } from '@chakra-ui/react'
-import { navigate } from '@adminhub/shell'
+import { navigate } from '@admingate/shell'
 import { useState } from 'react'
 import { Empty, ErrorBox, errorText, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, TableBox, Toggle, useHub, useLoad, type App } from './hub'
 
@@ -37,7 +37,7 @@ interface Key {
 }
 
 const CODE = /^[a-z][a-z0-9-]{1,31}$/
-const RESERVED = ['adminhub', 'api', 'apps', 'assets', 'login']
+const RESERVED = ['admingate', 'api', 'apps', 'assets', 'login']
 
 export function Apps() {
   const { api, t, can, locale } = useHub()
@@ -47,7 +47,7 @@ export function Apps() {
   return (
     <>
       <PageHeader title={t('admin.apps')}>
-        {can('adminhub/apps:write') && <Button size="sm" onClick={() => setCreating(true)}>{t('apps.new')}</Button>}
+        {can('admingate/apps:write') && <Button size="sm" onClick={() => setCreating(true)}>{t('apps.new')}</Button>}
       </PageHeader>
       <ListView load={list}>
         {(items) => (
@@ -189,7 +189,7 @@ export function AppDetail({ code }: { code: string }) {
 
 function Settings({ app, onDone }: { app: AppAdmin; onDone(): void }) {
   const { api, t, can, locale, reloadApps } = useHub()
-  const write = can('adminhub/apps:write')
+  const write = can('admingate/apps:write')
   const [f, setF] = useState({ name: app.name, sort: String(app.sort), api_base: app.api_base, enabled: app.enabled })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -251,7 +251,7 @@ function Versions({ app, onDone }: { app: AppAdmin; onDone(): void }) {
   const { api, t, can, locale, reloadApps } = useHub()
   const list = useLoad(() => api<{ items: AppVersion[] }>(`/v1/admin/apps/${app.code}/versions`), [app.code])
   const [target, setTarget] = useState<string | null>(null)
-  const publish = can('adminhub/apps:publish')
+  const publish = can('admingate/apps:publish')
   return (
     <>
       <ListView load={list} empty={t('apps.noVersions')}>
@@ -314,7 +314,7 @@ function Versions({ app, onDone }: { app: AppAdmin; onDone(): void }) {
 function Keys({ app }: { app: AppAdmin }) {
   const { api, t, can, locale } = useHub()
   const list = useLoad(() => api<{ items: Key[] }>(`/v1/admin/apps/${app.code}/keys`), [app.code])
-  const write = can('adminhub/keys:write')
+  const write = can('admingate/keys:write')
   const [dlg, setDlg] = useState<{ kind: 'create' } | { kind: 'secret'; key: Key } | { kind: 'revoke'; key: Key } | null>(null)
   const [form, setForm] = useState({ kind: 'service', name: '' })
   return (

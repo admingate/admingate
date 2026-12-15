@@ -1,5 +1,5 @@
 import { Box, Button } from '@chakra-ui/react'
-import { createContext as createAppContext, PROTOCOL, type DefinedApp } from '@adminhub/shell'
+import { createContext as createAppContext, PROTOCOL, type DefinedApp } from '@admingate/shell'
 import { useEffect, useState } from 'react'
 import { Empty, Loading, redirect, useHub, type App } from './hub'
 import { resolveApp } from './route'
@@ -58,7 +58,7 @@ function AppHost({ app, host, localApp }: { app: App; host: HTMLElement; localAp
     })().then(
       () => !dead && setLoading(false),
       (e) => {
-        console.error(`adminhub: app ${app.code}`, e)
+        console.error(`admingate: app ${app.code}`, e)
         if (!dead) setError(e)
       },
     )
@@ -70,7 +70,7 @@ function AppHost({ app, host, localApp }: { app: App; host: HTMLElement; localAp
       stopHead()
       mounting
         .then(() => ok && def!.unmount(el))
-        .catch((e) => console.error(`adminhub: unmount ${app.code}`, e))
+        .catch((e) => console.error(`admingate: unmount ${app.code}`, e))
         .finally(() => el.remove())
     }
   }, [app.code, attempt]) // eslint-disable-line react-hooks/exhaustive-deps

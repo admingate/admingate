@@ -18,7 +18,7 @@ var (
 	routeMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "ANY": true}
 )
 
-// declaration is adminhub.yaml (spec §7). The same field names are sent as JSON.
+// declaration is admingate.yaml (spec §7). The same field names are sent as JSON.
 type declaration struct {
 	Version     int         `json:"version"`
 	App         string      `json:"app"`
@@ -112,7 +112,7 @@ func (d *declaration) validate() []string {
 		errs = append(errs, fmt.Sprintf("version must be 1, got %d", d.Version))
 	}
 	if !appCodeRe.MatchString(d.App) || reserved[d.App] {
-		errs = append(errs, fmt.Sprintf("app %q must match %s and not be adminhub/api/apps/assets/login", d.App, appCodeRe))
+		errs = append(errs, fmt.Sprintf("app %q must match %s and not be admingate/api/apps/assets/login", d.App, appCodeRe))
 	}
 	perms := map[string]bool{}
 	for i := range d.Permissions {
@@ -183,17 +183,17 @@ func push(file, server, key string) error {
 		return err
 	}
 	if server == "" {
-		return errors.New("--server or $ADMINHUB_URL (AdminHub internal URL) is required")
+		return errors.New("--server or $ADMINGATE_URL (AdminGate internal URL) is required")
 	}
 	if key == "" {
-		return errors.New("$ADMINHUB_SERVICE_KEY is required")
+		return errors.New("$ADMINGATE_SERVICE_KEY is required")
 	}
 	var res struct {
 		Permissions, Routes int
 		Unused              []string
 	}
 	u := strings.TrimRight(server, "/") + "/internal/v1/apps/" + d.App + "/manifest"
-	if err := callJSON("PUT", u, http.Header{"X-Adminhub-Service-Key": {key}}, d, &res); err != nil {
+	if err := callJSON("PUT", u, http.Header{"X-Admingate-Service-Key": {key}}, d, &res); err != nil {
 		var he *httpError
 		if errors.As(err, &he) && he.status == 400 && he.message != "" {
 			return fmt.Errorf("%s (rejected by %s)", d.at(he.message), he.where)

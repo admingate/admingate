@@ -1,5 +1,5 @@
 // Cross-compiles the Go CLI into platforms/<os>-<arch>/ as npm packages
-// @adminhub/cli-<os>-<arch> (os/cpu fields let npm/bun install only the matching one).
+// @admingate/cli-<os>-<arch> (os/cpu fields let npm/bun install only the matching one).
 // Usage: bun build-platforms.ts [darwin-arm64 ...]   (default: all six)
 import { $ } from 'bun'
 
@@ -13,15 +13,15 @@ for (const goos of ['darwin', 'linux', 'windows']) {
     const name = `${goos}-${cpu}`
     if (only.length && !only.includes(name)) continue
     const dir = new URL(`platforms/${name}/`, import.meta.url).pathname
-    const exe = goos === 'windows' ? 'adminhub.exe' : 'adminhub'
+    const exe = goos === 'windows' ? 'admingate.exe' : 'admingate'
     await $`rm -rf ${dir}`
     await $`go build -trimpath -ldflags=${`-s -w -X main.version=${pkg.version}`} -o ${dir}bin/${exe} ./cli`
       .cwd(repo)
       .env({ ...process.env, GOOS: goos, GOARCH: goarch, CGO_ENABLED: '0' })
     await Bun.write(`${dir}package.json`, JSON.stringify({
-      name: `@adminhub/cli-${name}`,
+      name: `@admingate/cli-${name}`,
       version: pkg.version,
-      description: `AdminHub CLI binary for ${name}`,
+      description: `AdminGate CLI binary for ${name}`,
       license: pkg.license,
       os: [goos === 'windows' ? 'win32' : goos],
       cpu: [cpu],

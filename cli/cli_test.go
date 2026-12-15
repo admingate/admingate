@@ -67,7 +67,7 @@ func TestSignV4AWSVectors(t *testing.T) {
 
 func TestLoadConfigWithBun(t *testing.T) {
 	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{"adminhub.config.ts": `
+	writeFiles(t, dir, map[string]string{"admingate.config.ts": `
 const pages: { path: string; title: string; perm?: string; menu?: boolean }[] = [
   { path: 'list', title: 'Orders', perm: 'order:view', menu: true },
 ]
@@ -77,7 +77,7 @@ export default {
   environments: { staging: { server: 'https://a.example.com/api', apiBase: 'https://api.example.com', upload: { type: 'dir', dir: 'out' } } },
 }
 `})
-	c, err := loadConfig(filepath.Join(dir, "adminhub.config.ts"))
+	c, err := loadConfig(filepath.Join(dir, "admingate.config.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,8 +320,8 @@ routes:
 
 func TestDeclarationLines(t *testing.T) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, "adminhub.yaml")
-	writeFiles(t, dir, map[string]string{"adminhub.yaml": `version: 1
+	file := filepath.Join(dir, "admingate.yaml")
+	writeFiles(t, dir, map[string]string{"admingate.yaml": `version: 1
 app: orders
 permissions:
   - { code: "order:view", name: "View" }
@@ -337,14 +337,14 @@ routes:
 	}
 
 	// Errors the server reports by index are printed with the line too.
-	writeFiles(t, dir, map[string]string{"adminhub.yaml": "version: 1\napp: orders\npermissions:\n  - { code: 'order:view', name: V }\nroutes:\n" +
+	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\npermissions:\n  - { code: 'order:view', name: V }\nroutes:\n" +
 		"  - { match: 'GET /a', perm: 'order:view' }\n  - { match: 'GET /b', perm: 'order:view' }\n"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		w.Write([]byte(`{"error":"bad_request","message":"routes[1] \"GET /b\" conflicts with routes[0] \"GET /a\""}`))
 	}))
 	defer srv.Close()
-	err = push(file, srv.URL, "ahs_k")
+	err = push(file, srv.URL, "ags_k")
 	if err == nil || !strings.HasPrefix(err.Error(), file+`:7: routes[1] "GET /b" conflicts with routes[0] (line 6) "GET /a" (rejected by PUT `) {
 		t.Fatalf("server error not mapped to a line: %v", err)
 	}
@@ -353,7 +353,7 @@ routes:
 func TestPush(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "PUT" || r.URL.Path != "/internal/v1/apps/orders/manifest" || r.Header.Get("X-Adminhub-Service-Key") != "ahs_k" {
+		if r.Method != "PUT" || r.URL.Path != "/internal/v1/apps/orders/manifest" || r.Header.Get("X-Admingate-Service-Key") != "ags_k" {
 			w.WriteHeader(500)
 			w.Write([]byte(`{"error":"invalid_service_key"}`))
 			return
@@ -363,20 +363,20 @@ func TestPush(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{"adminhub.yaml": "version: 1\napp: orders\npermissions: [{code: 'order:view', name: V}]\nroutes: [{match: 'GET /admin/orders', perm: 'order:view'}]\n"})
-	file := filepath.Join(dir, "adminhub.yaml")
-	if err := push(file, srv.URL+"/", "ahs_k"); err != nil {
+	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\npermissions: [{code: 'order:view', name: V}]\nroutes: [{match: 'GET /admin/orders', perm: 'order:view'}]\n"})
+	file := filepath.Join(dir, "admingate.yaml")
+	if err := push(file, srv.URL+"/", "ags_k"); err != nil {
 		t.Fatal(err)
 	}
 	perms := got["permissions"].([]any)[0].(map[string]any)
 	if got["version"] != 1.0 || got["app"] != "orders" || perms["code"] != "order:view" || perms["type"] != "api" {
 		t.Fatalf("body %v", got)
 	}
-	err := push(file, srv.URL, "ahs_wrong")
+	err := push(file, srv.URL, "ags_wrong")
 	if err == nil || !strings.Contains(err.Error(), "HTTP 500 invalid_service_key") {
 		t.Fatalf("got %v", err)
 	}
-	if err := push(file, "", "ahs_k"); err == nil {
+	if err := push(file, "", "ags_k"); err == nil {
 		t.Fatal("missing server must fail")
 	}
 }
@@ -386,10 +386,10 @@ func TestPublishEndToEnd(t *testing.T) {
 	registerStatus, protocols, listed := 200, "[1]", false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/adminhub-portal.json":
-			w.Write([]byte(`{"name":"adminhub-portal","version":"1.0.0","protocols":` + protocols + `}`))
+		case "/admingate-portal.json":
+			w.Write([]byte(`{"name":"admingate-portal","version":"1.0.0","protocols":` + protocols + `}`))
 		case "/api/v1/apps/register":
-			if r.Header.Get("Authorization") != "Bearer ahp_test" {
+			if r.Header.Get("Authorization") != "Bearer agp_test" {
 				w.WriteHeader(401)
 				return
 			}
@@ -420,7 +420,7 @@ func TestPublishEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "srv")
 	writeFiles(t, dir, map[string]string{
-		"adminhub.config.ts": `export default {
+		"admingate.config.ts": `export default {
   app: { code: 'orders', name: 'Orders', pages: [{ path: 'list', title: 'List', perm: 'order:view', menu: true }] },
   environments: { staging: { server: '` + srv.URL + `/api', apiBase: 'https://orders-api.example.com', upload: { type: 'dir', dir: 'srv' } } },
 }`,
@@ -430,8 +430,8 @@ func TestPublishEndToEnd(t *testing.T) {
 		"dist/.vite/manifest.json":  `{"src/main.ts":{"file":"index.js","isEntry":true,"css":["assets/app.css"]}}`,
 		"srv/orders/0.9.0/index.js": "old",
 	})
-	t.Setenv("ADMINHUB_PUBLISH_KEY", "ahp_test")
-	cfg := filepath.Join(dir, "adminhub.config.ts")
+	t.Setenv("ADMINGATE_PUBLISH_KEY", "agp_test")
+	cfg := filepath.Join(dir, "admingate.config.ts")
 	if err := run([]string{"publish", "--env", "staging", "--config", cfg, "--skip-build"}); err != nil {
 		t.Fatal(err)
 	}
@@ -522,10 +522,10 @@ func TestSecureURLAndSSHHost(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `portal "http://admin.example.com" must use https`) {
 		t.Fatalf("plain http portal: %v", err)
 	}
-	if ok, err := secureURL("server", "http://adminhub-web/api", true); ok || err != nil {
+	if ok, err := secureURL("server", "http://admingate-web/api", true); ok || err != nil {
 		t.Fatalf("insecure http: %v %v", ok, err)
 	}
-	if _, err := secureURL("server", "ftp://adminhub-web", true); err == nil {
+	if _, err := secureURL("server", "ftp://admingate-web", true); err == nil {
 		t.Fatal("insecure must still require http(s)")
 	}
 
@@ -536,8 +536,8 @@ func TestSecureURLAndSSHHost(t *testing.T) {
 		w.Write([]byte(`{"items":[]}`))
 	}))
 	defer srv.Close()
-	t.Setenv("ADMINHUB_PUBLISH_KEY", "ahp_test")
-	nonLoopback := strings.Replace(srv.URL, "127.0.0.1", "adminhub-web.localtest", 1)
+	t.Setenv("ADMINGATE_PUBLISH_KEY", "agp_test")
+	nonLoopback := strings.Replace(srv.URL, "127.0.0.1", "admingate-web.localtest", 1)
 	client.Transport = &http.Transport{DialContext: func(ctx context.Context, n, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
 	}}
@@ -552,7 +552,7 @@ func TestSecureURLAndSSHHost(t *testing.T) {
 
 func writeConfig(t *testing.T, server, extra string) string {
 	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{"adminhub.config.ts": `export default { app: { code: 'orders', name: 'Orders', pages: [] },
+	writeFiles(t, dir, map[string]string{"admingate.config.ts": `export default { app: { code: 'orders', name: 'Orders', pages: [] },
   environments: { staging: { server: '` + server + `', ` + extra + ` upload: { type: 'dir', dir: 'srv' } } } }`})
-	return filepath.Join(dir, "adminhub.config.ts")
+	return filepath.Join(dir, "admingate.config.ts")
 }

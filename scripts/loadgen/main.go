@@ -1,4 +1,4 @@
-// Command loadgen drives HTTP load against a running AdminHub server's internal authz endpoint
+// Command loadgen drives HTTP load against a running AdminGate server's internal authz endpoint
 // and reports throughput and latency. Used by scripts/bench.sh.
 //
 // -mode hit:  every request carries the same access token (token cache hit after the first).
@@ -26,10 +26,10 @@ import (
 )
 
 func main() {
-	url := flag.String("url", os.Getenv("ADMINHUB_INTERNAL_URL"), "AdminHub internal URL")
-	key := flag.String("key", os.Getenv("ADMINHUB_SERVICE_KEY"), "service key of -app")
-	token := flag.String("token", os.Getenv("ADMINHUB_TOKEN"), "access token with permission for -uri")
-	jwtKey := flag.String("jwt-key", os.Getenv("ADMINHUB_JWT_KEY"), "miss mode: signing key kid:base64")
+	url := flag.String("url", os.Getenv("ADMINGATE_INTERNAL_URL"), "AdminGate internal URL")
+	key := flag.String("key", os.Getenv("ADMINGATE_SERVICE_KEY"), "service key of -app")
+	token := flag.String("token", os.Getenv("ADMINGATE_TOKEN"), "access token with permission for -uri")
+	jwtKey := flag.String("jwt-key", os.Getenv("ADMINGATE_JWT_KEY"), "miss mode: signing key kid:base64")
 	mode := flag.String("mode", "hit", "hit or miss")
 	app := flag.String("app", "orders", "app code")
 	uri := flag.String("uri", "/admin/orders", "original URI checked by authz (GET)")
@@ -37,7 +37,7 @@ func main() {
 	dur := flag.Duration("d", 10*time.Second, "duration")
 	flag.Parse()
 	if *url == "" || *key == "" || *token == "" || (*mode == "miss" && *jwtKey == "") {
-		log.Fatal("need -url, -key, -token (and -jwt-key for -mode miss), or the ADMINHUB_* variables")
+		log.Fatal("need -url, -key, -token (and -jwt-key for -mode miss), or the ADMINGATE_* variables")
 	}
 
 	nextToken := func() string { return *token }
@@ -54,7 +54,7 @@ func main() {
 	target := strings.TrimRight(*url, "/") + "/internal/v1/authz?app=" + *app
 	call := func() (int, error) {
 		req, _ := http.NewRequest("GET", target, nil)
-		req.Header.Set("X-Adminhub-Service-Key", *key)
+		req.Header.Set("X-Admingate-Service-Key", *key)
 		req.Header.Set("X-Original-Method", "GET")
 		req.Header.Set("X-Original-URI", *uri)
 		req.Header.Set("Authorization", "Bearer "+nextToken())

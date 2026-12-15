@@ -1,6 +1,6 @@
 # Billing
 
-An [AdminHub](https://github.com/adminhub-dev/adminhub) sub-app (protocol 1) without a framework.
+An [AdminGate](https://github.com/admingate/admingate) sub-app (protocol 1) without a framework.
 
 ## Develop
 
@@ -10,14 +10,14 @@ bun run dev
 ```
 
 `bun run dev` opens the app inside a local portal frame (standalone mode), logged in against
-`VITE_ADMINHUB_SERVER` (see `.env.development`). The AdminHub server must list `http://localhost:5173` in
-`ADMINHUB_DEV_LOGIN_ORIGINS`.
+`VITE_ADMINGATE_SERVER` (see `.env.development`). The AdminGate server must list `http://localhost:5173` in
+`ADMINGATE_DEV_LOGIN_ORIGINS`.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `adminhub.config.ts` | App code, name, pages and deploy environments. Pure data, read by the app and by `adminhub publish`. |
+| `admingate.config.ts` | App code, name, pages and deploy environments. Pure data, read by the app and by `admingate publish`. |
 | `src/app.ts` | Build entry: `defineApp({ ...config.app, mount, unmount })`. Renders a table, re-renders on the `profile` event, shows an action only when `ctx.can('invoice:export')`. |
 | `src/data.ts` | In-memory sample data, loaded as a separate chunk. Replace with `ctx.request('/admin/...')` calls to your backend (`VITE_API_BASE`). |
 | `src/main.ts` | Dev-only entry used by `index.html`: `runStandalone(app)`. |
@@ -28,7 +28,7 @@ bun run dev
 
 ```sh
 bun run typecheck
-bunx adminhub publish --env staging
+bunx admingate publish --env staging
 ```
 
-In CI set `ADMINHUB_PUBLISH_KEY`; otherwise the CLI asks for your username and password.
+In CI set `ADMINGATE_PUBLISH_KEY`; otherwise the CLI asks for your username and password.

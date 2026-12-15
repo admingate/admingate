@@ -1,6 +1,6 @@
 # Orders
 
-An [AdminHub](https://github.com/adminhub-dev/adminhub) sub-app (protocol 1): React 19, Chakra UI 3, react-router 7.
+An [AdminGate](https://github.com/admingate/admingate) sub-app (protocol 1): React 19, Chakra UI 3, react-router 7.
 
 ## Develop
 
@@ -10,15 +10,15 @@ bun run dev
 ```
 
 `bun run dev` opens the app inside a local portal frame (standalone mode). It logs in against
-`VITE_ADMINHUB_SERVER` and calls your backend at `VITE_API_BASE` (see `.env.development`; put personal
-overrides in `.env.development.local`). The AdminHub server must list `http://localhost:5173` in
-`ADMINHUB_DEV_LOGIN_ORIGINS`, and your backend must allow CORS from it.
+`VITE_ADMINGATE_SERVER` and calls your backend at `VITE_API_BASE` (see `.env.development`; put personal
+overrides in `.env.development.local`). The AdminGate server must list `http://localhost:5173` in
+`ADMINGATE_DEV_LOGIN_ORIGINS`, and your backend must allow CORS from it.
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `adminhub.config.ts` | App code, name, pages (menu + page permissions) and deploy environments. Pure data, read by the app and by `adminhub publish`. |
+| `admingate.config.ts` | App code, name, pages (menu + page permissions) and deploy environments. Pure data, read by the app and by `admingate publish`. |
 | `src/app.ts` | Build entry. `defineApp(...)` + `reactMount(App)`; its default export is what the portal mounts. |
 | `src/main.tsx` | Dev-only entry used by `index.html`: `runStandalone(app)`. |
 | `src/App.tsx` | Chakra provider, router (`basename` = `ctx.basePath`), routes. |
@@ -27,7 +27,7 @@ overrides in `.env.development.local`). The AdminHub server must list `http://lo
 
 Inside components: `useShell()` returns the AppContext (`request`, `can`, `user`, `navigate`, `on`),
 `usePermission('refund:approve')` returns a boolean, and `<Can perm="refund:approve">` hides what the user
-may not use. Hiding is cosmetic: your backend must check permissions too (AdminHub SDK or gateway authz).
+may not use. Hiding is cosmetic: your backend must check permissions too (AdminGate SDK or gateway authz).
 
 Example backend API used by the pages: `GET /admin/orders?q=&page=&page_size=` â†’
 `{"items":[{"id","customer","amount","status","created_at"}],"total"}`, `GET /admin/orders/{id}`,
@@ -37,9 +37,9 @@ Example backend API used by the pages: `GET /admin/orders?q=&page=&page_size=` â
 
 ```sh
 bun run typecheck
-bunx adminhub publish --env staging      # builds, uploads dist/ and registers the version
-bunx adminhub versions --env staging
-bunx adminhub rollback --env staging <version>
+bunx admingate publish --env staging      # builds, uploads dist/ and registers the version
+bunx admingate versions --env staging
+bunx admingate rollback --env staging <version>
 ```
 
-In CI set `ADMINHUB_PUBLISH_KEY`; otherwise the CLI asks for your username and password.
+In CI set `ADMINGATE_PUBLISH_KEY`; otherwise the CLI asks for your username and password.

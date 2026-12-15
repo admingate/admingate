@@ -71,46 +71,46 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 		return m
 	}
 	c := &Config{
-		DatabaseURL:    env("ADMINHUB_DATABASE_URL", ""),
-		Schema:         env("ADMINHUB_DB_SCHEMA", "adminhub"),
-		Listen:         env("ADMINHUB_LISTEN", ":8080"),
-		InternalListen: env("ADMINHUB_INTERNAL_LISTEN", ":8081"),
-		AccessTTL:      dur("ADMINHUB_ACCESS_TTL", "15m"),
-		SessionTTL:     dur("ADMINHUB_SESSION_TTL", "168h"),
-		SessionIdle:    dur("ADMINHUB_SESSION_IDLE", "24h"),
-		CookiePath:     env("ADMINHUB_COOKIE_PATH", "/api/v1/auth/"),
-		CookieSecure:   boolean("ADMINHUB_COOKIE_SECURE", "true"),
-		PortalOrigins:  origins("ADMINHUB_PORTAL_ORIGINS"),
-		DevOrigins:     origins("ADMINHUB_DEV_LOGIN_ORIGINS"),
-		Production:     env("ADMINHUB_ENV", "production") == "production",
-		Env:            env("ADMINHUB_ENV", "production"),
-		TrustProxy:     boolean("ADMINHUB_TRUST_PROXY", "false"),
+		DatabaseURL:    env("ADMINGATE_DATABASE_URL", ""),
+		Schema:         env("ADMINGATE_DB_SCHEMA", "admingate"),
+		Listen:         env("ADMINGATE_LISTEN", ":8080"),
+		InternalListen: env("ADMINGATE_INTERNAL_LISTEN", ":8081"),
+		AccessTTL:      dur("ADMINGATE_ACCESS_TTL", "15m"),
+		SessionTTL:     dur("ADMINGATE_SESSION_TTL", "168h"),
+		SessionIdle:    dur("ADMINGATE_SESSION_IDLE", "24h"),
+		CookiePath:     env("ADMINGATE_COOKIE_PATH", "/api/v1/auth/"),
+		CookieSecure:   boolean("ADMINGATE_COOKIE_SECURE", "true"),
+		PortalOrigins:  origins("ADMINGATE_PORTAL_ORIGINS"),
+		DevOrigins:     origins("ADMINGATE_DEV_LOGIN_ORIGINS"),
+		Production:     env("ADMINGATE_ENV", "production") == "production",
+		Env:            env("ADMINGATE_ENV", "production"),
+		TrustProxy:     boolean("ADMINGATE_TRUST_PROXY", "false"),
 	}
 	if c.DatabaseURL == "" {
-		errs = append(errs, errors.New("ADMINHUB_DATABASE_URL is required"))
+		errs = append(errs, errors.New("ADMINGATE_DATABASE_URL is required"))
 	}
 	if !schemaRe.MatchString(c.Schema) {
-		errs = append(errs, errors.New("ADMINHUB_DB_SCHEMA must match "+schemaRe.String()))
+		errs = append(errs, errors.New("ADMINGATE_DB_SCHEMA must match "+schemaRe.String()))
 	}
 	if len(c.PortalOrigins) == 0 {
-		errs = append(errs, errors.New("ADMINHUB_PORTAL_ORIGINS is required"))
+		errs = append(errs, errors.New("ADMINGATE_PORTAL_ORIGINS is required"))
 	}
 	if !map[string]bool{"production": true, "staging": true, "development": true, "test": true}[c.Env] {
-		errs = append(errs, errors.New("ADMINHUB_ENV must be production, staging, development or test"))
+		errs = append(errs, errors.New("ADMINGATE_ENV must be production, staging, development or test"))
 	}
 	if c.Production && len(c.DevOrigins) > 0 {
-		errs = append(errs, errors.New("ADMINHUB_DEV_LOGIN_ORIGINS must be empty when ADMINHUB_ENV=production"))
+		errs = append(errs, errors.New("ADMINGATE_DEV_LOGIN_ORIGINS must be empty when ADMINGATE_ENV=production"))
 	}
-	keep, err := strconv.Atoi(env("ADMINHUB_VERSION_KEEP", "10"))
+	keep, err := strconv.Atoi(env("ADMINGATE_VERSION_KEEP", "10"))
 	if err != nil || keep < 1 {
-		errs = append(errs, errors.New("ADMINHUB_VERSION_KEEP must be a positive integer"))
+		errs = append(errs, errors.New("ADMINGATE_VERSION_KEEP must be a positive integer"))
 	}
 	c.VersionKeep = keep
-	if err := c.LogLevel.UnmarshalText([]byte(env("ADMINHUB_LOG_LEVEL", "info"))); err != nil {
-		errs = append(errs, errors.New("ADMINHUB_LOG_LEVEL: invalid level"))
+	if err := c.LogLevel.UnmarshalText([]byte(env("ADMINGATE_LOG_LEVEL", "info"))); err != nil {
+		errs = append(errs, errors.New("ADMINGATE_LOG_LEVEL: invalid level"))
 	}
 	seen := map[string]bool{}
-	for _, part := range strings.Split(env("ADMINHUB_JWT_KEYS", ""), ",") {
+	for _, part := range strings.Split(env("ADMINGATE_JWT_KEYS", ""), ",") {
 		if part = strings.TrimSpace(part); part == "" {
 			continue
 		}
@@ -118,16 +118,16 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 		secret, err := base64.StdEncoding.DecodeString(b64)
 		switch {
 		case !ok || kid == "" || seen[kid]:
-			errs = append(errs, fmt.Errorf("ADMINHUB_JWT_KEYS: bad or duplicate kid %q", kid))
+			errs = append(errs, fmt.Errorf("ADMINGATE_JWT_KEYS: bad or duplicate kid %q", kid))
 		case err != nil || len(secret) < 32:
-			errs = append(errs, fmt.Errorf("ADMINHUB_JWT_KEYS: key %q must be base64 of at least 32 bytes", kid))
+			errs = append(errs, fmt.Errorf("ADMINGATE_JWT_KEYS: key %q must be base64 of at least 32 bytes", kid))
 		default:
 			seen[kid] = true
 			c.Keys = append(c.Keys, jwtKey{kid, secret})
 		}
 	}
 	if len(c.Keys) == 0 {
-		errs = append(errs, errors.New("ADMINHUB_JWT_KEYS is required"))
+		errs = append(errs, errors.New("ADMINGATE_JWT_KEYS is required"))
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)

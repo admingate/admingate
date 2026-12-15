@@ -10,7 +10,7 @@ import (
 
 func TestMinter(t *testing.T) {
 	key := "k1:" + base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
-	base := "x." + base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"adminhub","sub":"7","sid":"s","iat":1000,"exp":2000}`)) + ".y"
+	base := "x." + base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"admingate","sub":"7","sid":"s","iat":1000,"exp":2000}`)) + ".y"
 	mint, err := minter(base, key)
 	if err != nil {
 		t.Fatal(err)

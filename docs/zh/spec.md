@@ -1,17 +1,17 @@
-# AdminHub 1.0 实现规格
+# AdminGate 1.0 实现规格
 
 > 本文是 [`docs/spec.md`](../spec.md) 的中文译本。两者不一致时以英文版为准。
 
-本文是 AdminHub 各部件（服务端、命令行工具、SDK、壳库、门户、模板）之间所有约定的唯一依据。产品层面的设计见 `docs/zh/design.md`。代码与本文不一致时，在同一个 PR 里改掉其中一方。
+本文是 AdminGate 各部件（服务端、命令行工具、SDK、壳库、门户、模板）之间所有约定的唯一依据。产品层面的设计见 `docs/zh/design.md`。代码与本文不一致时，在同一个 PR 里改掉其中一方。
 
 下文用到的名称：
 
 | 对象 | 取值 |
 | --- | --- |
-| Go 模块（服务端 + 命令行工具） | `github.com/adminhub-dev/adminhub`（根目录 `go.mod`） |
-| Go SDK 模块 | `github.com/adminhub-dev/adminhub/sdk/go`（独立 `go.mod`，只用标准库），包名 `adminhub` |
-| npm 包 | `@adminhub/shell`、`@adminhub/shell-react`、`@adminhub/chakra-theme`、`@adminhub/portal`、`@adminhub/cli`、`create-adminhub` |
-| 二进制 | `adminhub-server`、`adminhub`（命令行工具） |
+| Go 模块（服务端 + 命令行工具） | `github.com/admingate/admingate`（根目录 `go.mod`） |
+| Go SDK 模块 | `github.com/admingate/admingate/sdk/go`（独立 `go.mod`，只用标准库），包名 `admingate` |
+| npm 包 | `@admingate/shell`、`@admingate/shell-react`、`@admingate/chakra-theme`、`@admingate/portal`、`admingate`（命令行包装，二进制在 `@admingate/cli-<os>-<arch>`）、`create-admingate` |
+| 二进制 | `admingate-server`、`admingate`（命令行工具） |
 | 接入协议版本（子应用 ⇄ 门户） | `1` |
 | 声明文件版本 | `1` |
 
@@ -27,14 +27,14 @@
 ## 2. 权限码
 
 - 完整权限码：`<app>/<module>:<action>`，例如 `orders/refund:approve`。短码部分的正则：`^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$`。
-- 系统代号正则：`^[a-z][a-z0-9-]{1,31}$`。保留：`adminhub`、`api`、`apps`、`assets`、`login`，即系统代号可能撞上的所有门户顶层路径（`/api/`、`/apps/`、`/assets/`、`/login`；`/_admin` 和 `/_account` 本来就不可能匹配该正则）。服务端、命令行工具、壳库、门户、`create-adminhub` 和 JSON Schema 都用同一份列表。
+- 系统代号正则：`^[a-z][a-z0-9-]{1,31}$`。保留：`admingate`、`api`、`apps`、`assets`、`login`，即系统代号可能撞上的所有门户顶层路径（`/api/`、`/apps/`、`/assets/`、`/login`；`/_admin` 和 `/_account` 本来就不可能匹配该正则）。服务端、命令行工具、壳库、门户、`create-admingate` 和 JSON Schema 都用同一份列表。
 - 子应用、声明文件和 SDK 调用里写短码，按系统代号补上前缀。已经包含 `/` 的字符串视为完整权限码。
 - 路由的 perm 取值 `public` = 不需要登录。
-- AdminHub 自身的权限码（系统 `adminhub`，内置，启动时写入，`type=api`）：
-  `adminhub/admins:read`、`adminhub/admins:write`、`adminhub/sessions:write`、
-  `adminhub/roles:read`、`adminhub/roles:write`、`adminhub/permissions:write`、
-  `adminhub/apps:read`、`adminhub/apps:write`、`adminhub/apps:publish`、
-  `adminhub/keys:write`、`adminhub/audit:read`。
+- AdminGate 自身的权限码（系统 `admingate`，内置，启动时写入，`type=api`）：
+  `admingate/admins:read`、`admingate/admins:write`、`admingate/sessions:write`、
+  `admingate/roles:read`、`admingate/roles:write`、`admingate/permissions:write`、
+  `admingate/apps:read`、`admingate/apps:write`、`admingate/apps:publish`、
+  `admingate/keys:write`、`admingate/audit:read`。
 - 超级管理员（`admins.is_super`）通过所有检查。只有超级管理员能创建或修改另一个超级管理员，或授予 `is_super`。
 - 非超级管理员的委派规则（超级管理员不受限）；违反时返回 403 `forbidden`：
   - 只能创建、修改、删除权限集合（修改前和修改后）⊆ 自己有效权限的角色；
@@ -42,44 +42,44 @@
   - 只能修改、重置密码、停用、踢下线有效权限 ⊆ 自己权限的管理员；
   - 不能通过 `PATCH /v1/admin/admins/{id}` 修改自己的 `role_ids`、`enabled`、`is_super` 或密码（改自己的密码用 `POST /v1/auth/password`）。
   - PATCH 里与当前值相同的字段（`role_ids` 按集合比较）不算修改，不做检查。
-- `adminhub/apps:write`、`adminhub/keys:write` 和 `adminhub/apps:publish` 实际上等同超级管理员（发布的 JavaScript 运行在门户源下；`api_base` 会收到用户的 token）。
+- `admingate/apps:write`、`admingate/keys:write` 和 `admingate/apps:publish` 实际上等同超级管理员（发布的 JavaScript 运行在门户源下；`api_base` 会收到用户的 token）。
 
 ## 3. Token 与会话
 
-- 访问 token：JWT HS256，header `{"alg":"HS256","typ":"JWT","kid":"<kid>"}`，claims `{"iss":"adminhub","sub":"<admin id>","sid":"<session id>","iat":..,"exp":..}`。有效期 `ADMINHUB_ACCESS_TTL`（默认 `15m`）。
-- 签名密钥：`ADMINHUB_JWT_KEYS="kid1:<base64 secret>,kid2:<base64 secret>"`。第一把用来签名，所有密钥都用来验签。base64 解码后不足 32 字节则启动失败。
-- 续期凭证：32 字节随机数，base64url（无填充）。存 sha256 十六进制。Cookie `adminhub_refresh`，`HttpOnly; SameSite=Strict; Path=$ADMINHUB_COOKIE_PATH（默认 /api/v1/auth/）`，除非 `ADMINHUB_COOKIE_SECURE=false`，否则带 `Secure`。Max-Age = 会话的绝对过期时间。
-- 会话：绝对有效期 `ADMINHUB_SESSION_TTL`（默认 `168h`），闲置超时 `ADMINHUB_SESSION_IDLE`（默认 `24h`）。`last_active_at` 在续期时以及 authz/introspect 缓存未命中时更新，每个会话每分钟最多更新一次。
+- 访问 token：JWT HS256，header `{"alg":"HS256","typ":"JWT","kid":"<kid>"}`，claims `{"iss":"admingate","sub":"<admin id>","sid":"<session id>","iat":..,"exp":..}`。有效期 `ADMINGATE_ACCESS_TTL`（默认 `15m`）。
+- 签名密钥：`ADMINGATE_JWT_KEYS="kid1:<base64 secret>,kid2:<base64 secret>"`。第一把用来签名，所有密钥都用来验签。base64 解码后不足 32 字节则启动失败。
+- 续期凭证：32 字节随机数，base64url（无填充）。存 sha256 十六进制。Cookie `admingate_refresh`，`HttpOnly; SameSite=Strict; Path=$ADMINGATE_COOKIE_PATH（默认 /api/v1/auth/）`，除非 `ADMINGATE_COOKIE_SECURE=false`，否则带 `Secure`。Max-Age = 会话的绝对过期时间。
+- 会话：绝对有效期 `ADMINGATE_SESSION_TTL`（默认 `168h`），闲置超时 `ADMINGATE_SESSION_IDLE`（默认 `24h`）。`last_active_at` 在续期时以及 authz/introspect 缓存未命中时更新，每个会话每分钟最多更新一次。
 - 轮换：每次成功续期都签发新的续期凭证；上一个的哈希存进 `prev_refresh_hash`，同时记 `rotated_at`。在 `rotated_at` 之后 10 秒内出示上一个凭证，返回新的访问 token，且**不**设置 cookie（浏览器已经从并发的那次调用拿到了最新的凭证）。超过 10 秒再出示它，或出示任何与 `prev_refresh_hash` 匹配的更旧凭证，整条会话作废（`revoke_reason = 'refresh_reuse'`）并返回 401。
 - 作废的触发条件：退出、停用管理员、修改密码（该管理员除发起修改的会话以外的所有会话）、在门户踢下线。每次 authz/introspect 都检查会话未作废、未过期、未闲置超时、管理员已启用。结果在每个服务端实例上按 token 缓存 20 秒，SDK 对放行结果默认缓存 10 秒（§11），所以作废和权限变更端到端在 30 秒内生效。
-- Origin 检查：`ADMINHUB_PORTAL_ORIGINS`（逗号分隔，例如 `https://admin.example.com`）。`POST /v1/auth/refresh` 和 `/v1/auth/logout` 要求 `Origin` 头在 `PORTAL_ORIGINS ∪ DEV_LOGIN_ORIGINS` 之内，否则 403。`POST /v1/auth/login` 在 `Origin` 存在且不在该并集内时拒绝；没有 Origin（命令行工具）时允许。
-- 开发登录：`ADMINHUB_DEV_LOGIN_ORIGINS`（逗号分隔，例如 `http://localhost:5173`）。对 Origin 在该列表中的请求：所有 `/v1/*` 接口允许跨域（`Access-Control-Allow-Origin: <origin>`、`Allow-Credentials: true`、`Allow-Headers: Authorization, Content-Type`，方法 GET POST PUT PATCH DELETE），登录和续期的 JSON 返回体里带 `refresh_token`，续期和退出接受请求体里的 `{"refresh_token": "..."}` 代替 cookie。壳库把开发登录的续期凭证存在 `sessionStorage`（按标签页，关闭浏览器即清除），绝不用 `localStorage`。如果 `ADMINHUB_ENV=production` 且 `ADMINHUB_DEV_LOGIN_ORIGINS` 非空，服务端拒绝启动。
+- Origin 检查：`ADMINGATE_PORTAL_ORIGINS`（逗号分隔，例如 `https://admin.example.com`）。`POST /v1/auth/refresh` 和 `/v1/auth/logout` 要求 `Origin` 头在 `PORTAL_ORIGINS ∪ DEV_LOGIN_ORIGINS` 之内，否则 403。`POST /v1/auth/login` 在 `Origin` 存在且不在该并集内时拒绝；没有 Origin（命令行工具）时允许。
+- 开发登录：`ADMINGATE_DEV_LOGIN_ORIGINS`（逗号分隔，例如 `http://localhost:5173`）。对 Origin 在该列表中的请求：所有 `/v1/*` 接口允许跨域（`Access-Control-Allow-Origin: <origin>`、`Allow-Credentials: true`、`Allow-Headers: Authorization, Content-Type`，方法 GET POST PUT PATCH DELETE），登录和续期的 JSON 返回体里带 `refresh_token`，续期和退出接受请求体里的 `{"refresh_token": "..."}` 代替 cookie。壳库把开发登录的续期凭证存在 `sessionStorage`（按标签页，关闭浏览器即清除），绝不用 `localStorage`。如果 `ADMINGATE_ENV=production` 且 `ADMINGATE_DEV_LOGIN_ORIGINS` 非空，服务端拒绝启动。
 - 登录保护：密码用 argon2id（`m=64MiB, t=3, p=2`，16 字节盐，32 字节密钥，PHC 字符串 `$argon2id$v=19$m=65536,t=3,p=2$<salt>$<hash>`）。每个实例内存限流：每 IP 每分钟 10 次、每用户名每分钟 5 次 → 429。连续失败 10 次锁定账号 15 分钟（`locked_until`）→ 423，`error=account_locked`。用户名不存在时也计算一次 argon2 哈希（时间大致恒定）。密码最短 10 位。
   顺序：用户名不匹配 `^[A-Za-z0-9._@-]{1,64}$` → 401（只计入 IP 计数）；IP 超限 → 429，不动用户名计数。停用的账号和密码错误返回同样的 401 `invalid username or password`；锁定的账号在返回 423 之前仍计算一次 argon2 哈希。每个实例同时最多运行 4 个 argon2 运算；等待超过 3 秒的请求返回 429。`POST /v1/auth/password` 限制为每个管理员每分钟 5 次，`old_password` 错误与登录失败计入同一个锁定计数（锁定后返回 423）。
 - 用户名不区分大小写：以小写存储，`lower(username)` 唯一，登录时按小写比较。
-- 客户端 IP：`RemoteAddr`；`ADMINHUB_TRUST_PROXY=true` 时取 `X-Forwarded-For` 最右边一跳（受信代理追加的那一跳）。代理应覆盖该头（`proxy_set_header X-Forwarded-For $remote_addr;`）。
+- 客户端 IP：`RemoteAddr`；`ADMINGATE_TRUST_PROXY=true` 时取 `X-Forwarded-For` 最右边一跳（受信代理追加的那一跳）。代理应覆盖该头（`proxy_set_header X-Forwarded-For $remote_addr;`）。
 
 ## 4. 服务端配置（环境变量）
 
 | 变量 | 默认值 | 含义 |
 | --- | --- | --- |
-| `ADMINHUB_DATABASE_URL` | —（必填） | PostgreSQL DSN |
-| `ADMINHUB_DB_SCHEMA` | `adminhub` | 所有表所在的 schema（不存在则创建） |
-| `ADMINHUB_LISTEN` | `:8080` | 公网端口：`/v1/*` |
-| `ADMINHUB_INTERNAL_LISTEN` | `:8081` | 内网端口：`/internal/v1/*`、`/healthz`、`/readyz`、`/metrics` |
-| `ADMINHUB_JWT_KEYS` | —（必填） | 见 §3 |
-| `ADMINHUB_ACCESS_TTL` / `_SESSION_TTL` / `_SESSION_IDLE` | `15m` / `168h` / `24h` | Go duration 格式 |
-| `ADMINHUB_COOKIE_PATH` / `_COOKIE_SECURE` | `/api/v1/auth/` / `true` | |
-| `ADMINHUB_PORTAL_ORIGINS` | —（必填） | |
-| `ADMINHUB_DEV_LOGIN_ORIGINS` | 空 | |
-| `ADMINHUB_ENV` | `production` | 只能是 `production`、`staging`、`development` 或 `test`，其他值拒绝启动 |
-| `ADMINHUB_TRUST_PROXY` | `false` | |
-| `ADMINHUB_VERSION_KEEP` | `10` | 每个系统保留的版本数 |
-| `ADMINHUB_LOG_LEVEL` | `info` | |
+| `ADMINGATE_DATABASE_URL` | —（必填） | PostgreSQL DSN |
+| `ADMINGATE_DB_SCHEMA` | `admingate` | 所有表所在的 schema（不存在则创建） |
+| `ADMINGATE_LISTEN` | `:8080` | 公网端口：`/v1/*` |
+| `ADMINGATE_INTERNAL_LISTEN` | `:8081` | 内网端口：`/internal/v1/*`、`/healthz`、`/readyz`、`/metrics` |
+| `ADMINGATE_JWT_KEYS` | —（必填） | 见 §3 |
+| `ADMINGATE_ACCESS_TTL` / `_SESSION_TTL` / `_SESSION_IDLE` | `15m` / `168h` / `24h` | Go duration 格式 |
+| `ADMINGATE_COOKIE_PATH` / `_COOKIE_SECURE` | `/api/v1/auth/` / `true` | |
+| `ADMINGATE_PORTAL_ORIGINS` | —（必填） | |
+| `ADMINGATE_DEV_LOGIN_ORIGINS` | 空 | |
+| `ADMINGATE_ENV` | `production` | 只能是 `production`、`staging`、`development` 或 `test`，其他值拒绝启动 |
+| `ADMINGATE_TRUST_PROXY` | `false` | |
+| `ADMINGATE_VERSION_KEEP` | `10` | 每个系统保留的版本数 |
+| `ADMINGATE_LOG_LEVEL` | `info` | |
 
-子命令：`adminhub-server`（运行服务）、`adminhub-server init-admin --username <u> [--name <n>]`（创建超级管理员，随机生成 20 位密码并只打印一次；用户名已存在则失败）、`adminhub-server version`。运行服务和 init-admin 时在 PostgreSQL advisory lock 下自动执行迁移；迁移只向前、只做增量。
+子命令：`admingate-server`（运行服务）、`admingate-server init-admin --username <u> [--name <n>]`（创建超级管理员，随机生成 20 位密码并只打印一次；用户名已存在则失败）、`admingate-server version`。运行服务和 init-admin 时在 PostgreSQL advisory lock 下自动执行迁移；迁移只向前、只做增量。
 
-## 5. 数据模型（PostgreSQL，schema `$ADMINHUB_DB_SCHEMA`）
+## 5. 数据模型（PostgreSQL，schema `$ADMINGATE_DB_SCHEMA`）
 
 ```
 admins(id bigserial pk, username text unique, name text, password_hash text, enabled bool, is_super bool,
@@ -106,7 +106,7 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
           actor_name text, action text, target_type text, target_id text, before jsonb, after jsonb, ip text)
 ```
 
-系统密钥：服务密钥为 `ahs_` + 32 字节随机数 base64url，发布密钥为 `ahp_` + …。只在创建时显示一次；存 sha256 十六进制。
+系统密钥：服务密钥为 `ags_` + 32 字节随机数 base64url，发布密钥为 `agp_` + …。只在创建时显示一次；存 sha256 十六进制。
 
 审计动作（至少包括）：`auth.login`、`auth.login_failed`、`auth.logout`、`auth.password_changed`、`session.revoked`、`admin.created`、`admin.updated`、`role.created`、`role.updated`、`role.deleted`、`permission.deleted`、`app.created`、`app.updated`、`app.published`、`app.rolled_back`、`app.manifest_pushed`、`key.created`、`key.revoked`。`before`/`after` 里绝不包含密码哈希或密钥。
 
@@ -114,7 +114,7 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
 
 所有请求体和返回体都是 JSON（`Content-Type: application/json`）。错误：`{"error":"<code>","message":"<给人看的英文说明>"}`。通用错误码：`bad_request` 400、`unauthenticated` 401、`forbidden` 403、`not_found` 404、`conflict` 409、`account_locked` 423、`rate_limited` 429、`internal` 500。用户可以自行修正的问题有专门的错误码：`invalid_app_code` 400（创建系统、注册）、`invalid_username` 400 和 `username_taken` 409（创建管理员）、`password_too_short` 400（创建/修改管理员、修改密码）、`wrong_password` 400（修改密码：`old_password` 不正确）、`unsupported_protocol` 400（注册）；内网端口：`invalid_service_key` 500、`route_not_declared` 403。客户端按错误码显示自己的本地化文案（门户的 `en`/`zh-CN` 文案表包含所有错误码，未知错误码显示通用文案）；`message` 供日志和命令行使用。1.x 可能新增错误码，客户端必须对未知错误码做通用处理。时间戳为 RFC 3339 字符串。管理员、角色、密钥的 ID 是 JSON 数字。列表接口返回 `{"items":[...]}`。
 
-`Authorization: Bearer <token>`，token 为访问 JWT，或（仅在注明处）`ahp_` 发布密钥。
+`Authorization: Bearer <token>`，token 为访问 JWT，或（仅在注明处）`agp_` 发布密钥。
 
 ### 6.1 公网端口（`/v1`，反向代理挂在 `/api/` 下）
 
@@ -129,11 +129,11 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
 | `GET /v1/admin/apps` | `apps:read` | → 所有系统，含停用和未发布的，`AppAdmin` |
 | `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?}` → `AppAdmin` 201 |
 | `PATCH /v1/admin/apps/{code}` | `apps:write` | `{name?,sort?,enabled?,api_base?}` → `AppAdmin` |
-| `GET /v1/admin/apps/{code}/versions` | `apps:read`，或 `code` 的发布密钥 | → `{"items":[AppVersion]}`，最新的在前（`adminhub versions` 用 `ADMINHUB_PUBLISH_KEY` 调用它） |
+| `GET /v1/admin/apps/{code}/versions` | `apps:read`，或 `code` 的发布密钥 | → `{"items":[AppVersion]}`，最新的在前（`admingate versions` 用 `ADMINGATE_PUBLISH_KEY` 调用它） |
 | `POST /v1/apps/register` | `code` 的发布密钥，或 JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`。系统不存在时创建（仅 JWT；不存在的系统不可能有发布密钥）。该版本已存在时 409。`protocol` 不为 1 时 400 `unsupported_protocol`。 |
 | `POST /v1/apps/rollback` | `code` 的发布密钥，或 JWT + `apps:publish` | `{code,version}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/keys` | `apps:read` | → `{"items":[Key]}`（不含密钥明文） |
-| `POST /v1/admin/apps/{code}/keys` | `keys:write` | `{kind:"service"|"publish",name}` → `Key` + `"secret":"ahs_..."` 201 |
+| `POST /v1/admin/apps/{code}/keys` | `keys:write` | `{kind:"service"|"publish",name}` → `Key` + `"secret":"ags_..."` 201 |
 | `DELETE /v1/admin/apps/{code}/keys/{id}` | `keys:write` | → 204（设置 `revoked_at`） |
 | `GET /v1/admin/admins` | `admins:read` | → `{"items":[AdminInfo]}` |
 | `POST /v1/admin/admins` | `admins:write` | `{username,name,password,role_ids?,is_super?}` → `AdminInfo` 201 |
@@ -168,13 +168,13 @@ AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, targ
 
 `version` 格式：匹配 `^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$` 的任意字符串（命令行工具用 `<package.json version>-<git 短 SHA>`，不在 git 里时用 `<timestamp>`）。`entry`/`styles` 必须匹配 `^/apps/<code>/<version>/[A-Za-z0-9._/-]+$`，且是规整路径（没有 `.`/`..` 段，没有 `//`）。
 
-版本保留：注册后保留最新的 `ADMINHUB_VERSION_KEEP` 个版本加上当前版本；其余从 `app_versions` 删除，并在 `pruned` 里返回它们的版本号（命令行工具删除对应文件）。
+版本保留：注册后保留最新的 `ADMINGATE_VERSION_KEEP` 个版本加上当前版本；其余从 `app_versions` 删除，并在 `pruned` 里返回它们的版本号（命令行工具删除对应文件）。
 
 ### 6.2 内网端口
 
 | 方法与路径 | 鉴权 | 行为 |
 | --- | --- | --- |
-| 任意方法 `/internal/v1/authz?app=<code>` | `X-Adminhub-Service-Key: ahs_...` | 见 §6.3 |
+| 任意方法 `/internal/v1/authz?app=<code>` | `X-Admingate-Service-Key: ags_...` | 见 §6.3 |
 | `POST /internal/v1/introspect` | 服务密钥 | `{token}` → `{active:false}` 或 `{active:true, admin_id, username, name, is_super, permissions:[该密钥所属系统的短码]}` |
 | `PUT /internal/v1/apps/{code}/manifest` | `{code}` 的服务密钥 | 请求体 = JSON 格式的声明文件（§7）→ `{"permissions":n,"routes":n,"unused":["fullcode",...]}` |
 | `GET /healthz` | 无 | 200 `ok`（进程存活） |
@@ -198,18 +198,18 @@ AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, targ
 
 | 头 | 值 |
 | --- | --- |
-| `X-Adminhub-Admin-Id` | 管理员 ID |
-| `X-Adminhub-Admin-Name` | 显示名称，经过 `url.QueryEscape` |
-| `X-Adminhub-Permissions` | 管理员在本系统的权限，短码，逗号分隔，已排序（超管为空） |
-| `X-Adminhub-Super` | `true` 或 `false` |
+| `X-Admingate-Admin-Id` | 管理员 ID |
+| `X-Admingate-Admin-Name` | 显示名称，经过 `url.QueryEscape` |
+| `X-Admingate-Permissions` | 管理员在本系统的权限，短码，逗号分隔，已排序（超管为空） |
+| `X-Admingate-Super` | `true` 或 `false` |
 
 每个 authz 返回的返回体：`{"allow":bool,"error"?:code,"admin"?:{id,name,username,is_super,permissions:[short]}}`。
 
 ### 6.4 指标（名称属于约定的一部分）
 
-`adminhub_authz_total{app,result}`（result：`allow`、`unauthenticated`、`forbidden`、`route_not_declared`、`invalid_service_key`、`error`）、`adminhub_authz_duration_seconds` 直方图、`adminhub_token_cache_total{result="hit"|"miss"}`、`adminhub_login_total{result="ok"|"failed"|"locked"|"rate_limited"}`、`adminhub_publish_total{app,action="publish"|"rollback"}`、`adminhub_http_requests_total{port="public"|"internal",code}`。日志：通过 slog 输出 JSON，每个请求一行，带 `request_id`（取自 `X-Request-Id` 或自动生成）、方法、路径、状态码、耗时。
+`admingate_authz_total{app,result}`（result：`allow`、`unauthenticated`、`forbidden`、`route_not_declared`、`invalid_service_key`、`error`）、`admingate_authz_duration_seconds` 直方图、`admingate_token_cache_total{result="hit"|"miss"}`、`admingate_login_total{result="ok"|"failed"|"locked"|"rate_limited"}`、`admingate_publish_total{app,action="publish"|"rollback"}`、`admingate_http_requests_total{port="public"|"internal",code}`。日志：通过 slog 输出 JSON，每个请求一行，带 `request_id`（取自 `X-Request-Id` 或自动生成）、方法、路径、状态码、耗时。
 
-## 7. 声明文件 `adminhub.yaml`
+## 7. 声明文件 `admingate.yaml`
 
 ```yaml
 version: 1
@@ -224,7 +224,7 @@ routes:
   - { match: "GET /admin/health",                perm: "public" }
 ```
 
-规则：`match` 为 `"<METHOD> <path>"` 或 `"ANY <path>"`；METHOD ∈ GET HEAD POST PUT PATCH DELETE；path 以 `/` 开头，且是合法的 ServeMux 路径。`perm` 是已声明的短码或 `public`。重复或冲突的模式 → 400；服务端按下标指出有问题的条目（`routes[2] "GET /a/{name}" conflicts with routes[0] ...`、`permissions[1] ...`），命令行工具把每个下标映射回 YAML 行号，输出 `adminhub.yaml:<line>: <message>`（本地校验错误也用同样的格式）。命令行工具把 YAML 转成 JSON（字段名相同，`perm` 和 `code` 仍是短码）后 PUT；服务端补上权限码前缀，upsert 权限码（更新 name/type/sort，`unused=false`），把该系统未出现的权限码标记为 `unused=true`（从不删除），并在一个事务里替换路由表。JSON Schema：`schema/adminhub.schema.json`。
+规则：`match` 为 `"<METHOD> <path>"` 或 `"ANY <path>"`；METHOD ∈ GET HEAD POST PUT PATCH DELETE；path 以 `/` 开头，且是合法的 ServeMux 路径。`perm` 是已声明的短码或 `public`。重复或冲突的模式 → 400；服务端按下标指出有问题的条目（`routes[2] "GET /a/{name}" conflicts with routes[0] ...`、`permissions[1] ...`），命令行工具把每个下标映射回 YAML 行号，输出 `admingate.yaml:<line>: <message>`（本地校验错误也用同样的格式）。命令行工具把 YAML 转成 JSON（字段名相同，`perm` 和 `code` 仍是短码）后 PUT；服务端补上权限码前缀，upsert 权限码（更新 name/type/sort，`unused=false`），把该系统未出现的权限码标记为 `unused=true`（从不删除），并在一个事务里替换路由表。JSON Schema：`schema/admingate.schema.json`。
 
 ## 8. 子应用接入协议 1（冻结）
 
@@ -235,38 +235,38 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 ```
 
 - 构建产物：一个 ES 模块入口（`index.js`），默认导出是 `defineApp(...)` 的结果；分块按相对路径加载（Vite `base: './'`）；CSS 输出为文件。命令行工具读取 `dist/.vite/manifest.json` 找到入口文件及其 CSS（`styles`）。
-- `code`、`name`、`pages` 同时写在 `adminhub.config.ts` 的 `app` 下（纯数据，命令行工具在发布时求值）。模板从那里导入，所以只写一次。
+- `code`、`name`、`pages` 同时写在 `admingate.config.ts` 的 `app` 下（纯数据，命令行工具在发布时求值）。模板从那里导入，所以只写一次。
 - 门户加载 `/orders/...` 的顺序：注册表条目 → 当前页面有 `perm` 且用户没有该权限 → 无权限页，什么都不加载。否则为 `styles` 添加 `<link rel=stylesheet>`（只加一次）→ `import(entry)` → `mod.default` → `mount(container, ctx)`。离开该系统：`unmount(container)`，然后把该系统挂载期间加到 `document.head` 的每个 `<link>`/`<style>` 设为 `disabled = true`（下次挂载时重新启用；从不移除，所以 CSS-in-JS 规则得以保留）。
 - 页面匹配：页面 `path` 为 `list` 时匹配 `/orders/list` 和 `/orders/list/...`。根路径 `/orders` 重定向到用户能看到的第一个菜单页。
 - `ctx.request(path, init)` = 带 `Authorization: Bearer` 的 `fetch(apiBase + path)`；遇到 401 续期一次并重试一次；续期失败时门户显示登录页，登录后回到同一个 URL。返回 `Response`。
 - `ctx.navigate(path)`：先 `history.pushState`，再派发 `popstate`，让任何路由库（react-router、vue-router）重新读取 URL。门户会给 `pushState`/`replaceState` 打补丁以观察子应用的导航。
 - 事件：`logout`、`token`（新的访问 token）、`profile`（刷新 profile 后权限有变化；门户每 60 秒以及窗口获得焦点时重新获取 profile）。
 - `ctx.getToken()` 在 token 将于 60 秒内或其有效期（`exp − iat`）的四分之一内过期时续期，取两者中较短的；并发调用共享同一次续期。
-- 缺少的能力：当子应用读取的 `AppContext` 成员是它的壳库认识、但门户的 `ctx` 没有提供的（子应用用较新的壳库构建，跑在较旧的门户上），`defineApp` 交给 `mount` 的 `ctx` 会抛出 `adminhub: ctx.<name> is not provided by this portal (protocol <n>); upgrade the portal`。其他未知属性读出来是 `undefined`。
+- 缺少的能力：当子应用读取的 `AppContext` 成员是它的壳库认识、但门户的 `ctx` 没有提供的（子应用用较新的壳库构建，跑在较旧的门户上），`defineApp` 交给 `mount` 的 `ctx` 会抛出 `admingate: ctx.<name> is not provided by this portal (protocol <n>); upgrade the portal`。其他未知属性读出来是 `undefined`。
 - 门户认识的 `Page.icon` 名称：`home`、`list`、`form`、`file`、`users`、`shield`、`key`、`box`、`chart`、`clock`、`settings`、`menu`、`down`。未知名称不显示图标；名称只增不减。
 
-`/adminhub-portal.json`（与门户的 index.html 放在一起）：`{"name":"adminhub-portal","version":"<portal version>","protocols":[1]}`。
+`/admingate-portal.json`（与门户的 index.html 放在一起）：`{"name":"admingate-portal","version":"<portal version>","protocols":[1]}`。
 
 ## 9. 门户
 
-- React + Chakra UI 3，渲染在 Shadow DOM 内（宿主为 `#adminhub`）。Chakra 配置：`cssVarsRoot: ":host"`，preflight 限定在 shadow root 内，emotion cache 的 `container` = shadow root，portal 和 toast 都渲染在 shadow root 内。
+- React + Chakra UI 3，渲染在 Shadow DOM 内（宿主为 `#admingate`）。Chakra 配置：`cssVarsRoot: ":host"`，preflight 限定在 shadow root 内，emotion cache 的 `container` = shadow root，portal 和 toast 都渲染在 shadow root 内。
 - 子应用容器是宿主的 light DOM 子节点，通过 `<slot>` 投影；子应用的样式留在 light DOM 里。
-- 运行时配置 `GET /config.json`：`{ "title": "AdminHub", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }`，全部可选。`primaryColor` 同时以 CSS 变量 `--adminhub-primary` 挂在 `document.documentElement` 上供子应用使用。
+- 运行时配置 `GET /config.json`：`{ "title": "AdminGate", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }`，全部可选。`primaryColor` 同时以 CSS 变量 `--admingate-primary` 挂在 `document.documentElement` 上供子应用使用。
 - 保留路由（永远不会是系统代号，§2）：`/login`、`/_admin/*`（管理员、角色、系统（版本、回滚、密钥）、权限码、审计）、`/_account`（修改密码）。管理页只显示用户有权限的部分。
-- 库构建 `@adminhub/portal` 导出 `start({ container, config, localApp? })`（预构建，内含 React/Chakra）。`@adminhub/shell/standalone` 里的 `runStandalone(app, opts?)`（单独的入口，所以生产构建从不引用门户）执行 `import('@adminhub/portal')`，并以 `localApp = app` 调用 `start`：外框只显示这一个系统，使用 `opts.server`（默认 `import.meta.env.VITE_ADMINHUB_SERVER`）和 `opts.apiBase`（默认 `import.meta.env.VITE_API_BASE`），通过开发登录流程（§3）登录。
+- 库构建 `@admingate/portal` 导出 `start({ container, config, localApp? })`（预构建，内含 React/Chakra）。`@admingate/shell/standalone` 里的 `runStandalone(app, opts?)`（单独的入口，所以生产构建从不引用门户）执行 `import('@admingate/portal')`，并以 `localApp = app` 调用 `start`：外框只显示这一个系统，使用 `opts.server`（默认 `import.meta.env.VITE_ADMINGATE_SERVER`）和 `opts.apiBase`（默认 `import.meta.env.VITE_API_BASE`），通过开发登录流程（§3）登录。
 - CSP（由 Web 服务器设置，见 `deploy/nginx.conf`）：`script-src https://$host/assets/ https://$host/apps/; object-src 'none'; base-uri 'self'`。
 
 ## 10. 命令行工具
 
 ```
-adminhub publish  --env <name> [--config adminhub.config.ts] [--skip-build] [--dir dist]
-adminhub rollback --env <name> <version>
-adminhub versions --env <name>
-adminhub push     [--file adminhub.yaml] [--server $ADMINHUB_URL]   # service key in $ADMINHUB_SERVICE_KEY
-adminhub version
+admingate publish  --env <name> [--config admingate.config.ts] [--skip-build] [--dir dist]
+admingate rollback --env <name> <version>
+admingate versions --env <name>
+admingate push     [--file admingate.yaml] [--server $ADMINGATE_URL]   # service key in $ADMINGATE_SERVICE_KEY
+admingate version
 ```
 
-- 配置 `adminhub.config.ts`（默认导出），用 `bun` 求值（退回 `node --experimental-strip-types`）：
+- 配置 `admingate.config.ts`（默认导出），用 `bun` 求值（退回 `node --experimental-strip-types`）：
   ```ts
   export default {
     app: { code: 'orders', name: 'Orders', pages: [...] },
@@ -285,34 +285,34 @@ adminhub version
     },
   }
   ```
-- publish：GET `<portal>/adminhub-portal.json`，不支持协议 1 则中止 → 运行构建 → 读取 Vite manifest → 把 `outDir/*` 上传到 `<root>/<code>/<version>/`（从不覆盖：目标已存在则中止）→ `POST /v1/apps/register` → 删除被清理版本的目录 → 打印新的 entry。
+- publish：GET `<portal>/admingate-portal.json`，不支持协议 1 则中止 → 运行构建 → 读取 Vite manifest → 把 `outDir/*` 上传到 `<root>/<code>/<version>/`（从不覆盖：目标已存在则中止）→ `POST /v1/apps/register` → 删除被清理版本的目录 → 打印新的 entry。
 - `server` 和 `portal` 必须是 `https://`；只有 `localhost`、`127.0.0.1`、`::1`，或该环境设置了 `insecure: true` 时的任意主机，才接受明文 `http://`（此时命令行工具打印一行警告）。否则命令行工具在发送凭据之前中止。
-- 凭据：`ADMINHUB_PUBLISH_KEY`（CI）。没有时在 TTY 上提示输入用户名和密码（通过 `stty` 关闭回显），并只在本次运行中使用新拿到的访问 token。不往磁盘写任何东西。
-- `npm` 分发：`@adminhub/cli` 带 `bin: {adminhub}`，以及按平台划分的可选包 `@adminhub/cli-<os>-<arch>`（darwin/linux/windows × x64/arm64），做法同 esbuild。
+- 凭据：`ADMINGATE_PUBLISH_KEY`（CI）。没有时在 TTY 上提示输入用户名和密码（通过 `stty` 关闭回显），并只在本次运行中使用新拿到的访问 token。不往磁盘写任何东西。
+- `npm` 分发：`admingate` 带 `bin: {admingate}`，以及按平台划分的可选包 `@admingate/cli-<os>-<arch>`（darwin/linux/windows × x64/arm64），做法同 esbuild。
 
 ## 11. Go SDK
 
 ```go
-hub := adminhub.New(adminhub.Config{
-    BaseURL:    os.Getenv("ADMINHUB_URL"),          // internal port
+hub := admingate.New(admingate.Config{
+    BaseURL:    os.Getenv("ADMINGATE_URL"),          // internal port
     AppCode:    "orders",
-    ServiceKey: os.Getenv("ADMINHUB_SERVICE_KEY"),
+    ServiceKey: os.Getenv("ADMINGATE_SERVICE_KEY"),
     // Timeout (default 2s), CacheTTL (default 10s), HTTPClient optional
 })
 mux.Handle("/admin/", hub.Middleware(adminHandler))
-adminhub.FromHeaders(next)        // behind a gateway that already called authz
-me := adminhub.FromContext(ctx)   // *adminhub.Admin{ID, Username, Name, IsSuper, Permissions []string}
-adminhub.Can(ctx, "refund:approve")
+admingate.FromHeaders(next)        // behind a gateway that already called authz
+me := admingate.FromContext(ctx)   // *admingate.Admin{ID, Username, Name, IsSuper, Permissions []string}
+admingate.Can(ctx, "refund:approve")
 hub.Introspect(ctx, token) (*Admin, error)
 ```
 
 - 中间件带上 `X-Original-Method`、`X-Original-URI`、请求的 `Authorization` 和服务密钥调用 `/internal/v1/authz?app=`。200 → 把管理员（取自 JSON 返回体）放进 context，交给下一个 handler。401/403 → 以同样的状态码和 JSON 返回体回给客户端。其他情况（5xx、超时、网络错误）→ 503 `{"error":"authz_unavailable"}`；绝不放行。
 - 只缓存放行结果，键为 sha256(token)+method+path，时长 CacheTTL。服务端 token 缓存（20 秒）+ CacheTTL 必须 ≤ 30 秒（§3 的撤销承诺）；其他语言的 SDK 使用同样的 10 秒默认值。有界 map（10 000 条；满了就清空）。OPTIONS 直接放过，不调用。
-- `FromHeaders` 不剥离任何头，直接信任 `X-Adminhub-*`，文档注明只能在网关后面使用。
+- `FromHeaders` 不剥离任何头，直接信任 `X-Admingate-*`，文档注明只能在网关后面使用。
 - 必须通过 `conformance/`（§12）。
 
 ## 12. 一致性测试
 
-`conformance/cases.json`：`{"groups": {"<version>": [case, ...]}}`。用例按约定版本分组（组 `"1"` = AdminHub 1.x）；后续版本新增一组，已有分组的含义永不改变。每个 SDK 声明它通过哪些组（Go：`sdk/go/conformance_test.go` 里的 `confGroups`），它的运行器只跑这些组，声明的组不存在时失败。
+`conformance/cases.json`：`{"groups": {"<version>": [case, ...]}}`。用例按约定版本分组（组 `"1"` = AdminGate 1.x）；后续版本新增一组，已有分组的含义永不改变。每个 SDK 声明它通过哪些组（Go：`sdk/go/conformance_test.go` 里的 `confGroups`），它的运行器只跑这些组，声明的组不存在时失败。
 
 一个用例：`{name, route:{method,path}, token, hub:{status, body} | "down" | "slow", expect:{status, error?, admin_id?, can?:{"<short>":bool}}, repeat?:{after_ms, path?, expect_hub_calls}}`。`expect.error` 是客户端收到的 JSON 返回体里的 `error` 字段（没有时为 `""`）。`repeat` 在 `after_ms` 之后再发一次请求，给了 `repeat.path` 时发往它而不是 `route.path`（模拟的账号权限中心此时期望 `X-Original-URI` 里是这个路径），执行同样的检查，然后比较对账号权限中心的调用次数。每个 SDK 的运行器启动一个模拟的账号权限中心，用用例里的 `hub` 应答 authz 并统计调用次数。覆盖：放行、forbidden、route_not_declared、unauthenticated（账号停用）、账号权限中心不可用、账号权限中心响应慢（超时）、超级管理员 `Can` 任何权限、public 路由、TTL 内命中缓存、缓存过期、缓存按转义后的路径区分、拒绝结果不缓存、OPTIONS 直接放过。运行器细节：`conformance/README.md`。

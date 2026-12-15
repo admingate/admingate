@@ -16,7 +16,7 @@ export function Roles() {
   const { api, t, can, locale } = useHub()
   const list = useLoad(() => api<{ items: Role[] }>('/v1/admin/roles'))
   const [dlg, setDlg] = useState<{ kind: 'edit' | 'delete'; role?: Role } | null>(null)
-  const write = can('adminhub/roles:write')
+  const write = can('admingate/roles:write')
   return (
     <>
       <PageHeader title={t('admin.roles')}>

@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: AdminHub server API
+  title: AdminGate server API
   version: "1.0"
   license:
     name: Apache-2.0
@@ -30,16 +30,16 @@ components:
     publishKey:
       type: http
       scheme: bearer
-      description: App publish key `ahp_...`, only valid for its own app.
+      description: App publish key `agp_...`, only valid for its own app.
     refreshCookie:
       type: apiKey
       in: cookie
-      name: adminhub_refresh
+      name: admingate_refresh
     serviceKey:
       type: apiKey
       in: header
-      name: X-Adminhub-Service-Key
-      description: App service key `ahs_...`. Missing/unknown/revoked/other app → 500 `invalid_service_key`.
+      name: X-Admingate-Service-Key
+      description: App service key `ags_...`. Missing/unknown/revoked/other app → 500 `invalid_service_key`.
 
   parameters:
     Origin:
@@ -66,11 +66,11 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Token:
-      description: New access token (Set-Cookie `adminhub_refresh` when a new refresh credential is issued)
+      description: New access token (Set-Cookie `admingate_refresh` when a new refresh credential is issued)
       headers:
         Set-Cookie:
           schema: { type: string }
-          description: "adminhub_refresh=...; HttpOnly; SameSite=Strict; Path=$COOKIE_PATH; Max-Age=<session expiry>[; Secure]"
+          description: "admingate_refresh=...; HttpOnly; SameSite=Strict; Path=$COOKIE_PATH; Max-Age=<session expiry>[; Secure]"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/TokenResponse" }
@@ -91,7 +91,7 @@ components:
     AppCode:
       type: string
       pattern: "^[a-z][a-z0-9-]{1,31}$"
-      description: Reserved — adminhub, api, apps, assets, login (portal routes and static paths).
+      description: Reserved — admingate, api, apps, assets, login (portal routes and static paths).
     FullCode:
       type: string
       pattern: "^[a-z][a-z0-9-]{1,31}/[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$"
@@ -272,7 +272,7 @@ components:
         ip: { type: string }
     Manifest:
       type: object
-      description: adminhub.yaml converted to JSON (§7). Codes are short (prefixed by the server).
+      description: admingate.yaml converted to JSON (§7). Codes are short (prefixed by the server).
       required: [version, app]
       properties:
         version: { type: integer, const: 1 }
@@ -433,7 +433,7 @@ paths:
       tags: [apps]
       summary: Register a new version (creates the app if missing, JWT only) and prune old versions
       security: [{ publishKey: [] }, { jwt: [] }]
-      description: JWT requires `adminhub/apps:publish`. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
+      description: JWT requires `admingate/apps:publish`. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
       requestBody:
         required: true
         content:
@@ -459,7 +459,7 @@ paths:
       tags: [apps]
       summary: Make an existing version current
       security: [{ publishKey: [] }, { jwt: [] }]
-      description: JWT requires `adminhub/apps:publish`.
+      description: JWT requires `admingate/apps:publish`.
       requestBody:
         required: true
         content:
@@ -483,7 +483,7 @@ paths:
   /v1/admin/apps:
     get:
       tags: [admin]
-      summary: All apps (requires adminhub/apps:read)
+      summary: All apps (requires admingate/apps:read)
       security: [{ jwt: [] }]
       responses:
         "200":
@@ -497,7 +497,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
     post:
       tags: [admin]
-      summary: Create an app (requires adminhub/apps:write)
+      summary: Create an app (requires admingate/apps:write)
       description: 400 `invalid_app_code` for a code not matching the pattern or reserved; 409 `conflict` if it exists.
       security: [{ jwt: [] }]
       requestBody:
@@ -523,7 +523,7 @@ paths:
   /v1/admin/apps/{code}:
     patch:
       tags: [admin]
-      summary: Update an app (requires adminhub/apps:write)
+      summary: Update an app (requires admingate/apps:write)
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/AppCode" }]
       requestBody:
@@ -547,7 +547,7 @@ paths:
   /v1/admin/apps/{code}/versions:
     get:
       tags: [admin]
-      summary: Versions, newest first (JWT with adminhub/apps:read, or this app's publish key)
+      summary: Versions, newest first (JWT with admingate/apps:read, or this app's publish key)
       security: [{ jwt: [] }, { publishKey: [] }]
       parameters: [{ $ref: "#/components/parameters/AppCode" }]
       responses:
@@ -564,7 +564,7 @@ paths:
   /v1/admin/apps/{code}/keys:
     get:
       tags: [admin]
-      summary: Keys without secrets (requires adminhub/apps:read)
+      summary: Keys without secrets (requires admingate/apps:read)
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/AppCode" }]
       responses:
@@ -578,7 +578,7 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/Key" } }
     post:
       tags: [admin]
-      summary: Create a key; the secret is returned only here (requires adminhub/keys:write)
+      summary: Create a key; the secret is returned only here (requires admingate/keys:write)
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/AppCode" }]
       requestBody:
@@ -602,13 +602,13 @@ paths:
                   - type: object
                     required: [secret]
                     properties:
-                      secret: { type: string, description: "ahs_... or ahp_..." }
+                      secret: { type: string, description: "ags_... or agp_..." }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /v1/admin/apps/{code}/keys/{id}:
     delete:
       tags: [admin]
-      summary: Revoke a key (requires adminhub/keys:write)
+      summary: Revoke a key (requires admingate/keys:write)
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/AppCode" }, { $ref: "#/components/parameters/ID" }]
       responses:
@@ -618,7 +618,7 @@ paths:
   /v1/admin/admins:
     get:
       tags: [admin]
-      summary: List admins (requires adminhub/admins:read)
+      summary: List admins (requires admingate/admins:read)
       security: [{ jwt: [] }]
       responses:
         "200":
@@ -631,7 +631,7 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/AdminInfo" } }
     post:
       tags: [admin]
-      summary: Create an admin (requires adminhub/admins:write; is_super only by a super admin)
+      summary: Create an admin (requires admingate/admins:write; is_super only by a super admin)
       description: |
         Username is stored lower-case. A non-super admin may only assign roles whose permissions ⊆ their own (else 403).
         Errors: 400 `invalid_username`, 400 `password_too_short`, 409 `username_taken` (case-insensitive).
@@ -661,7 +661,7 @@ paths:
   /v1/admin/admins/{id}:
     patch:
       tags: [admin]
-      summary: Update an admin (requires adminhub/admins:write)
+      summary: Update an admin (requires admingate/admins:write)
       description: |
         Only a super admin may modify a super admin or set is_super. A non-super admin may only act on
         admins whose effective permissions ⊆ their own, may only assign roles whose permissions ⊆ their own,
@@ -693,7 +693,7 @@ paths:
   /v1/admin/admins/{id}/sessions:
     get:
       tags: [admin]
-      summary: Active sessions (requires adminhub/admins:read)
+      summary: Active sessions (requires admingate/admins:read)
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
       responses:
@@ -707,7 +707,7 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/Session" } }
     delete:
       tags: [admin]
-      summary: Revoke all sessions (requires adminhub/sessions:write; non-super - target's permissions ⊆ own)
+      summary: Revoke all sessions (requires admingate/sessions:write; non-super - target's permissions ⊆ own)
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
       responses:
@@ -717,7 +717,7 @@ paths:
   /v1/admin/admins/{id}/sessions/{sid}:
     delete:
       tags: [admin]
-      summary: Revoke one session (requires adminhub/sessions:write; non-super - target's permissions ⊆ own)
+      summary: Revoke one session (requires admingate/sessions:write; non-super - target's permissions ⊆ own)
       security: [{ jwt: [] }]
       parameters:
         - { $ref: "#/components/parameters/ID" }
@@ -730,7 +730,7 @@ paths:
   /v1/admin/roles:
     get:
       tags: [admin]
-      summary: List roles (requires adminhub/roles:read)
+      summary: List roles (requires admingate/roles:read)
       security: [{ jwt: [] }]
       responses:
         "200":
@@ -743,7 +743,7 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/Role" } }
     post:
       tags: [admin]
-      summary: Create a role (requires adminhub/roles:write)
+      summary: Create a role (requires admingate/roles:write)
       description: A non-super admin may only include permissions they hold themselves (else 403).
       security: [{ jwt: [] }]
       requestBody:
@@ -765,7 +765,7 @@ paths:
   /v1/admin/roles/{id}:
     patch:
       tags: [admin]
-      summary: Update a role; permissions replace the whole set (requires adminhub/roles:write)
+      summary: Update a role; permissions replace the whole set (requires admingate/roles:write)
       description: For a non-super admin both the current and the new permission set must be ⊆ their own (else 403).
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
@@ -783,7 +783,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
     delete:
       tags: [admin]
-      summary: Delete a role (requires adminhub/roles:write)
+      summary: Delete a role (requires admingate/roles:write)
       description: A non-super admin may only delete roles whose permissions ⊆ their own (else 403).
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
@@ -794,7 +794,7 @@ paths:
   /v1/admin/permissions:
     get:
       tags: [admin]
-      summary: Permissions sorted by app, sort, code (requires adminhub/roles:read)
+      summary: Permissions sorted by app, sort, code (requires admingate/roles:read)
       security: [{ jwt: [] }]
       parameters:
         - { name: app, in: query, schema: { type: string } }
@@ -809,7 +809,7 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/Permission" } }
     delete:
       tags: [admin]
-      summary: Delete an unused permission and remove it from roles (requires adminhub/permissions:write)
+      summary: Delete an unused permission and remove it from roles (requires admingate/permissions:write)
       security: [{ jwt: [] }]
       parameters:
         - { name: code, in: query, required: true, schema: { $ref: "#/components/schemas/FullCode" } }
@@ -821,7 +821,7 @@ paths:
   /v1/admin/audit:
     get:
       tags: [admin]
-      summary: Audit log, newest first (requires adminhub/audit:read)
+      summary: Audit log, newest first (requires admingate/audit:read)
       security: [{ jwt: [] }]
       parameters:
         - { name: before_id, in: query, schema: { type: integer } }
@@ -867,10 +867,10 @@ paths:
         "200":
           description: Allowed. Admin headers only when a logged-in admin was checked (not for OPTIONS or public routes).
           headers:
-            X-Adminhub-Admin-Id: { schema: { type: string } }
-            X-Adminhub-Admin-Name: { schema: { type: string }, description: url.QueryEscape'd display name }
-            X-Adminhub-Permissions: { schema: { type: string }, description: "Sorted short codes in this app, comma separated (empty for super)" }
-            X-Adminhub-Super: { schema: { type: string, enum: ["true", "false"] } }
+            X-Admingate-Admin-Id: { schema: { type: string } }
+            X-Admingate-Admin-Name: { schema: { type: string }, description: url.QueryEscape'd display name }
+            X-Admingate-Permissions: { schema: { type: string }, description: "Sorted short codes in this app, comma separated (empty for super)" }
+            X-Admingate-Super: { schema: { type: string, enum: ["true", "false"] } }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuthzResponse" }

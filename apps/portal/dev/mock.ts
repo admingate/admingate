@@ -1,4 +1,4 @@
-// Dev-only mock of the AdminHub server (§6.1) with in-memory data, plus a demo sub-app and its backend.
+// Dev-only mock of the AdminGate server (§6.1) with in-memory data, plus a demo sub-app and its backend.
 // Run: bun dev/mock.ts (port 18180), then `bun run dev`; Vite proxies /api, /apps and /demo-api here.
 // Logins: admin / admin-password (super), alice / alice-password (role "Operators").
 // MOCK_ACCESS_TTL=<seconds> shortens access tokens to exercise refresh.
@@ -18,12 +18,12 @@ const admins: Admin[] = [
   { id: 3, username: 'bob', name: 'Bob', password: 'bob-password!', enabled: false, is_super: false, role_ids: [2], locked_until: null, fails: 0, created_at: now(), updated_at: now() },
 ]
 const roles = [
-  { id: 1, name: 'Operators', description: 'Day-to-day order handling', permissions: ['demo/order:view', 'adminhub/audit:read', 'adminhub/roles:read'], created_at: now(), updated_at: now() },
+  { id: 1, name: 'Operators', description: 'Day-to-day order handling', permissions: ['demo/order:view', 'admingate/audit:read', 'admingate/roles:read'], created_at: now(), updated_at: now() },
   { id: 2, name: 'Finance', description: 'Refunds', permissions: ['demo/order:view', 'demo/refund:approve'], created_at: now(), updated_at: now() },
 ]
-const ADMINHUB = ['admins:read', 'admins:write', 'sessions:write', 'roles:read', 'roles:write', 'permissions:write', 'apps:read', 'apps:write', 'apps:publish', 'keys:write', 'audit:read']
+const ADMINGATE = ['admins:read', 'admins:write', 'sessions:write', 'roles:read', 'roles:write', 'permissions:write', 'apps:read', 'apps:write', 'apps:publish', 'keys:write', 'audit:read']
 const permissions = [
-  ...ADMINHUB.map((c, i) => ({ code: `adminhub/${c}`, app_code: 'adminhub', name: c, type: 'api', sort: i, unused: false })),
+  ...ADMINGATE.map((c, i) => ({ code: `admingate/${c}`, app_code: 'admingate', name: c, type: 'api', sort: i, unused: false })),
   { code: 'demo/order:view', app_code: 'demo', name: 'View orders', type: 'menu', sort: 0, unused: false },
   { code: 'demo/refund:approve', app_code: 'demo', name: 'Approve refunds', type: 'api', sort: 1, unused: false },
   { code: 'demo/secret:view', app_code: 'demo', name: 'Secret page', type: 'api', sort: 2, unused: false },
@@ -44,7 +44,7 @@ const apps: AppRow[] = [
 const versions: Record<string, { version: string; published_by: string; created_at: string; entry: string; styles: string[] }[]> = {
   demo: ['1.1.0', '1.0.0'].map((v) => ({ version: v, published_by: 'admin', created_at: now(), entry: `/apps/demo/${v}/index.js`, styles: [`/apps/demo/${v}/style.css`] })),
 }
-const keys = [{ id: 1, app_code: 'demo', kind: 'service', name: 'production', key_prefix: 'ahs_Xy12ab34', created_by: 'admin', created_at: now(), last_used_at: now(), revoked_at: null as string | null }]
+const keys = [{ id: 1, app_code: 'demo', kind: 'service', name: 'production', key_prefix: 'ags_Xy12ab34', created_by: 'admin', created_at: now(), last_used_at: now(), revoked_at: null as string | null }]
 const sessions: Sess[] = []
 const tokens = new Map<string, { sid: string; exp: number }>()
 const audit: { id: number; at: string; actor_type: string; actor_id: string; actor_name: string; action: string; target_type: string; target_id: string; before: unknown; after: unknown; ip: string }[] = []
@@ -63,8 +63,8 @@ function issue(s: Sess) {
   tokens.set(access, { sid: s.id, exp: Date.now() + TTL })
   s.refresh = rand()
   s.last_active_at = now()
-  const cookie = `adminhub_refresh=${s.refresh}; HttpOnly; SameSite=Strict; Path=/api/v1/auth/; Max-Age=604800`
-  // The mock always behaves as if the caller's Origin is in ADMINHUB_DEV_LOGIN_ORIGINS: refresh_token is also in the body.
+  const cookie = `admingate_refresh=${s.refresh}; HttpOnly; SameSite=Strict; Path=/api/v1/auth/; Max-Age=604800`
+  // The mock always behaves as if the caller's Origin is in ADMINGATE_DEV_LOGIN_ORIGINS: refresh_token is also in the body.
   return json({ access_token: access, expires_at: new Date(Date.now() + TTL).toISOString(), refresh_token: s.refresh }, 200, { 'Set-Cookie': cookie })
 }
 function whoami(req: Request): Admin | null {
@@ -74,9 +74,9 @@ function whoami(req: Request): Admin | null {
   const a = s && admins.find((x) => x.id === s.admin_id)
   return a?.enabled ? a : null
 }
-const refreshCookie = (req: Request) => /adminhub_refresh=([^;]+)/.exec(req.headers.get('Cookie') ?? '')?.[1]
+const refreshCookie = (req: Request) => /admingate_refresh=([^;]+)/.exec(req.headers.get('Cookie') ?? '')?.[1]
 
-const DEMO_CSS = '.demo-app{padding:24px;font-family:system-ui}.demo-app h2{color:var(--adminhub-primary);margin:0 0 8px}.demo-app button{padding:6px 12px}'
+const DEMO_CSS = '.demo-app{padding:24px;font-family:system-ui}.demo-app h2{color:var(--admingate-primary);margin:0 0 8px}.demo-app button{padding:6px 12px}'
 
 const DEV_ORIGIN = 'http://localhost:15173' // dev-login CORS (§3) for dev/standalone.html
 Bun.serve({
@@ -131,13 +131,13 @@ async function handle(req: Request): Promise<Response> {
     if (p === '/v1/auth/logout' && m === 'POST') {
       const s = sessions.find((x) => x.refresh === (body.refresh_token || refreshCookie(req)))
       if (s) s.revoked = true
-      return new Response(null, { status: 204, headers: { 'Set-Cookie': 'adminhub_refresh=; Path=/api/v1/auth/; Max-Age=0' } })
+      return new Response(null, { status: 204, headers: { 'Set-Cookie': 'admingate_refresh=; Path=/api/v1/auth/; Max-Age=0' } })
     }
 
     const me = whoami(req)
     if (!me) return err(401, 'unauthenticated', 'invalid or expired token')
-    const can = (c: string) => me.is_super || permsOf(me).includes(`adminhub/${c}`)
-    const need = (c: string) => (can(c) ? null : err(403, 'forbidden', `missing adminhub/${c}`))
+    const can = (c: string) => me.is_super || permsOf(me).includes(`admingate/${c}`)
+    const need = (c: string) => (can(c) ? null : err(403, 'forbidden', `missing admingate/${c}`))
 
     if (p === '/v1/auth/profile') return json({ id: me.id, username: me.username, name: me.name, is_super: me.is_super, roles: roles.filter((r) => me.role_ids.includes(r.id)).map(({ id, name }) => ({ id, name })), permissions: me.is_super ? [] : permsOf(me) })
     if (p === '/v1/auth/password' && m === 'POST') {
@@ -188,7 +188,7 @@ async function handle(req: Request): Promise<Response> {
     if ((r = /^\/v1\/admin\/apps\/([^/]+)\/keys$/.exec(p))) {
       if (m === 'GET') return need('apps:read') ?? json({ items: keys.filter((k) => k.app_code === r![1]) })
       if (!can('keys:write')) return need('keys:write')!
-      const secret = (body.kind === 'publish' ? 'ahp_' : 'ahs_') + rand() + rand()
+      const secret = (body.kind === 'publish' ? 'agp_' : 'ags_') + rand() + rand()
       const k = { id: ++seq, app_code: r[1], kind: body.kind, name: body.name, key_prefix: secret.slice(0, 12), created_by: me.username, created_at: now(), last_used_at: null as unknown as string, revoked_at: null as string | null }
       keys.push(k)
       log(me, 'key.created', 'key', String(k.id), null, k)
@@ -282,4 +282,4 @@ async function handle(req: Request): Promise<Response> {
     return err(404, 'not_found', `${m} ${p}`)
   }
 }
-console.log(`mock AdminHub on http://localhost:${PORT}`)
+console.log(`mock AdminGate on http://localhost:${PORT}`)

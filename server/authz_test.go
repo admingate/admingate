@@ -16,7 +16,7 @@ import (
 func (e *env) key(app, kind string) string {
 	e.t.Helper()
 	e.exec("insert into apps(code, name) values ($1, $1) on conflict do nothing", app)
-	secret := map[string]string{"service": "ahs_", "publish": "ahp_"}[kind] + randToken(32)
+	secret := map[string]string{"service": "ags_", "publish": "agp_"}[kind] + randToken(32)
 	e.exec("insert into app_keys(app_code, kind, name, key_hash, key_prefix, created_by) values ($1,$2,'test',$3,$4,'test')",
 		app, kind, sha256hex(secret), secret[:12])
 	return secret
@@ -38,7 +38,7 @@ var ordersManifest = map[string]any{
 }
 
 func (e *env) push(svcKey, app string, m any) resp {
-	return e.call(e.int, "PUT", "/internal/v1/apps/"+app+"/manifest", m, "X-Adminhub-Service-Key", svcKey)
+	return e.call(e.int, "PUT", "/internal/v1/apps/"+app+"/manifest", m, "X-Admingate-Service-Key", svcKey)
 }
 
 func TestAuthz(t *testing.T) {
@@ -52,7 +52,7 @@ func TestAuthz(t *testing.T) {
 	root, _ := e.login("root")
 
 	authz := func(method, uri, tok string, extra ...string) resp {
-		h := append([]string{"X-Adminhub-Service-Key", svc, "X-Original-Method", method, "X-Original-URI", uri}, extra...)
+		h := append([]string{"X-Admingate-Service-Key", svc, "X-Original-Method", method, "X-Original-URI", uri}, extra...)
 		if tok != "" {
 			h = append(h, bearerHdr(tok)...)
 		}
@@ -84,7 +84,7 @@ func TestAuthz(t *testing.T) {
 			if r.body["allow"] != (c.code == 200) {
 				t.Fatal("allow flag:", r.raw)
 			}
-			hasAdmin := r.header.Get("X-Adminhub-Admin-Id") != ""
+			hasAdmin := r.header.Get("X-Admingate-Admin-Id") != ""
 			if wantAdmin := c.code == 200 && c.tok != "" && c.method != "OPTIONS" && c.uri != "/admin/health"; hasAdmin != wantAdmin || (r.body["admin"] != nil) != wantAdmin {
 				t.Fatalf("admin headers/body presence wrong: %v %s", r.header, r.raw)
 			}
@@ -92,21 +92,21 @@ func TestAuthz(t *testing.T) {
 	}
 
 	r := authz("GET", "/admin/orders", alice)
-	if r.header.Get("X-Adminhub-Permissions") != "order:view" || r.header.Get("X-Adminhub-Super") != "false" ||
-		r.header.Get("X-Adminhub-Admin-Name") != "Name+alice" {
+	if r.header.Get("X-Admingate-Permissions") != "order:view" || r.header.Get("X-Admingate-Super") != "false" ||
+		r.header.Get("X-Admingate-Admin-Name") != "Name+alice" {
 		t.Fatalf("gateway headers: %v", r.header)
 	}
 	if a := r.body["admin"].(map[string]any); a["username"] != "alice" || fmt.Sprint(a["permissions"]) != "[order:view]" {
 		t.Fatal("admin body:", r.raw)
 	}
 	r = authz("POST", "/admin/refunds/1/approve", root)
-	if r.header.Get("X-Adminhub-Super") != "true" || r.header.Get("X-Adminhub-Permissions") != "" {
+	if r.header.Get("X-Admingate-Super") != "true" || r.header.Get("X-Admingate-Permissions") != "" {
 		t.Fatalf("super headers: %v", r.header)
 	}
 
 	// Both header families at once (a client injecting X-Original-* through Traefik/Caddy) → 400.
 	for _, inj := range [][]string{{"X-Original-Method", "OPTIONS"}, {"X-Original-URI", "/admin/health"}, {"X-Original-URI", ""}} {
-		hdr := append([]string{"X-Adminhub-Service-Key", svc, "X-Forwarded-Method", "POST", "X-Forwarded-Uri", "/admin/refunds/1/approve"}, inj...)
+		hdr := append([]string{"X-Admingate-Service-Key", svc, "X-Forwarded-Method", "POST", "X-Forwarded-Uri", "/admin/refunds/1/approve"}, inj...)
 		r := e.call(e.int, "GET", "/internal/v1/authz?app=orders", nil, append(hdr, bearerHdr(alice)...)...)
 		if r.code != 400 || r.body["allow"] != false || r.body["error"] != "bad_request" {
 			t.Fatalf("injected %v: %d %s", inj, r.code, r.raw)
@@ -114,29 +114,29 @@ func TestAuthz(t *testing.T) {
 	}
 
 	// Traefik/Caddy headers and the uri query fallback.
-	h := []string{"X-Adminhub-Service-Key", svc, "X-Forwarded-Method", "GET", "X-Forwarded-Uri", "/admin/orders"}
+	h := []string{"X-Admingate-Service-Key", svc, "X-Forwarded-Method", "GET", "X-Forwarded-Uri", "/admin/orders"}
 	expect(t, e.call(e.int, "POST", "/internal/v1/authz?app=orders", nil, append(h, bearerHdr(alice)...)...), 200, "")
-	expect(t, e.call(e.int, "GET", "/internal/v1/authz?app=orders&uri=/admin/orders", nil, append([]string{"X-Adminhub-Service-Key", svc}, bearerHdr(alice)...)...), 200, "")
-	expect(t, e.call(e.int, "GET", "/internal/v1/authz?app=orders", nil, "X-Adminhub-Service-Key", svc), 400, "bad_request")
+	expect(t, e.call(e.int, "GET", "/internal/v1/authz?app=orders&uri=/admin/orders", nil, append([]string{"X-Admingate-Service-Key", svc}, bearerHdr(alice)...)...), 200, "")
+	expect(t, e.call(e.int, "GET", "/internal/v1/authz?app=orders", nil, "X-Admingate-Service-Key", svc), 400, "bad_request")
 
 	// Service key problems are 500, never 401/403.
-	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", ""), 500, "invalid_service_key")
-	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", "ahs_unknown"), 500, "invalid_service_key")
-	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", otherSvc), 500, "invalid_service_key")
+	expect(t, authz("GET", "/admin/orders", alice, "X-Admingate-Service-Key", ""), 500, "invalid_service_key")
+	expect(t, authz("GET", "/admin/orders", alice, "X-Admingate-Service-Key", "ags_unknown"), 500, "invalid_service_key")
+	expect(t, authz("GET", "/admin/orders", alice, "X-Admingate-Service-Key", otherSvc), 500, "invalid_service_key")
 	e.exec("update app_keys set revoked_at = now() where app_code = 'orders'")
 	e.s.svcKeys.clear()
 	expect(t, authz("GET", "/admin/orders", alice), 500, "invalid_service_key")
 	// Unknown keys are negatively cached: a key that appears in the DB later stays rejected ≤ 30 s.
-	late := "ahs_" + randToken(32)
-	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", late), 500, "invalid_service_key")
+	late := "ags_" + randToken(32)
+	expect(t, authz("GET", "/admin/orders", alice, "X-Admingate-Service-Key", late), 500, "invalid_service_key")
 	e.exec("insert into app_keys(app_code, kind, name, key_hash, key_prefix, created_by) values ('orders','service','late',$1,'x','t')", sha256hex(late))
-	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", late), 500, "invalid_service_key")
+	expect(t, authz("GET", "/admin/orders", alice, "X-Admingate-Service-Key", late), 500, "invalid_service_key")
 	e.s.svcKeys.clear()
-	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", late), 200, "")
+	expect(t, authz("GET", "/admin/orders", alice, "X-Admingate-Service-Key", late), 200, "")
 
 	m := e.call(e.int, "GET", "/metrics", nil).raw
-	for _, want := range []string{`adminhub_authz_total{app="orders",result="allow"}`, `result="forbidden"`, `result="route_not_declared"`,
-		`result="unauthenticated"`, `result="invalid_service_key"`, `adminhub_token_cache_total{result="hit"}`, "adminhub_authz_duration_seconds_count"} {
+	for _, want := range []string{`admingate_authz_total{app="orders",result="allow"}`, `result="forbidden"`, `result="route_not_declared"`,
+		`result="unauthenticated"`, `result="invalid_service_key"`, `admingate_token_cache_total{result="hit"}`, "admingate_authz_duration_seconds_count"} {
 		if !strings.Contains(m, want) {
 			t.Error("metrics missing", want)
 		}
@@ -176,7 +176,7 @@ func TestDisabledAdminWithinCache(t *testing.T) {
 	alice, _ := e.login("alice")
 	root, _ := e.login("root")
 	authz := func() resp {
-		return e.call(e.int, "GET", "/internal/v1/authz?app=orders", nil, append([]string{"X-Adminhub-Service-Key", svc,
+		return e.call(e.int, "GET", "/internal/v1/authz?app=orders", nil, append([]string{"X-Admingate-Service-Key", svc,
 			"X-Original-Method", "GET", "X-Original-URI", "/admin/orders"}, bearerHdr(alice)...)...)
 	}
 	expect(t, authz(), 200, "")
@@ -197,7 +197,7 @@ func TestIntrospect(t *testing.T) {
 	e.admin("alice", false, "orders/order:view", "billing/x:y")
 	alice, _ := e.login("alice")
 	intro := func(tok, key string) resp {
-		return e.call(e.int, "POST", "/internal/v1/introspect", map[string]string{"token": tok}, "X-Adminhub-Service-Key", key)
+		return e.call(e.int, "POST", "/internal/v1/introspect", map[string]string{"token": tok}, "X-Admingate-Service-Key", key)
 	}
 	r := intro(alice, svc)
 	if r.code != 200 || r.body["active"] != true || r.body["username"] != "alice" || fmt.Sprint(r.body["permissions"]) != "[order:view]" {
@@ -206,7 +206,7 @@ func TestIntrospect(t *testing.T) {
 	if r := intro("bogus", svc); r.code != 200 || r.body["active"] != false {
 		t.Fatal(r.raw)
 	}
-	expect(t, intro(alice, "ahs_nope"), 500, "invalid_service_key")
+	expect(t, intro(alice, "ags_nope"), 500, "invalid_service_key")
 }
 
 func TestManifest(t *testing.T) {
@@ -269,7 +269,7 @@ func TestManifest(t *testing.T) {
 	// New route table takes effect (local cache invalidated on push).
 	e.admin("alice", false, "orders/order:view")
 	alice, _ := e.login("alice")
-	expect(t, e.call(e.int, "GET", "/internal/v1/authz?app=orders", nil, append([]string{"X-Adminhub-Service-Key", svc,
+	expect(t, e.call(e.int, "GET", "/internal/v1/authz?app=orders", nil, append([]string{"X-Admingate-Service-Key", svc,
 		"X-Original-Method", "GET", "X-Original-URI", "/admin/health"}, bearerHdr(alice)...)...), 403, "route_not_declared")
 
 	// Deleting: in-use → 409; unused → 204 and removed from roles.
@@ -306,7 +306,7 @@ func BenchmarkAuthz(b *testing.B) {
 					e.s.tokens.clear()
 				}
 				req := httptest.NewRequest("GET", "/internal/v1/authz?app=orders", nil)
-				req.Header.Set("X-Adminhub-Service-Key", svc)
+				req.Header.Set("X-Admingate-Service-Key", svc)
 				req.Header.Set("X-Original-Method", "GET")
 				req.Header.Set("X-Original-URI", "/admin/orders")
 				req.Header.Set("Authorization", "Bearer "+alice)

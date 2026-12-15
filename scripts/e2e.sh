@@ -5,22 +5,22 @@
 # and a server container recreated mid-run without restarting the web nginx.
 #
 # Needs: docker compose, go, bun, curl. Build the JS first: bun install && bun run build
-# Env: ADMINHUB_WEB_PORT (8000) ADMINHUB_INTERNAL_PORT (8081) ORDERS_API_PORT (9000)
-#      ORDERS_GATEWAY_PORT (9001) E2E_PROJECT (adminhub-e2e)
+# Env: ADMINGATE_WEB_PORT (8000) ADMINGATE_INTERNAL_PORT (8081) ORDERS_API_PORT (9000)
+#      ORDERS_GATEWAY_PORT (9001) E2E_PROJECT (admingate-e2e)
 #      E2E_KEEP=1 leaves the stack running and prints the variables for scripts/bench.sh.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-export ADMINHUB_WEB_PORT=${ADMINHUB_WEB_PORT:-8000} ADMINHUB_INTERNAL_PORT=${ADMINHUB_INTERNAL_PORT:-8081}
+export ADMINGATE_WEB_PORT=${ADMINGATE_WEB_PORT:-8000} ADMINGATE_INTERNAL_PORT=${ADMINGATE_INTERNAL_PORT:-8081}
 export ORDERS_API_PORT=${ORDERS_API_PORT:-9000} ORDERS_GATEWAY_PORT=${ORDERS_GATEWAY_PORT:-9001}
-PROJECT=${E2E_PROJECT:-adminhub-e2e}
-WEB=http://localhost:$ADMINHUB_WEB_PORT
-INTERNAL=http://localhost:$ADMINHUB_INTERNAL_PORT
+PROJECT=${E2E_PROJECT:-admingate-e2e}
+WEB=http://localhost:$ADMINGATE_WEB_PORT
+INTERNAL=http://localhost:$ADMINGATE_INTERNAL_PORT
 SDK=http://localhost:$ORDERS_API_PORT
 GW=http://localhost:$ORDERS_GATEWAY_PORT
 WORK=$(mktemp -d)
-export ADMINHUB_APPS_DIR=$WORK/apps
-mkdir -p "$ADMINHUB_APPS_DIR"
+export ADMINGATE_APPS_DIR=$WORK/apps
+mkdir -p "$ADMINGATE_APPS_DIR"
 
 compose() { docker compose -p "$PROJECT" -f "$ROOT/deploy/docker-compose.yml" --profile example --profile gateway "$@"; }
 cleanup() {
@@ -63,17 +63,17 @@ wait_for() { # SECONDS DESCRIPTION COMMAND...
 
 [ -f "$ROOT/apps/portal/dist/site/index.html" ] || die "portal not built: run bun install && bun run build"
 echo "== building the CLI"
-(cd "$ROOT" && go build -o "$WORK/adminhub" ./cli)
-CLI=$WORK/adminhub
+(cd "$ROOT" && go build -o "$WORK/admingate" ./cli)
+CLI=$WORK/admingate
 
-echo "== starting $PROJECT (web :$ADMINHUB_WEB_PORT, internal :$ADMINHUB_INTERNAL_PORT)"
+echo "== starting $PROJECT (web :$ADMINGATE_WEB_PORT, internal :$ADMINGATE_INTERNAL_PORT)"
 compose down -v --remove-orphans >/dev/null 2>&1 || true
 compose up -d --build db server web
 wait_for 120 "server /readyz" curl -sf "$INTERNAL/readyz"
 wait_for 30 "portal" curl -sf "$WEB/"
 
 echo "== super admin, apps, keys"
-PASSWORD=$(compose exec -T server /adminhub-server init-admin --username e2e-admin | sed -n 's/^Password (shown only once): //p')
+PASSWORD=$(compose exec -T server /admingate-server init-admin --username e2e-admin | sed -n 's/^Password (shown only once): //p')
 [ -n "$PASSWORD" ] || die "init-admin printed no password"
 must 200 POST "$WEB/api/v1/auth/login" "" "{\"username\":\"e2e-admin\",\"password\":\"$PASSWORD\"}"
 ADMIN=$(field access_token)
@@ -86,32 +86,32 @@ ORDERS_PUB=$(key orders publish)
 BILLING_SVC=$(key billing service)
 BILLING_PUB=$(key billing publish)
 
-echo "== adminhub push"
-ADMINHUB_SERVICE_KEY=$ORDERS_SVC "$CLI" push --file "$ROOT/examples/orders-backend-go/adminhub.yaml" --server "$INTERNAL"
-ADMINHUB_SERVICE_KEY=$BILLING_SVC "$CLI" push --file "$ROOT/examples/billing-vanilla/adminhub.yaml" --server "$INTERNAL"
+echo "== admingate push"
+ADMINGATE_SERVICE_KEY=$ORDERS_SVC "$CLI" push --file "$ROOT/examples/orders-backend-go/admingate.yaml" --server "$INTERNAL"
+ADMINGATE_SERVICE_KEY=$BILLING_SVC "$CLI" push --file "$ROOT/examples/billing-vanilla/admingate.yaml" --server "$INTERNAL"
 
 # The examples' `local` environment points at the default ports and deploy/data/apps; this
 # wrapper config keeps everything else and only swaps those (it lives outside git, so the
 # CLI versions are timestamps).
 config() { # app example-dir apiBase
   cat > "$WORK/$1.config.ts" <<EOF
-import base from '$ROOT/examples/$2/adminhub.config.ts'
+import base from '$ROOT/examples/$2/admingate.config.ts'
 export default {
   ...base,
   build: "bun run --cwd '$ROOT/examples/$2' build",
   outDir: '$ROOT/examples/$2/dist',
-  environments: { local: { ...base.environments.local, server: '$WEB/api', apiBase: '$3', upload: { type: 'dir', dir: '$ADMINHUB_APPS_DIR' } } },
+  environments: { local: { ...base.environments.local, server: '$WEB/api', apiBase: '$3', upload: { type: 'dir', dir: '$ADMINGATE_APPS_DIR' } } },
 }
 EOF
 }
 config orders orders-react "$SDK"
 config billing billing-vanilla ""
 publish() { # app publish-key -> version
-  ADMINHUB_PUBLISH_KEY=$2 "$CLI" publish --env local --config "$WORK/$1.config.ts" > "$WORK/publish.log" 2>&1 \
+  ADMINGATE_PUBLISH_KEY=$2 "$CLI" publish --env local --config "$WORK/$1.config.ts" > "$WORK/publish.log" 2>&1 \
     || { cat "$WORK/publish.log"; die "publish $1 failed"; }
   sed -n "s/^Published $1 //p" "$WORK/publish.log"
 }
-echo "== adminhub publish"
+echo "== admingate publish"
 V1=$(publish orders "$ORDERS_PUB")
 publish billing "$BILLING_PUB" >/dev/null
 echo "orders $V1, billing published"
@@ -150,8 +150,8 @@ recovers "gateway" "$GW/admin/health"
 echo "== portal"
 check "GET /" 200 "$(req GET "$WEB/")"
 check "GET /config.json" 200 "$(req GET "$WEB/config.json")"
-check "GET /adminhub-portal.json" 200 "$(req GET "$WEB/adminhub-portal.json")"
-check "adminhub-portal.json lists protocol 1" 1 "$(grep -c '"protocols":\[[0-9,]*1' "$WORK/body")"
+check "GET /admingate-portal.json" 200 "$(req GET "$WEB/admingate-portal.json")"
+check "admingate-portal.json lists protocol 1" 1 "$(grep -c '"protocols":\[[0-9,]*1' "$WORK/body")"
 check "super admin GET /v1/apps" 200 "$(req GET "$WEB/api/v1/apps" "$ADMIN")"
 for app in orders billing; do
   entry=$(grep -o "\"code\":\"$app\"[^}]*" "$WORK/body" | grep -o '"entry":"[^"]*"' | cut -d'"' -f4)
@@ -185,20 +185,20 @@ echo "== second version, rollback"
 sleep 1 # CLI versions outside git are second-resolution timestamps
 V2=$(publish orders "$ORDERS_PUB")
 check "second version differs" yes "$([ -n "$V2" ] && [ "$V2" != "$V1" ] && echo yes || echo no)"
-current() { ADMINHUB_PUBLISH_KEY=$ORDERS_PUB "$CLI" versions --env local --config "$WORK/orders.config.ts" | awk '$2 == "*" { print $1 }'; }
+current() { ADMINGATE_PUBLISH_KEY=$ORDERS_PUB "$CLI" versions --env local --config "$WORK/orders.config.ts" | awk '$2 == "*" { print $1 }'; }
 check "versions: $V2 current after publish" "$V2" "$(current)"
-ADMINHUB_PUBLISH_KEY=$ORDERS_PUB "$CLI" rollback --env local --config "$WORK/orders.config.ts" "$V1"
+ADMINGATE_PUBLISH_KEY=$ORDERS_PUB "$CLI" rollback --env local --config "$WORK/orders.config.ts" "$V1"
 check "versions: $V1 current after rollback" "$V1" "$(current)"
 req GET "$WEB/api/v1/apps" "$VIEWER" >/dev/null
 check "portal serves the rolled-back entry" 1 "$(grep -c "\"entry\":\"/apps/orders/$V1/" "$WORK/body")"
 
 cat > "$WORK/bench.env" <<EOF
-ADMINHUB_INTERNAL_URL=$INTERNAL
-ADMINHUB_SERVICE_KEY=$ORDERS_SVC
-ADMINHUB_URL=$WEB/api
-ADMINHUB_USERNAME=viewer
-ADMINHUB_PASSWORD=viewer-password-1
-ADMINHUB_JWT_KEY=local:bG9jYWwtb25seS1rZXktZG8tbm90LXVzZS1pbi1wcm9kdWN0aW9uIQ==
+ADMINGATE_INTERNAL_URL=$INTERNAL
+ADMINGATE_SERVICE_KEY=$ORDERS_SVC
+ADMINGATE_URL=$WEB/api
+ADMINGATE_USERNAME=viewer
+ADMINGATE_PASSWORD=viewer-password-1
+ADMINGATE_JWT_KEY=local:bG9jYWwtb25seS1rZXktZG8tbm90LXVzZS1pbi1wcm9kdWN0aW9uIQ==
 EOF
 
 echo

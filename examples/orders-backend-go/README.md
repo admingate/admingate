@@ -1,6 +1,6 @@
 # orders-backend-go
 
-A tiny in-memory orders API protected by AdminHub with the Go SDK (`sdk/go`).
+A tiny in-memory orders API protected by AdminGate with the Go SDK (`sdk/go`).
 The React example sub-app calls these endpoints.
 
 | Route | Permission | Response |
@@ -14,29 +14,29 @@ The React example sub-app calls these endpoints.
 
 ## Run
 
-1. In the portal: create the app `orders` (Apps), then create a **service** key for it and copy the `ahs_...` secret.
+1. In the portal: create the app `orders` (Apps), then create a **service** key for it and copy the `ags_...` secret.
 2. Push the declaration (permissions + route table):
 
    ```sh
-   ADMINHUB_URL=http://localhost:8081 ADMINHUB_SERVICE_KEY=ahs_... adminhub push --file adminhub.yaml
+   ADMINGATE_URL=http://localhost:8081 ADMINGATE_SERVICE_KEY=ags_... admingate push --file admingate.yaml
    ```
 
 3. Start the backend:
 
    ```sh
-   ADMINHUB_URL=http://localhost:8081 \
-   ADMINHUB_SERVICE_KEY=ahs_... \
+   ADMINGATE_URL=http://localhost:8081 \
+   ADMINGATE_SERVICE_KEY=ags_... \
    PORTAL_ORIGINS=http://localhost:5173,https://admin.example.com \
    go run .
    ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `ADMINHUB_URL` | — | AdminHub **internal** port (`/internal/v1/authz`) |
-| `ADMINHUB_SERVICE_KEY` | — | service key of app `orders` |
+| `ADMINGATE_URL` | — | AdminGate **internal** port (`/internal/v1/authz`) |
+| `ADMINGATE_SERVICE_KEY` | — | service key of app `orders` |
 | `PORTAL_ORIGINS` | empty | comma list of browser origins allowed by CORS (portal, local dev server) |
 | `LISTEN` | `:9000` | listen address |
-| `AUTH_MODE` | — | `gateway`: trust `X-Adminhub-*` headers set by a gateway (see `../nginx`) instead of calling AdminHub. Never expose the backend directly in this mode. |
+| `AUTH_MODE` | — | `gateway`: trust `X-Admingate-*` headers set by a gateway (see `../nginx`) instead of calling AdminGate. Never expose the backend directly in this mode. |
 
 4. Give a role `orders/order:view` (and `orders/refund:approve`) in the portal; requests with that admin's access token now pass:
 
@@ -44,4 +44,4 @@ The React example sub-app calls these endpoints.
    curl -H "Authorization: Bearer $TOKEN" http://localhost:9000/admin/orders?q=alice
    ```
 
-`go test ./...` runs the handler tests without AdminHub.
+`go test ./...` runs the handler tests without AdminGate.

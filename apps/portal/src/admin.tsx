@@ -35,7 +35,7 @@ function Permissions() {
   const [target, setTarget] = useState<Permission | null>(null)
   const appCodes = useMemo(() => [...new Set(list.data?.items.map((p) => p.app_code))], [list.data])
   const filtered = list.data && { items: list.data.items.filter((p) => (!app || p.app_code === app) && (!unusedOnly || p.unused)) }
-  const del = can('adminhub/permissions:write')
+  const del = can('admingate/permissions:write')
   return (
     <>
       <PageHeader title={t('admin.permissions')}>

@@ -1,4 +1,4 @@
-// Command orders-backend-go is a tiny orders API protected by AdminHub.
+// Command orders-backend-go is a tiny orders API protected by AdminGate.
 package main
 
 import (
@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	adminhub "github.com/adminhub-dev/adminhub/sdk/go"
+	admingate "github.com/admingate/admingate/sdk/go"
 )
 
 type order struct {
@@ -64,7 +64,7 @@ func intParam(r *http.Request, name string, def, max int) int {
 	return min(n, max)
 }
 
-// routes returns the API without auth; main wraps it with AdminHub.
+// routes returns the API without auth; main wraps it with AdminGate.
 func (s *store) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/health", func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +106,7 @@ func (s *store) routes() http.Handler {
 			errJSON(w, 409, "conflict", "order has no pending refund request")
 		default:
 			s.orders[i].Status = "refunded"
-			if a := adminhub.FromContext(r.Context()); a != nil {
+			if a := admingate.FromContext(r.Context()); a != nil {
 				log.Printf("refund of order %s approved by admin %d (%s)", s.orders[i].ID, a.ID, a.Name)
 			}
 			writeJSON(w, 200, s.orders[i])
@@ -137,16 +137,16 @@ func cors(origins []string, next http.Handler) http.Handler {
 func main() {
 	api := newStore().routes()
 	if os.Getenv("AUTH_MODE") == "gateway" {
-		// Behind examples/nginx: the gateway already called authz and set X-Adminhub-* headers.
-		api = adminhub.FromHeaders(api)
+		// Behind examples/nginx: the gateway already called authz and set X-Admingate-* headers.
+		api = admingate.FromHeaders(api)
 	} else {
-		if os.Getenv("ADMINHUB_URL") == "" || os.Getenv("ADMINHUB_SERVICE_KEY") == "" {
-			log.Fatal("set ADMINHUB_URL (AdminHub internal port) and ADMINHUB_SERVICE_KEY, or AUTH_MODE=gateway")
+		if os.Getenv("ADMINGATE_URL") == "" || os.Getenv("ADMINGATE_SERVICE_KEY") == "" {
+			log.Fatal("set ADMINGATE_URL (AdminGate internal port) and ADMINGATE_SERVICE_KEY, or AUTH_MODE=gateway")
 		}
-		hub := adminhub.New(adminhub.Config{
-			BaseURL:    os.Getenv("ADMINHUB_URL"),
+		hub := admingate.New(admingate.Config{
+			BaseURL:    os.Getenv("ADMINGATE_URL"),
 			AppCode:    "orders",
-			ServiceKey: os.Getenv("ADMINHUB_SERVICE_KEY"),
+			ServiceKey: os.Getenv("ADMINGATE_SERVICE_KEY"),
 		})
 		api = hub.Middleware(api)
 	}

@@ -1,4 +1,4 @@
-# AdminHub documentation
+# AdminGate documentation
 
 | Document | English | 中文 |
 | --- | --- | --- |

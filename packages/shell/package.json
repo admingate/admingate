@@ -1,7 +1,7 @@
 {
-  "name": "@adminhub/shell",
+  "name": "@admingate/shell",
   "version": "0.1.0",
-  "description": "Framework-agnostic shell library for AdminHub sub-apps",
+  "description": "Framework-agnostic shell library for AdminGate sub-apps",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -23,15 +23,15 @@
     "test": "bun test"
   },
   "peerDependencies": {
-    "@adminhub/portal": "*"
+    "@admingate/portal": "*"
   },
   "peerDependenciesMeta": {
-    "@adminhub/portal": {
+    "@admingate/portal": {
       "optional": true
     }
   },
   "devDependencies": {
-    "@adminhub/portal": "workspace:*",
+    "@admingate/portal": "workspace:*",
     "typescript": "^5.9.3"
   }
 }

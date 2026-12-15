@@ -1,7 +1,7 @@
 {
-  "name": "@adminhub/chakra-theme",
+  "name": "@admingate/chakra-theme",
   "version": "0.1.0",
-  "description": "Chakra UI 3 theme shared by the AdminHub portal and sub-apps",
+  "description": "Chakra UI 3 theme shared by the AdminGate portal and sub-apps",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,

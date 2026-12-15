@@ -7,8 +7,8 @@ const src = (p: string) => decodeURIComponent(new URL(p, import.meta.url).pathna
 export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
-      '@adminhub/shell': src('../../packages/shell/src/index.ts'),
-      '@adminhub/chakra-theme': src('../../packages/chakra-theme/src/index.ts'),
+      '@admingate/shell': src('../../packages/shell/src/index.ts'),
+      '@admingate/chakra-theme': src('../../packages/chakra-theme/src/index.ts'),
     },
   },
   publicDir: mode === 'lib' ? false : 'public',
@@ -24,12 +24,12 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     {
-      name: 'adminhub-portal-json',
+      name: 'admingate-portal-json',
       apply: 'build' as const,
       generateBundle() {
         if (mode === 'lib') return
-        const source = JSON.stringify({ name: 'adminhub-portal', version: pkg.version, protocols: [1] })
-        this.emitFile({ type: 'asset', fileName: 'adminhub-portal.json', source })
+        const source = JSON.stringify({ name: 'admingate-portal', version: pkg.version, protocols: [1] })
+        this.emitFile({ type: 'asset', fileName: 'admingate-portal.json', source })
       },
     },
   ],

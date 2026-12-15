@@ -1,4 +1,4 @@
-import { can, type Page, type Profile } from '@adminhub/shell'
+import { can, type Page, type Profile } from '@admingate/shell'
 
 /** Page whose path is `rest` or a prefix of it ('list' matches 'list' and 'list/12'); the longest wins. */
 export function matchPage(pages: Page[], rest: string): Page | undefined {
@@ -22,15 +22,15 @@ export function resolveApp(app: { code: string; pages: Page[] }, rest: string, p
   return page && !visible(app.code, page, profile) ? { denied: true } : {}
 }
 
-/** AdminHub's own sections with the permission needed to see each. */
+/** AdminGate's own sections with the permission needed to see each. */
 export const ADMIN_SECTIONS = [
-  { key: 'admins', perm: 'adminhub/admins:read', icon: 'users' },
-  { key: 'roles', perm: 'adminhub/roles:read', icon: 'shield' },
-  { key: 'apps', perm: 'adminhub/apps:read', icon: 'box' },
-  { key: 'permissions', perm: 'adminhub/roles:read', icon: 'key' },
-  { key: 'audit', perm: 'adminhub/audit:read', icon: 'clock' },
+  { key: 'admins', perm: 'admingate/admins:read', icon: 'users' },
+  { key: 'roles', perm: 'admingate/roles:read', icon: 'shield' },
+  { key: 'apps', perm: 'admingate/apps:read', icon: 'box' },
+  { key: 'permissions', perm: 'admingate/roles:read', icon: 'key' },
+  { key: 'audit', perm: 'admingate/audit:read', icon: 'clock' },
 ] as const
-export const adminSections = (profile: Profile | null) => ADMIN_SECTIONS.filter((s) => can(profile, 'adminhub', s.perm))
+export const adminSections = (profile: Profile | null) => ADMIN_SECTIONS.filter((s) => can(profile, 'admingate', s.perm))
 
 /** Splits '/orders/list/12' into ['orders', 'list/12']. */
 export function splitPath(path: string): [string, string] {

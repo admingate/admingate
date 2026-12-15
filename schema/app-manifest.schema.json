@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "AdminHub sub-app manifest (app in adminhub.config.ts), protocol 1",
+  "title": "AdminGate sub-app manifest (app in admingate.config.ts), protocol 1",
   "type": "object",
   "required": ["code", "name", "pages"],
   "properties": {
     "code": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{1,31}$",
-      "not": { "enum": ["adminhub", "api", "apps", "assets", "login"] }
+      "not": { "enum": ["admingate", "api", "apps", "assets", "login"] }
     },
     "name": { "type": "string", "minLength": 1 },
     "pages": {

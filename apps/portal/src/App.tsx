@@ -1,5 +1,5 @@
 import { Avatar, Box, Button, Flex, Image, Link, Menu, Portal, Stack, Text } from '@chakra-ui/react'
-import { can, navigate, type DefinedApp, type PortalConfig, type Profile, type Session } from '@adminhub/shell'
+import { can, navigate, type DefinedApp, type PortalConfig, type Profile, type Session } from '@admingate/shell'
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { AdminArea } from './admin'
 import { Account } from './account'
@@ -81,7 +81,7 @@ export function Root({ session, config, t, locale, host, localApp }: Props) {
     () =>
       profile && {
         session, config, t, locale, profile, apps: apps ?? [], standalone: !!localApp,
-        can: (full) => can(profile, 'adminhub', full),
+        can: (full) => can(profile, 'admingate', full),
         api: (p, method, body) => callApi(session, p, method, body),
         reloadApps: loadApps,
       },
@@ -216,7 +216,7 @@ function SideNav({ items, open }: { items: NavItem[]; open: boolean }) {
 
 function TopBar({ app, adminActive, hasAdmin, hasNav, onToggleNav }: { app?: App; adminActive: boolean; hasAdmin: boolean; hasNav: boolean; onToggleNav(): void }) {
   const { config, t, apps, profile, session, standalone } = useHub()
-  const title = config.title ?? 'AdminHub'
+  const title = config.title ?? 'AdminGate'
   return (
     <Flex as="header" h="52px" px={{ base: '2', md: '4' }} gap="2" align="center" bg="bg" borderBottomWidth="1px" position="sticky" top="0" zIndex="sticky">
       {hasNav && (

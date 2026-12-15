@@ -1,6 +1,6 @@
-# AdminHub 1.0 — Implementation Spec
+# AdminGate 1.0 — Implementation Spec
 
-This file is the single source of truth for every contract between AdminHub parts
+This file is the single source of truth for every contract between AdminGate parts
 (server, CLI, SDK, shell, portal, templates). Product-level design lives in
 `docs/zh/design.md`. If code and this file disagree, fix one of them in the same PR.
 
@@ -8,10 +8,10 @@ Names used below:
 
 | Thing | Value |
 | --- | --- |
-| Go module (server + CLI) | `github.com/adminhub-dev/adminhub` (root `go.mod`) |
-| Go SDK module | `github.com/adminhub-dev/adminhub/sdk/go` (own `go.mod`, stdlib only), package name `adminhub` |
-| npm packages | `@adminhub/shell`, `@adminhub/shell-react`, `@adminhub/chakra-theme`, `@adminhub/portal`, `@adminhub/cli`, `create-adminhub` |
-| Binaries | `adminhub-server`, `adminhub` (CLI) |
+| Go module (server + CLI) | `github.com/admingate/admingate` (root `go.mod`) |
+| Go SDK module | `github.com/admingate/admingate/sdk/go` (own `go.mod`, stdlib only), package name `admingate` |
+| npm packages | `@admingate/shell`, `@admingate/shell-react`, `@admingate/chakra-theme`, `@admingate/portal`, `admingate` (CLI wrapper; binaries in `@admingate/cli-<os>-<arch>`), `create-admingate` |
+| Binaries | `admingate-server`, `admingate` (CLI) |
 | Protocol version (sub-app ⇄ portal) | `1` |
 | Declaration file version | `1` |
 
@@ -27,14 +27,14 @@ Names used below:
 ## 2. Permission codes
 
 - Full code: `<app>/<module>:<action>`, e.g. `orders/refund:approve`. Regex for the short part: `^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$`.
-- App code regex: `^[a-z][a-z0-9-]{1,31}$`. Reserved: `adminhub`, `api`, `apps`, `assets`, `login` — every top-level portal path an app code could collide with (`/api/`, `/apps/`, `/assets/`, `/login`; `/_admin` and `/_account` cannot match the regex). Server, CLI, shell, portal, `create-adminhub` and the JSON Schemas use this same list.
+- App code regex: `^[a-z][a-z0-9-]{1,31}$`. Reserved: `admingate`, `api`, `apps`, `assets`, `login` — every top-level portal path an app code could collide with (`/api/`, `/apps/`, `/assets/`, `/login`; `/_admin` and `/_account` cannot match the regex). Server, CLI, shell, portal, `create-admingate` and the JSON Schemas use this same list.
 - Short codes are written in sub-apps, declaration files and SDK calls; they are prefixed with the app code. A string that already contains `/` is treated as a full code.
 - Route perm value `public` = no login needed.
-- AdminHub's own codes (app `adminhub`, built in, seeded at startup, `type=api`):
-  `adminhub/admins:read`, `adminhub/admins:write`, `adminhub/sessions:write`,
-  `adminhub/roles:read`, `adminhub/roles:write`, `adminhub/permissions:write`,
-  `adminhub/apps:read`, `adminhub/apps:write`, `adminhub/apps:publish`,
-  `adminhub/keys:write`, `adminhub/audit:read`.
+- AdminGate's own codes (app `admingate`, built in, seeded at startup, `type=api`):
+  `admingate/admins:read`, `admingate/admins:write`, `admingate/sessions:write`,
+  `admingate/roles:read`, `admingate/roles:write`, `admingate/permissions:write`,
+  `admingate/apps:read`, `admingate/apps:write`, `admingate/apps:publish`,
+  `admingate/keys:write`, `admingate/audit:read`.
 - Super admins (`admins.is_super`) pass every check. Only a super admin can create/modify another super admin or grant `is_super`.
 - Delegation rules for non-super admins (super admins are unrestricted); a violation → 403 `forbidden`:
   - create/update/delete only roles whose permission set (before and after the change) ⊆ the actor's own effective permissions;
@@ -42,44 +42,44 @@ Names used below:
   - modify, reset the password of, disable, or kick sessions of only admins whose effective permissions ⊆ the actor's own;
   - never change their own `role_ids`, `enabled`, `is_super` or password through `PATCH /v1/admin/admins/{id}` (own password: `POST /v1/auth/password`).
   - a PATCH field equal to its current value (`role_ids` compared as a set) is not a change and is not checked.
-- `adminhub/apps:write`, `adminhub/keys:write` and `adminhub/apps:publish` are effectively super-admin level (published JavaScript runs in the portal origin; `api_base` receives users' tokens).
+- `admingate/apps:write`, `admingate/keys:write` and `admingate/apps:publish` are effectively super-admin level (published JavaScript runs in the portal origin; `api_base` receives users' tokens).
 
 ## 3. Tokens and sessions
 
-- Access token: JWT HS256, header `{"alg":"HS256","typ":"JWT","kid":"<kid>"}`, claims `{"iss":"adminhub","sub":"<admin id>","sid":"<session id>","iat":..,"exp":..}`. TTL `ADMINHUB_ACCESS_TTL` (default `15m`).
-- Signing keys: `ADMINHUB_JWT_KEYS="kid1:<base64 secret>,kid2:<base64 secret>"`. First = signing key; all verify. Secrets ≥ 32 bytes after base64 decode or startup fails.
-- Refresh credential: 32 random bytes, base64url (no padding). Stored as sha256 hex. Cookie `adminhub_refresh`, `HttpOnly; SameSite=Strict; Path=$ADMINHUB_COOKIE_PATH (default /api/v1/auth/)`, `Secure` unless `ADMINHUB_COOKIE_SECURE=false`. Max-Age = session absolute expiry.
-- Session: absolute lifetime `ADMINHUB_SESSION_TTL` (default `168h`), idle timeout `ADMINHUB_SESSION_IDLE` (default `24h`). `last_active_at` is updated on refresh and on authz/introspect cache misses, at most once per minute per session.
+- Access token: JWT HS256, header `{"alg":"HS256","typ":"JWT","kid":"<kid>"}`, claims `{"iss":"admingate","sub":"<admin id>","sid":"<session id>","iat":..,"exp":..}`. TTL `ADMINGATE_ACCESS_TTL` (default `15m`).
+- Signing keys: `ADMINGATE_JWT_KEYS="kid1:<base64 secret>,kid2:<base64 secret>"`. First = signing key; all verify. Secrets ≥ 32 bytes after base64 decode or startup fails.
+- Refresh credential: 32 random bytes, base64url (no padding). Stored as sha256 hex. Cookie `admingate_refresh`, `HttpOnly; SameSite=Strict; Path=$ADMINGATE_COOKIE_PATH (default /api/v1/auth/)`, `Secure` unless `ADMINGATE_COOKIE_SECURE=false`. Max-Age = session absolute expiry.
+- Session: absolute lifetime `ADMINGATE_SESSION_TTL` (default `168h`), idle timeout `ADMINGATE_SESSION_IDLE` (default `24h`). `last_active_at` is updated on refresh and on authz/introspect cache misses, at most once per minute per session.
 - Rotation: every successful refresh issues a new refresh credential; previous hash kept in `prev_refresh_hash` with `rotated_at`. Presenting the previous credential within 10 s of `rotated_at` returns a new access token and **does not** set a cookie (the browser already holds the newest one from the concurrent call). Presenting it later, or any older credential that matches `prev_refresh_hash`, revokes the whole session (`revoke_reason = 'refresh_reuse'`) and returns 401.
 - Revocation triggers: logout, admin disabled, password changed (all sessions of that admin except the one that changed it), kick from portal. Every authz/introspect checks session not revoked, not expired, not idle, admin enabled. Results are cached 20 s per token on each server instance, and SDKs cache allow decisions 10 s by default (§11), so revocation and permission changes take effect within 30 s end to end.
-- Origin check: `ADMINHUB_PORTAL_ORIGINS` (comma list, e.g. `https://admin.example.com`). `POST /v1/auth/refresh` and `/v1/auth/logout` require an `Origin` header in `PORTAL_ORIGINS ∪ DEV_LOGIN_ORIGINS`, else 403. `POST /v1/auth/login` rejects an `Origin` that is present and not in that union; no Origin (CLI) is allowed.
-- Dev login: `ADMINHUB_DEV_LOGIN_ORIGINS` (comma list, e.g. `http://localhost:5173`). For requests whose Origin is in this list: CORS is allowed on all `/v1/*` endpoints (`Access-Control-Allow-Origin: <origin>`, `Allow-Credentials: true`, `Allow-Headers: Authorization, Content-Type`, methods GET POST PUT PATCH DELETE), login and refresh responses include `refresh_token` in the JSON body, and refresh/logout accept `{"refresh_token": "..."}` in the body instead of the cookie. The shell keeps that dev-login refresh credential in `sessionStorage` (per tab, gone when the browser closes), never `localStorage`. If `ADMINHUB_ENV=production` and `ADMINHUB_DEV_LOGIN_ORIGINS` is non-empty, the server refuses to start.
+- Origin check: `ADMINGATE_PORTAL_ORIGINS` (comma list, e.g. `https://admin.example.com`). `POST /v1/auth/refresh` and `/v1/auth/logout` require an `Origin` header in `PORTAL_ORIGINS ∪ DEV_LOGIN_ORIGINS`, else 403. `POST /v1/auth/login` rejects an `Origin` that is present and not in that union; no Origin (CLI) is allowed.
+- Dev login: `ADMINGATE_DEV_LOGIN_ORIGINS` (comma list, e.g. `http://localhost:5173`). For requests whose Origin is in this list: CORS is allowed on all `/v1/*` endpoints (`Access-Control-Allow-Origin: <origin>`, `Allow-Credentials: true`, `Allow-Headers: Authorization, Content-Type`, methods GET POST PUT PATCH DELETE), login and refresh responses include `refresh_token` in the JSON body, and refresh/logout accept `{"refresh_token": "..."}` in the body instead of the cookie. The shell keeps that dev-login refresh credential in `sessionStorage` (per tab, gone when the browser closes), never `localStorage`. If `ADMINGATE_ENV=production` and `ADMINGATE_DEV_LOGIN_ORIGINS` is non-empty, the server refuses to start.
 - Login protection: passwords are argon2id (`m=64MiB, t=3, p=2`, 16-byte salt, 32-byte key, PHC string `$argon2id$v=19$m=65536,t=3,p=2$<salt>$<hash>`). In-memory rate limit per instance: 10 attempts / minute / IP and 5 / minute / username → 429. 10 consecutive failures lock the account 15 minutes (`locked_until`) → 423 with `error=account_locked`. Unknown username still burns an argon2 hash (constant-ish timing). Minimum password length 10.
   Order: a username not matching `^[A-Za-z0-9._@-]{1,64}$` → 401 (counted against the IP only); IP over its limit → 429 without touching the username counter. A disabled account gets the same 401 `invalid username or password` as a wrong password; a locked account still burns one argon2 hash before 423. At most 4 argon2 operations run at once per instance; a caller waiting more than 3 s gets 429. `POST /v1/auth/password` is limited to 5 / minute / admin, and a wrong `old_password` counts toward the same lockout as login (423 once locked).
 - Usernames are case-insensitive: stored lower-case, unique on `lower(username)`, compared lower-case at login.
-- Client IP: `RemoteAddr`, or the right-most `X-Forwarded-For` hop (the one appended by the trusted proxy) when `ADMINHUB_TRUST_PROXY=true`. The proxy should overwrite the header (`proxy_set_header X-Forwarded-For $remote_addr;`).
+- Client IP: `RemoteAddr`, or the right-most `X-Forwarded-For` hop (the one appended by the trusted proxy) when `ADMINGATE_TRUST_PROXY=true`. The proxy should overwrite the header (`proxy_set_header X-Forwarded-For $remote_addr;`).
 
 ## 4. Server configuration (environment variables)
 
 | Var | Default | Meaning |
 | --- | --- | --- |
-| `ADMINHUB_DATABASE_URL` | — (required) | PostgreSQL DSN |
-| `ADMINHUB_DB_SCHEMA` | `adminhub` | Schema for all tables (created if missing) |
-| `ADMINHUB_LISTEN` | `:8080` | Public port: `/v1/*` |
-| `ADMINHUB_INTERNAL_LISTEN` | `:8081` | Internal port: `/internal/v1/*`, `/healthz`, `/readyz`, `/metrics` |
-| `ADMINHUB_JWT_KEYS` | — (required) | See §3 |
-| `ADMINHUB_ACCESS_TTL` / `_SESSION_TTL` / `_SESSION_IDLE` | `15m` / `168h` / `24h` | Go durations |
-| `ADMINHUB_COOKIE_PATH` / `_COOKIE_SECURE` | `/api/v1/auth/` / `true` | |
-| `ADMINHUB_PORTAL_ORIGINS` | — (required) | |
-| `ADMINHUB_DEV_LOGIN_ORIGINS` | empty | |
-| `ADMINHUB_ENV` | `production` | exactly `production`, `staging`, `development` or `test`; anything else refuses to start |
-| `ADMINHUB_TRUST_PROXY` | `false` | |
-| `ADMINHUB_VERSION_KEEP` | `10` | App versions kept per app |
-| `ADMINHUB_LOG_LEVEL` | `info` | |
+| `ADMINGATE_DATABASE_URL` | — (required) | PostgreSQL DSN |
+| `ADMINGATE_DB_SCHEMA` | `admingate` | Schema for all tables (created if missing) |
+| `ADMINGATE_LISTEN` | `:8080` | Public port: `/v1/*` |
+| `ADMINGATE_INTERNAL_LISTEN` | `:8081` | Internal port: `/internal/v1/*`, `/healthz`, `/readyz`, `/metrics` |
+| `ADMINGATE_JWT_KEYS` | — (required) | See §3 |
+| `ADMINGATE_ACCESS_TTL` / `_SESSION_TTL` / `_SESSION_IDLE` | `15m` / `168h` / `24h` | Go durations |
+| `ADMINGATE_COOKIE_PATH` / `_COOKIE_SECURE` | `/api/v1/auth/` / `true` | |
+| `ADMINGATE_PORTAL_ORIGINS` | — (required) | |
+| `ADMINGATE_DEV_LOGIN_ORIGINS` | empty | |
+| `ADMINGATE_ENV` | `production` | exactly `production`, `staging`, `development` or `test`; anything else refuses to start |
+| `ADMINGATE_TRUST_PROXY` | `false` | |
+| `ADMINGATE_VERSION_KEEP` | `10` | App versions kept per app |
+| `ADMINGATE_LOG_LEVEL` | `info` | |
 
-Subcommands: `adminhub-server` (serve), `adminhub-server init-admin --username <u> [--name <n>]` (creates a super admin with a random 20-char password printed once; fails if the username exists), `adminhub-server version`. Migrations run automatically on serve and init-admin under a PostgreSQL advisory lock; they are forward-only and additive.
+Subcommands: `admingate-server` (serve), `admingate-server init-admin --username <u> [--name <n>]` (creates a super admin with a random 20-char password printed once; fails if the username exists), `admingate-server version`. Migrations run automatically on serve and init-admin under a PostgreSQL advisory lock; they are forward-only and additive.
 
-## 5. Data model (PostgreSQL, schema `$ADMINHUB_DB_SCHEMA`)
+## 5. Data model (PostgreSQL, schema `$ADMINGATE_DB_SCHEMA`)
 
 ```
 admins(id bigserial pk, username text unique, name text, password_hash text, enabled bool, is_super bool,
@@ -106,7 +106,7 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
           actor_name text, action text, target_type text, target_id text, before jsonb, after jsonb, ip text)
 ```
 
-App keys: `ahs_` + 32 random bytes base64url for service keys, `ahp_` + … for publish keys. Shown once on creation; stored as sha256 hex.
+App keys: `ags_` + 32 random bytes base64url for service keys, `agp_` + … for publish keys. Shown once on creation; stored as sha256 hex.
 
 Audit actions (at least): `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_changed`, `session.revoked`, `admin.created`, `admin.updated`, `role.created`, `role.updated`, `role.deleted`, `permission.deleted`, `app.created`, `app.updated`, `app.published`, `app.rolled_back`, `app.manifest_pushed`, `key.created`, `key.revoked`. `before`/`after` never contain password hashes or keys.
 
@@ -114,7 +114,7 @@ Audit actions (at least): `auth.login`, `auth.login_failed`, `auth.logout`, `aut
 
 All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code>","message":"<human readable, English>"}`. Common error codes: `bad_request` 400, `unauthenticated` 401, `forbidden` 403, `not_found` 404, `conflict` 409, `account_locked` 423, `rate_limited` 429, `internal` 500. Specific codes for problems a user can fix: `invalid_app_code` 400 (create app, register), `invalid_username` 400 and `username_taken` 409 (create admin), `password_too_short` 400 (create/update admin, change password), `wrong_password` 400 (change password: `old_password` is incorrect), `unsupported_protocol` 400 (register); internal port: `invalid_service_key` 500, `route_not_declared` 403. Clients show their own localized text per code (the portal has every code in its `en`/`zh-CN` tables and a generic text for unknown codes); `message` is for logs and CLIs. New codes may be added in 1.x; clients must handle unknown ones generically. Timestamps are RFC 3339 strings. IDs of admins/roles/keys are JSON numbers. List endpoints return `{"items":[...]}`.
 
-`Authorization: Bearer <token>` where token is an access JWT, or (only where stated) an `ahp_` publish key.
+`Authorization: Bearer <token>` where token is an access JWT, or (only where stated) an `agp_` publish key.
 
 ### 6.1 Public port (`/v1`, reverse-proxied under `/api/`)
 
@@ -129,11 +129,11 @@ All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code
 | `GET /v1/admin/apps` | `apps:read` | → all apps incl. disabled/unpublished, `AppAdmin` |
 | `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?}` → `AppAdmin` 201 |
 | `PATCH /v1/admin/apps/{code}` | `apps:write` | `{name?,sort?,enabled?,api_base?}` → `AppAdmin` |
-| `GET /v1/admin/apps/{code}/versions` | `apps:read`, or publish key of `code` | → `{"items":[AppVersion]}` newest first (`adminhub versions` uses it with `ADMINHUB_PUBLISH_KEY`) |
+| `GET /v1/admin/apps/{code}/versions` | `apps:read`, or publish key of `code` | → `{"items":[AppVersion]}` newest first (`admingate versions` uses it with `ADMINGATE_PUBLISH_KEY`) |
 | `POST /v1/apps/register` | publish key of `code`, or JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`. Creates the app if missing (JWT only; publish keys cannot exist for missing apps). 409 if that version already exists. 400 `unsupported_protocol` unless `protocol` = 1. |
 | `POST /v1/apps/rollback` | publish key of `code`, or JWT + `apps:publish` | `{code,version}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/keys` | `apps:read` | → `{"items":[Key]}` (no secrets) |
-| `POST /v1/admin/apps/{code}/keys` | `keys:write` | `{kind:"service"|"publish",name}` → `Key` + `"secret":"ahs_..."` 201 |
+| `POST /v1/admin/apps/{code}/keys` | `keys:write` | `{kind:"service"|"publish",name}` → `Key` + `"secret":"ags_..."` 201 |
 | `DELETE /v1/admin/apps/{code}/keys/{id}` | `keys:write` | → 204 (sets `revoked_at`) |
 | `GET /v1/admin/admins` | `admins:read` | → `{"items":[AdminInfo]}` |
 | `POST /v1/admin/admins` | `admins:write` | `{username,name,password,role_ids?,is_super?}` → `AdminInfo` 201 |
@@ -168,13 +168,13 @@ AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, targ
 
 `version` format: free string matching `^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$` (CLI uses `<package.json version>-<git short sha>`, or `<timestamp>` when not in git). `entry`/`styles` must match `^/apps/<code>/<version>/[A-Za-z0-9._/-]+$` and be clean paths (no `.`/`..` segments, no `//`).
 
-Version retention: after register, keep the newest `ADMINHUB_VERSION_KEEP` versions plus the current one; delete the rest from `app_versions` and return their version strings in `pruned` (the CLI deletes their files).
+Version retention: after register, keep the newest `ADMINGATE_VERSION_KEEP` versions plus the current one; delete the rest from `app_versions` and return their version strings in `pruned` (the CLI deletes their files).
 
 ### 6.2 Internal port
 
 | Method & path | Auth | Behaviour |
 | --- | --- | --- |
-| any `/internal/v1/authz?app=<code>` | `X-Adminhub-Service-Key: ahs_...` | see §6.3 |
+| any `/internal/v1/authz?app=<code>` | `X-Admingate-Service-Key: ags_...` | see §6.3 |
 | `POST /internal/v1/introspect` | service key | `{token}` → `{active:false}` or `{active:true, admin_id, username, name, is_super, permissions:[SHORT codes of the key's app]}` |
 | `PUT /internal/v1/apps/{code}/manifest` | service key of `{code}` | body = declaration as JSON (§7) → `{"permissions":n,"routes":n,"unused":["fullcode",...]}` |
 | `GET /healthz` | none | 200 `ok` (process alive) |
@@ -198,18 +198,18 @@ Input: app code, original method, original path, `Authorization` header.
 
 | Header | Value |
 | --- | --- |
-| `X-Adminhub-Admin-Id` | admin id |
-| `X-Adminhub-Admin-Name` | display name, `url.QueryEscape`d |
-| `X-Adminhub-Permissions` | admin's permissions in this app, SHORT codes, comma separated, sorted (empty for super) |
-| `X-Adminhub-Super` | `true` or `false` |
+| `X-Admingate-Admin-Id` | admin id |
+| `X-Admingate-Admin-Name` | display name, `url.QueryEscape`d |
+| `X-Admingate-Permissions` | admin's permissions in this app, SHORT codes, comma separated, sorted (empty for super) |
+| `X-Admingate-Super` | `true` or `false` |
 
 Body of every authz response: `{"allow":bool,"error"?:code,"admin"?:{id,name,username,is_super,permissions:[short]}}`.
 
 ### 6.4 Metrics (names are part of the contract)
 
-`adminhub_authz_total{app,result}` (result: `allow`, `unauthenticated`, `forbidden`, `route_not_declared`, `invalid_service_key`, `error`), `adminhub_authz_duration_seconds` histogram, `adminhub_token_cache_total{result="hit"|"miss"}`, `adminhub_login_total{result="ok"|"failed"|"locked"|"rate_limited"}`, `adminhub_publish_total{app,action="publish"|"rollback"}`, `adminhub_http_requests_total{port="public"|"internal",code}`. Logs: JSON via slog, one line per request with `request_id` (from `X-Request-Id` or generated), method, path, status, duration.
+`admingate_authz_total{app,result}` (result: `allow`, `unauthenticated`, `forbidden`, `route_not_declared`, `invalid_service_key`, `error`), `admingate_authz_duration_seconds` histogram, `admingate_token_cache_total{result="hit"|"miss"}`, `admingate_login_total{result="ok"|"failed"|"locked"|"rate_limited"}`, `admingate_publish_total{app,action="publish"|"rollback"}`, `admingate_http_requests_total{port="public"|"internal",code}`. Logs: JSON via slog, one line per request with `request_id` (from `X-Request-Id` or generated), method, path, status, duration.
 
-## 7. Declaration file `adminhub.yaml`
+## 7. Declaration file `admingate.yaml`
 
 ```yaml
 version: 1
@@ -224,7 +224,7 @@ routes:
   - { match: "GET /admin/health",                perm: "public" }
 ```
 
-Rules: `match` is `"<METHOD> <path>"` or `"ANY <path>"`; METHOD ∈ GET HEAD POST PUT PATCH DELETE; path starts with `/` and is a valid ServeMux path. `perm` is a declared short code or `public`. Duplicate/conflicting patterns → 400; the server names the offending entries by index (`routes[2] "GET /a/{name}" conflicts with routes[0] ...`, `permissions[1] ...`) and the CLI maps every index back to its YAML line, printing `adminhub.yaml:<line>: <message>` (local validation errors use the same format). The CLI converts YAML → JSON (same field names, `perm` and `code` still short) and PUTs it; the server prefixes codes, upserts permissions (name/type/sort updated, `unused=false`), marks absent permissions of that app `unused=true` (never deletes), and replaces the route table in one transaction. JSON Schema: `schema/adminhub.schema.json`.
+Rules: `match` is `"<METHOD> <path>"` or `"ANY <path>"`; METHOD ∈ GET HEAD POST PUT PATCH DELETE; path starts with `/` and is a valid ServeMux path. `perm` is a declared short code or `public`. Duplicate/conflicting patterns → 400; the server names the offending entries by index (`routes[2] "GET /a/{name}" conflicts with routes[0] ...`, `permissions[1] ...`) and the CLI maps every index back to its YAML line, printing `admingate.yaml:<line>: <message>` (local validation errors use the same format). The CLI converts YAML → JSON (same field names, `perm` and `code` still short) and PUTs it; the server prefixes codes, upserts permissions (name/type/sort updated, `unused=false`), marks absent permissions of that app `unused=true` (never deletes), and replaces the route table in one transaction. JSON Schema: `schema/admingate.schema.json`.
 
 ## 8. Sub-app protocol 1 (frozen)
 
@@ -235,38 +235,38 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 ```
 
 - Built output: one ES module entry (`index.js`) whose default export is the `defineApp(...)` result, chunks loaded by relative paths (Vite `base: './'`), CSS emitted as files. The CLI reads `dist/.vite/manifest.json` to find the entry file and its CSS (`styles`).
-- `code`, `name`, `pages` also live in `adminhub.config.ts` under `app` (pure data, evaluated by the CLI at publish time). Templates import them from there so they are written once.
+- `code`, `name`, `pages` also live in `admingate.config.ts` under `app` (pure data, evaluated by the CLI at publish time). Templates import them from there so they are written once.
 - Portal loading order for `/orders/...`: registry entry → if the current page has `perm` the user lacks → no-permission view, nothing loaded. Else add `<link rel=stylesheet>` for `styles` (once) → `import(entry)` → `mod.default` → `mount(container, ctx)`. Leaving the app: `unmount(container)`, then every `<link>`/`<style>` that was added to `document.head` while the app was mounted is set `disabled = true` (re-enabled on next mount; never removed, so CSS-in-JS rules survive).
 - Page matching: page `path` `list` matches `/orders/list` and `/orders/list/...`. Root `/orders` redirects to the first menu page the user can see.
 - `ctx.request(path, init)` = `fetch(apiBase + path)` with `Authorization: Bearer`; on 401 refresh once and retry once; if refresh fails the portal shows the login screen and, after login, returns to the same URL. Returns the `Response`.
 - `ctx.navigate(path)`: `history.pushState` then dispatch `popstate`, so any router (react-router, vue-router) re-reads the URL. The portal patches `pushState`/`replaceState` to observe sub-app navigation.
 - Events: `logout`, `token` (new access token), `profile` (permissions changed after a refresh of profile; portal refetches profile every 60 s and on focus).
 - `ctx.getToken()` refreshes when the token expires within 60 s or a quarter of its lifetime (`exp − iat`), whichever is shorter; concurrent callers share one refresh.
-- Missing capabilities: `defineApp` hands `mount` a `ctx` that throws `adminhub: ctx.<name> is not provided by this portal (protocol <n>); upgrade the portal` when the app reads an `AppContext` member its shell knows but the portal's `ctx` lacks (a sub-app built against a newer shell on an older portal). Other unknown properties read as `undefined`.
+- Missing capabilities: `defineApp` hands `mount` a `ctx` that throws `admingate: ctx.<name> is not provided by this portal (protocol <n>); upgrade the portal` when the app reads an `AppContext` member its shell knows but the portal's `ctx` lacks (a sub-app built against a newer shell on an older portal). Other unknown properties read as `undefined`.
 - `Page.icon` names the portal knows: `home`, `list`, `form`, `file`, `users`, `shield`, `key`, `box`, `chart`, `clock`, `settings`, `menu`, `down`. Unknown names render no icon; names are only ever added.
 
-`/adminhub-portal.json` (served next to the portal's index.html): `{"name":"adminhub-portal","version":"<portal version>","protocols":[1]}`.
+`/admingate-portal.json` (served next to the portal's index.html): `{"name":"admingate-portal","version":"<portal version>","protocols":[1]}`.
 
 ## 9. Portal
 
-- React + Chakra UI 3, rendered inside a Shadow DOM (`#adminhub` host). Chakra config: `cssVarsRoot: ":host"`, preflight scoped to the shadow root, emotion cache `container` = shadow root, portals/toasts rendered inside the shadow root.
+- React + Chakra UI 3, rendered inside a Shadow DOM (`#admingate` host). Chakra config: `cssVarsRoot: ":host"`, preflight scoped to the shadow root, emotion cache `container` = shadow root, portals/toasts rendered inside the shadow root.
 - The sub-app container is a light-DOM child of the host, projected through a `<slot>`; sub-app styles stay in the light DOM.
-- Runtime config `GET /config.json`: `{ "title": "AdminHub", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }` — all optional. `primaryColor` is also exposed to sub-apps as the CSS variable `--adminhub-primary` on `document.documentElement`.
+- Runtime config `GET /config.json`: `{ "title": "AdminGate", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }` — all optional. `primaryColor` is also exposed to sub-apps as the CSS variable `--admingate-primary` on `document.documentElement`.
 - Reserved routes (never app codes, §2): `/login`, `/_admin/*` (admins, roles, apps — versions, rollback, keys —, permissions, audit), `/_account` (change password). Admin pages only show sections the user has permissions for.
-- Library build `@adminhub/portal` exports `start({ container, config, localApp? })` (prebuilt, bundles React/Chakra). `runStandalone(app, opts?)` from `@adminhub/shell/standalone` (a separate entry, so production builds never reference the portal) does `import('@adminhub/portal')` and calls `start` with `localApp = app`: the frame shows only that app, uses `opts.server` (default `import.meta.env.VITE_ADMINHUB_SERVER`) and `opts.apiBase` (default `import.meta.env.VITE_API_BASE`), and logs in through the dev-login flow (§3).
+- Library build `@admingate/portal` exports `start({ container, config, localApp? })` (prebuilt, bundles React/Chakra). `runStandalone(app, opts?)` from `@admingate/shell/standalone` (a separate entry, so production builds never reference the portal) does `import('@admingate/portal')` and calls `start` with `localApp = app`: the frame shows only that app, uses `opts.server` (default `import.meta.env.VITE_ADMINGATE_SERVER`) and `opts.apiBase` (default `import.meta.env.VITE_API_BASE`), and logs in through the dev-login flow (§3).
 - CSP (set by the web server, see `deploy/nginx.conf`): `script-src https://$host/assets/ https://$host/apps/; object-src 'none'; base-uri 'self'`.
 
 ## 10. CLI
 
 ```
-adminhub publish  --env <name> [--config adminhub.config.ts] [--skip-build] [--dir dist]
-adminhub rollback --env <name> <version>
-adminhub versions --env <name>
-adminhub push     [--file adminhub.yaml] [--server $ADMINHUB_URL]   # service key in $ADMINHUB_SERVICE_KEY
-adminhub version
+admingate publish  --env <name> [--config admingate.config.ts] [--skip-build] [--dir dist]
+admingate rollback --env <name> <version>
+admingate versions --env <name>
+admingate push     [--file admingate.yaml] [--server $ADMINGATE_URL]   # service key in $ADMINGATE_SERVICE_KEY
+admingate version
 ```
 
-- Config `adminhub.config.ts` (default export), evaluated with `bun` (fallback `node --experimental-strip-types`):
+- Config `admingate.config.ts` (default export), evaluated with `bun` (fallback `node --experimental-strip-types`):
   ```ts
   export default {
     app: { code: 'orders', name: 'Orders', pages: [...] },
@@ -285,34 +285,34 @@ adminhub version
     },
   }
   ```
-- publish: GET `<portal>/adminhub-portal.json`, abort if protocol 1 unsupported → run build → read Vite manifest → upload `outDir/*` to `<root>/<code>/<version>/` (never overwrite: abort if the target exists) → `POST /v1/apps/register` → delete pruned versions' directories → print the new entry.
+- publish: GET `<portal>/admingate-portal.json`, abort if protocol 1 unsupported → run build → read Vite manifest → upload `outDir/*` to `<root>/<code>/<version>/` (never overwrite: abort if the target exists) → `POST /v1/apps/register` → delete pruned versions' directories → print the new entry.
 - `server` and `portal` must be `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1`, `::1`, or for any host when the environment sets `insecure: true` (the CLI then prints a one-line warning). Otherwise the CLI aborts before sending credentials.
-- Credentials: `ADMINHUB_PUBLISH_KEY` (CI). Without it, prompt for username/password on the TTY (echo off via `stty`) and use a fresh access token for this run only. Nothing is written to disk.
-- `npm` distribution: `@adminhub/cli` with `bin: {adminhub}` and per-platform optional packages `@adminhub/cli-<os>-<arch>` (darwin/linux/windows × x64/arm64), esbuild-style.
+- Credentials: `ADMINGATE_PUBLISH_KEY` (CI). Without it, prompt for username/password on the TTY (echo off via `stty`) and use a fresh access token for this run only. Nothing is written to disk.
+- `npm` distribution: `admingate` with `bin: {admingate}` and per-platform optional packages `@admingate/cli-<os>-<arch>` (darwin/linux/windows × x64/arm64), esbuild-style.
 
 ## 11. Go SDK
 
 ```go
-hub := adminhub.New(adminhub.Config{
-    BaseURL:    os.Getenv("ADMINHUB_URL"),          // internal port
+hub := admingate.New(admingate.Config{
+    BaseURL:    os.Getenv("ADMINGATE_URL"),          // internal port
     AppCode:    "orders",
-    ServiceKey: os.Getenv("ADMINHUB_SERVICE_KEY"),
+    ServiceKey: os.Getenv("ADMINGATE_SERVICE_KEY"),
     // Timeout (default 2s), CacheTTL (default 10s), HTTPClient optional
 })
 mux.Handle("/admin/", hub.Middleware(adminHandler))
-adminhub.FromHeaders(next)        // behind a gateway that already called authz
-me := adminhub.FromContext(ctx)   // *adminhub.Admin{ID, Username, Name, IsSuper, Permissions []string}
-adminhub.Can(ctx, "refund:approve")
+admingate.FromHeaders(next)        // behind a gateway that already called authz
+me := admingate.FromContext(ctx)   // *admingate.Admin{ID, Username, Name, IsSuper, Permissions []string}
+admingate.Can(ctx, "refund:approve")
 hub.Introspect(ctx, token) (*Admin, error)
 ```
 
 - Middleware calls `/internal/v1/authz?app=` with `X-Original-Method`, `X-Original-URI`, the request's `Authorization`, and the service key. 200 → admin into context (from the JSON body), next. 401/403 → same status and JSON body to the client. Anything else (5xx, timeout, network) → 503 `{"error":"authz_unavailable"}`; never allow.
 - Caches only allows, keyed by sha256(token)+method+path, for CacheTTL. Server token cache (20 s) + CacheTTL must stay ≤ 30 s (the §3 revocation promise); SDKs in other languages use the same 10 s default. Bounded map (10 000 entries; cleared when full). OPTIONS passes through without a call.
-- `FromHeaders` strips nothing and trusts `X-Adminhub-*` — documented as gateway-only.
+- `FromHeaders` strips nothing and trusts `X-Admingate-*` — documented as gateway-only.
 - Must pass `conformance/` (§12).
 
 ## 12. Conformance
 
-`conformance/cases.json`: `{"groups": {"<version>": [case, ...]}}`. Cases are grouped by contract version (group `"1"` = AdminHub 1.x); a later version adds a group, existing groups never change meaning. Each SDK declares the groups it passes (Go: `confGroups` in `sdk/go/conformance_test.go`) and its runner runs exactly those, failing if a declared group is missing.
+`conformance/cases.json`: `{"groups": {"<version>": [case, ...]}}`. Cases are grouped by contract version (group `"1"` = AdminGate 1.x); a later version adds a group, existing groups never change meaning. Each SDK declares the groups it passes (Go: `confGroups` in `sdk/go/conformance_test.go`) and its runner runs exactly those, failing if a declared group is missing.
 
 A case: `{name, route:{method,path}, token, hub:{status, body} | "down" | "slow", expect:{status, error?, admin_id?, can?:{"<short>":bool}}, repeat?:{after_ms, path?, expect_hub_calls}}`. `expect.error` is the `error` field of the JSON body the client receives (`""` when absent). `repeat` sends the request again after `after_ms`, to `repeat.path` instead of `route.path` when given (the fake hub then expects that path in `X-Original-URI`), runs the same checks, then compares the hub call count. A runner per SDK starts a fake hub that answers authz with the case's `hub` response and counts calls. Covers: allow, forbidden, route_not_declared, unauthenticated (disabled account), hub down, hub slow (timeout), super admin `Can` anything, public route, cache hit within TTL, cache expiry, cache keyed by escaped path, denied results not cached, OPTIONS passthrough. Runner details: `conformance/README.md`.

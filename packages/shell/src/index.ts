@@ -5,7 +5,7 @@ export { createSession, HubError, fail, type Session, type SessionOptions } from
 export { createContext, can, navigate } from './context'
 
 const CODE = /^[a-z][a-z0-9-]{1,31}$/
-const RESERVED = new Set(['adminhub', 'api', 'apps', 'assets', 'login'])
+const RESERVED = new Set(['admingate', 'api', 'apps', 'assets', 'login'])
 
 // Every AppContext member this shell knows; the Record type makes a new member a compile error until listed here.
 const CTX_MEMBERS: Record<keyof AppContext, 1> = {
@@ -18,13 +18,13 @@ function guard(ctx: AppContext): AppContext {
     get(target, key, receiver) {
       const v = Reflect.get(target, key, receiver)
       if (v === undefined && typeof key === 'string' && Object.hasOwn(CTX_MEMBERS, key))
-        throw new Error(`adminhub: ctx.${key} is not provided by this portal (protocol ${target.protocol}); upgrade the portal`)
+        throw new Error(`admingate: ctx.${key} is not provided by this portal (protocol ${target.protocol}); upgrade the portal`)
       return v
     },
   })
 }
 
 export function defineApp(def: AppDefinition): DefinedApp {
-  if (!CODE.test(def.code) || RESERVED.has(def.code)) throw new Error(`adminhub: invalid app code "${def.code}"`)
+  if (!CODE.test(def.code) || RESERVED.has(def.code)) throw new Error(`admingate: invalid app code "${def.code}"`)
   return { ...def, protocol: PROTOCOL, mount: (el, ctx) => def.mount(el, guard(ctx)) }
 }

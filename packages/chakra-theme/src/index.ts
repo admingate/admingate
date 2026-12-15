@@ -1,8 +1,8 @@
 import { createSystem, defaultConfig, defineConfig, mergeConfigs, type SystemConfig } from '@chakra-ui/react'
 
-// The brand colour follows the portal's runtime config through the --adminhub-primary CSS variable
+// The brand colour follows the portal's runtime config through the --admingate-primary CSS variable
 // (set on document.documentElement), so every shade below changes with it at runtime.
-const PRIMARY = 'var(--adminhub-primary, #2563eb)'
+const PRIMARY = 'var(--admingate-primary, #2563eb)'
 
 // 50–400 mix the primary with white, 600–950 with black; 500 is the primary itself.
 const MIX: Record<string, string> = {
@@ -15,7 +15,7 @@ for (const [k, m] of Object.entries(MIX)) brand[k] = { value: `color-mix(in srgb
 const pair = (light: number, dark: number) => ({ value: { _light: `{colors.brand.${light}}`, _dark: `{colors.brand.${dark}}` } })
 
 /** Adds the `brand` palette (`colorPalette="brand"`) and makes it the default palette. */
-export const adminhubConfig = defineConfig({
+export const admingateConfig = defineConfig({
   globalCss: { html: { colorPalette: 'brand' } },
   theme: {
     tokens: { colors: { brand } },
@@ -45,8 +45,8 @@ export const shadowRootConfig = defineConfig({
   globalCss: { ':host': { ...defaultConfig.globalCss?.html, colorPalette: 'brand' } },
 })
 
-export function createAdminhubSystem(...overrides: SystemConfig[]) {
-  return createSystem(defaultConfig, mergeConfigs(adminhubConfig, ...overrides))
+export function createAdmingateSystem(...overrides: SystemConfig[]) {
+  return createSystem(defaultConfig, mergeConfigs(admingateConfig, ...overrides))
 }
 
-export const system = createAdminhubSystem()
+export const system = createAdmingateSystem()

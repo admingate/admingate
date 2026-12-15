@@ -64,7 +64,7 @@ func (s *Server) signAccess(adminID int64, sid string) (string, time.Time) {
 	now := time.Now()
 	exp := now.Add(s.cfg.AccessTTL)
 	head, _ := json.Marshal(map[string]string{"alg": "HS256", "typ": "JWT", "kid": k.kid})
-	body, _ := json.Marshal(claims{"adminhub", strconv.FormatInt(adminID, 10), sid, now.Unix(), exp.Unix()})
+	body, _ := json.Marshal(claims{"admingate", strconv.FormatInt(adminID, 10), sid, now.Unix(), exp.Unix()})
 	unsigned := b64url.EncodeToString(head) + "." + b64url.EncodeToString(body)
 	mac := hmac.New(sha256.New, k.secret)
 	mac.Write([]byte(unsigned))
@@ -96,7 +96,7 @@ func (s *Server) verifyAccess(tok string) (*claims, error) {
 		}
 		var c claims
 		cb, err := b64url.DecodeString(parts[1])
-		if err != nil || json.Unmarshal(cb, &c) != nil || c.Iss != "adminhub" || c.Sid == "" {
+		if err != nil || json.Unmarshal(cb, &c) != nil || c.Iss != "admingate" || c.Sid == "" {
 			return nil, errors.New("bad claims")
 		}
 		if time.Now().Unix() >= c.Exp {
@@ -152,10 +152,10 @@ func (s *Server) authenticate(ctx context.Context, tok string) (*principal, erro
 	}
 	key := string(sha256Sum(tok))
 	if p, ok := s.tokens.get(key); ok {
-		s.m.inc("adminhub_token_cache_total", "result", "hit")
+		s.m.inc("admingate_token_cache_total", "result", "hit")
 		return p, nil
 	}
-	s.m.inc("adminhub_token_cache_total", "result", "miss")
+	s.m.inc("admingate_token_cache_total", "result", "miss")
 	c, err := s.verifyAccess(tok)
 	if err != nil {
 		return nil, errUnauthenticated

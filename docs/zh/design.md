@@ -1,10 +1,10 @@
-# AdminHub 设计
+# AdminGate 设计
 
 > 本文讲方案和取舍。接口、数据格式、协议细节以 [`docs/spec.md`](../spec.md) 为准，两者不一致时以 spec 为准。
 
 ## 目标与原则
 
-AdminHub是一套开源的统一管理后台方案：一个门户地址、一个账号权限中心，多个业务后台各自开发、各自部署，最终在同一个后台里使用。
+AdminGate是一套开源的统一管理后台方案：一个门户地址、一个账号权限中心，多个业务后台各自开发、各自部署，最终在同一个后台里使用。
 
 - **一个入口**：使用者只访问一个地址，登录一次，按权限看到自己能用的系统和菜单。
 - **系统互不依赖**：每个业务后台（子应用）是独立仓库。前端只依赖壳库；后端只依赖一份声明文件和账号权限中心的 HTTP 接口。
@@ -20,20 +20,20 @@ AdminHub是一套开源的统一管理后台方案：一个门户地址、一个
 
 ## 核心概念
 
-下表中标为「开源」的是 AdminHub 提供的部件；子应用和业务后端是使用方自己的代码。
+下表中标为「开源」的是 AdminGate 提供的部件；子应用和业务后端是使用方自己的代码。
 
 | 名称 | 是什么 | 归属 |
 | --- | --- | --- |
 | 门户（portal） | 唯一的后台地址：登录页、系统切换器、菜单、动态加载子应用，以及管理员、角色、系统的管理页。用 React + Chakra UI 3 编写，这只是门户自己的实现，不影响子应用选什么框架 | 开源 |
-| 壳库（`@adminhub/shell`） | 子应用依赖的前端库，与框架无关：清单定义、登录与 token、请求封装、权限判断、本地独立运行 | 开源 |
-| 框架适配包（`@adminhub/shell-react`） | 生成 `mount` / `unmount`，提供 React 习惯的 hooks 和组件；1.0 只有 React，Vue 等按需增加，其他框架不用适配包也能接入 | 开源 |
-| 主题包（`@adminhub/chakra-theme`） | 门户的 Chakra UI 主题；用 Chakra 的子应用引入后，外观和门户保持一致 | 开源 |
-| 子应用模板（`create-adminhub`） | `bun create adminhub` 生成一个能直接运行、发布的子应用，默认是 React + Chakra UI 3 | 开源 |
-| 命令行工具（`adminhub`） | 单个 Go 二进制：子应用的发布与回滚、业务后端声明文件的推送；也通过 npm 包分发，前端项目可以 `bunx adminhub` | 开源 |
-| 账号权限中心（`adminhub-server`） | 独立的 Go 服务：登录与 token、管理员、角色、权限码、路由表、系统注册表与版本、审计，并统一判断每个管理请求 | 开源 |
+| 壳库（`@admingate/shell`） | 子应用依赖的前端库，与框架无关：清单定义、登录与 token、请求封装、权限判断、本地独立运行 | 开源 |
+| 框架适配包（`@admingate/shell-react`） | 生成 `mount` / `unmount`，提供 React 习惯的 hooks 和组件；1.0 只有 React，Vue 等按需增加，其他框架不用适配包也能接入 | 开源 |
+| 主题包（`@admingate/chakra-theme`） | 门户的 Chakra UI 主题；用 Chakra 的子应用引入后，外观和门户保持一致 | 开源 |
+| 子应用模板（`create-admingate`） | `bun create admingate` 生成一个能直接运行、发布的子应用，默认是 React + Chakra UI 3 | 开源 |
+| 命令行工具（`admingate`） | 单个 Go 二进制：子应用的发布与回滚、业务后端声明文件的推送；也通过 npm 包分发，前端项目可以 `bunx admingate` | 开源 |
+| 账号权限中心（`admingate-server`） | 独立的 Go 服务：登录与 token、管理员、角色、权限码、路由表、系统注册表与版本、审计，并统一判断每个管理请求 | 开源 |
 | 官方 SDK | 业务后端在代码里接入的薄库；1.0 只有 Go，以后各语言的 SDK 都须通过一致性测试 | 开源 |
 | 子应用（app） | 一个业务后台的前端，任意框架，独立仓库、独立发布，用系统代号 `code` 标识，如 `orders` | 使用方 |
-| 业务后端 | 各系统自己的后端；提供本系统的管理接口，仓库里有一份 `adminhub.yaml` 声明文件 | 使用方 |
+| 业务后端 | 各系统自己的后端；提供本系统的管理接口，仓库里有一份 `admingate.yaml` 声明文件 | 使用方 |
 
 本文用两个示例系统说明：订单系统 `orders` 和账务系统 `billing`。
 
@@ -54,16 +54,16 @@ AdminHub是一套开源的统一管理后台方案：一个门户地址、一个
 开源部件放在一个 monorepo 里，统一发版；子应用和业务后端在使用方自己的仓库里。
 
 ```
-adminhub/
+admingate/
 ├── server/                     账号权限中心（Go）
-├── cli/                        命令行工具 adminhub（Go，单个二进制）
+├── cli/                        命令行工具 admingate（Go，单个二进制）
 ├── sdk/go/                     Go SDK（独立 go.mod，只依赖标准库）
 ├── apps/portal/                门户（React + Chakra UI 3）
-├── packages/shell/             壳库 @adminhub/shell（与框架无关）
+├── packages/shell/             壳库 @admingate/shell（与框架无关）
 ├── packages/shell-react/       React 适配包
 ├── packages/chakra-theme/      门户的 Chakra UI 主题
-├── packages/cli/               npm 包装：安装对应平台的 adminhub 二进制
-├── packages/create-adminhub/   子应用模板：React + Chakra UI（默认）、原生 JS
+├── packages/cli/               npm 包装：安装对应平台的 admingate 二进制
+├── packages/create-admingate/   子应用模板：React + Chakra UI（默认）、原生 JS
 ├── api/openapi.yaml            账号权限中心的接口定义
 ├── schema/                     声明文件、子应用清单的格式定义
 ├── conformance/                与语言无关的 SDK 一致性测试
@@ -72,7 +72,7 @@ adminhub/
 └── docs/                       中英文文档
 ```
 
-- 前端包（shell、各适配包、create-adminhub）发布到 npm；门户打包成静态文件和镜像。壳库不依赖任何前端框架，适配包只把对应框架声明为 peer 依赖。
+- 前端包（shell、各适配包、create-admingate）发布到 npm；门户打包成静态文件和镜像。壳库不依赖任何前端框架，适配包只把对应框架声明为 peer 依赖。
 - 账号权限中心和命令行工具发布各平台二进制和镜像。命令行工具不依赖 Node，任何语言后端的 CI 都能直接用；前端项目通过 npm 包装使用同一个二进制。
 - Go SDK 用单独的 tag 发版（`sdk/go/vX.Y.Z`），业务后端只拉这个小模块，不会带进 server 的依赖。其他语言的 SDK 以后放在 `sdk/<语言>/` 下。
 
@@ -82,7 +82,7 @@ adminhub/
 
 ```ts
 // src/app.ts —— 子应用入口，门户在运行时 import 它
-import { defineApp } from '@adminhub/shell'
+import { defineApp } from '@admingate/shell'
 
 export default defineApp({
   code: 'orders',          // 系统代号：路由前缀 /orders，权限前缀 orders/
@@ -109,21 +109,21 @@ export default defineApp({
 
 ### 框架适配包
 
-适配包生成 `mount` / `unmount`，并把 `ctx` 包装成各框架习惯的写法。1.0 只提供 React 适配包；Vue 适配包 `@adminhub/shell-vue` 计划在 1.x 提供，下面的 Vue 写法是预期形态，以发布时为准：
+适配包生成 `mount` / `unmount`，并把 `ctx` 包装成各框架习惯的写法。1.0 只提供 React 适配包；Vue 适配包 `@admingate/shell-vue` 计划在 1.x 提供，下面的 Vue 写法是预期形态，以发布时为准：
 
 ```tsx
-// React：@adminhub/shell-react，提供 useShell()、usePermission()、<Can>
-import { defineApp } from '@adminhub/shell'
-import { reactMount } from '@adminhub/shell-react'
+// React：@admingate/shell-react，提供 useShell()、usePermission()、<Can>
+import { defineApp } from '@admingate/shell'
+import { reactMount } from '@admingate/shell-react'
 import App from './App'   // App 里用 react-router，basename 取 useShell().basePath
 
 export default defineApp({ code: 'orders', name: '订单系统', pages, ...reactMount(App) })
 ```
 
 ```ts
-// Vue（1.x 计划）：@adminhub/shell-vue，提供 useShell()、v-can 指令
-import { defineApp } from '@adminhub/shell'
-import { vueMount } from '@adminhub/shell-vue'
+// Vue（1.x 计划）：@admingate/shell-vue，提供 useShell()、v-can 指令
+import { defineApp } from '@admingate/shell'
+import { vueMount } from '@admingate/shell-vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 
@@ -139,13 +139,13 @@ export default defineApp({
 
 ```ts
 // src/main.ts —— 本地 bun dev 的入口
-import { runStandalone } from '@adminhub/shell/standalone'
+import { runStandalone } from '@admingate/shell/standalone'
 import app from './app'
 
 runStandalone(app)   // 启动和线上相同的外框（登录页、菜单、顶栏），只挂载本应用
 ```
 
-`runStandalone` 按需加载门户外框的构建产物，所以本地和线上看到的外框是同一份。外框运行在 Shadow DOM 里，和子应用用的框架、全局样式互不影响；壳库本身仍然没有第三方运行时依赖。门户只负责外框，内容区用什么组件库由子应用自选；用 Chakra UI 的子应用引入 `@adminhub/chakra-theme`，即可和门户保持一致。
+`runStandalone` 按需加载门户外框的构建产物，所以本地和线上看到的外框是同一份。外框运行在 Shadow DOM 里，和子应用用的框架、全局样式互不影响；壳库本身仍然没有第三方运行时依赖。门户只负责外框，内容区用什么组件库由子应用自选；用 Chakra UI 的子应用引入 `@admingate/chakra-theme`，即可和门户保持一致。
 
 清单只引用权限码，不登记权限码；权限码以业务后端为准，见「账号权限中心」。
 
@@ -158,21 +158,21 @@ runStandalone(app)   // 启动和线上相同的外框（登录页、菜单、�
 新建一个子应用只需要一条命令：
 
 ```bash
-bun create adminhub orders
+bun create admingate orders
 ```
 
-默认模板与门户使用同一套技术栈：Vite、React 19、Chakra UI 3、react-router 7。生成后直接 `bun dev` 就能跑，`bunx adminhub publish` 就能发布，里面已经包含：
+默认模板与门户使用同一套技术栈：Vite、React 19、Chakra UI 3、react-router 7。生成后直接 `bun dev` 就能跑，`bunx admingate publish` 就能发布，里面已经包含：
 
-- `src/app.ts`：`defineApp` 和 `reactMount`，清单从 `adminhub.config.ts` 的 `app` 读取。
+- `src/app.ts`：`defineApp` 和 `reactMount`，清单从 `admingate.config.ts` 的 `app` 读取。
 - `src/main.tsx`：本地入口，调用 `runStandalone`。
-- `src/theme.ts`：引入 `@adminhub/chakra-theme`；`src/App.tsx` 用它包 Chakra Provider 并设置路由，basename 取 `basePath`。
+- `src/theme.ts`：引入 `@admingate/chakra-theme`；`src/App.tsx` 用它包 Chakra Provider 并设置路由，basename 取 `basePath`。
 - 一个示例列表页：表格、分页、搜索，用 `ctx.request()` 请求数据，用 `<Can>` 控制按钮显示。
 - 一个示例表单页：带校验和提交，以及无权限时的处理。
-- `adminhub.config.ts`：清单（`code`、`name` 按命令参数填好，页面和权限）以及测试、正式环境的地址；凭据从环境变量读取。
+- `admingate.config.ts`：清单（`code`、`name` 按命令参数填好，页面和权限）以及测试、正式环境的地址；凭据从环境变量读取。
 - `.env.development`：本地开发连测试环境。
 - 构建配置：已设好 ES 模块入口和相对路径分块。
 
-另有一个原生 JS 模板（`bun create adminhub orders --template vanilla`），给不用 React 的子应用参考手写 `mount` / `unmount`。
+另有一个原生 JS 模板（`bun create admingate orders --template vanilla`），给不用 React 的子应用参考手写 `mount` / `unmount`。
 
 ## 门户
 
@@ -184,7 +184,7 @@ bun create adminhub orders
 
 | 字段 | 示例 | 说明 |
 | --- | --- | --- |
-| `code` | `orders` | 系统代号，唯一；也是路由前缀和权限前缀。`adminhub`、`api`、`apps`、`assets`、`login` 与门户的顶层路径冲突，保留不用 |
+| `code` | `orders` | 系统代号，唯一；也是路由前缀和权限前缀。`admingate`、`api`、`apps`、`assets`、`login` 与门户的顶层路径冲突，保留不用 |
 | `name` | 订单系统 | 系统切换器里的名字 |
 | `entry` | `/apps/orders/1.4.0-a1b2c3/index.js` | 当前生效版本的入口 |
 | `version` | `1.4.0-a1b2c3` | 版本号加 git 短 SHA |
@@ -222,7 +222,7 @@ bun create adminhub orders
 
 ## 账号权限中心
 
-`adminhub-server` 是独立的 Go 服务，只管账号和权限，不承载任何业务接口；签发 token 的密钥只在这里。
+`admingate-server` 是独立的 Go 服务，只管账号和权限，不承载任何业务接口；签发 token 的密钥只在这里。
 
 ### 数据模型
 
@@ -239,9 +239,9 @@ bun create adminhub orders
 
 ### 权限码
 
-- **格式**：`系统/模块:动作`，如 `orders/refund:approve`。账号权限中心自己的权限码用 `adminhub/` 前缀，如 `adminhub/roles:write`。
+- **格式**：`系统/模块:动作`，如 `orders/refund:approve`。账号权限中心自己的权限码用 `admingate/` 前缀，如 `admingate/roles:write`。
 - **代码里写短码**：子应用、声明文件、SDK 都只写 `refund:approve`，前缀按系统代号自动补上。
-- **以业务后端为准**：拦截接口的是后端，所以权限码目录和路由表写在业务后端的 `adminhub.yaml` 里，部署时推送；前端清单只引用。
+- **以业务后端为准**：拦截接口的是后端，所以权限码目录和路由表写在业务后端的 `admingate.yaml` 里，部署时推送；前端清单只引用。
 - **只能写本系统**：服务密钥只能推送本系统的权限码和路由表。
 - **未登记即拒绝**：路由表里找不到的路由一律拒绝，这条规则只在账号权限中心实现一次，所有接入方式共用。
 - **不自动删除**：声明里去掉的权限码只标记为未使用，在管理页手动下线，避免一次部署误删角色授权。
@@ -258,9 +258,9 @@ bun create adminhub orders
 | `GET /v1/auth/profile` | 门户、壳库 | 访问 token | 当前用户、角色、权限码、是否超管 |
 | `POST /v1/auth/password` | 门户 | 访问 token | 修改自己的密码，并作废自己的其他会话 |
 | `GET /v1/apps` | 门户 | 访问 token | 当前用户至少有一个权限码的系统 |
-| `/v1/admin/admins`、`/v1/admin/admins/{id}/sessions`、`/v1/admin/roles`、`/v1/admin/permissions`、`/v1/admin/apps`（含 `/{code}/versions`、`/{code}/keys`）、`/v1/admin/audit` | 门户管理页 | 访问 token + `adminhub/*` 权限 | 管理员、会话（踢下线）、角色、权限码、系统与版本、密钥、审计日志 |
-| `POST /v1/apps/register`、`POST /v1/apps/rollback` | 命令行工具 | 发布密钥，或访问 token + `adminhub/apps:publish` | 注册子应用新版本、回滚 |
-| `PUT /internal/v1/apps/{code}/manifest` | 命令行工具（`adminhub push`） | 服务密钥 | 推送声明文件：权限码目录和路由表 |
+| `/v1/admin/admins`、`/v1/admin/admins/{id}/sessions`、`/v1/admin/roles`、`/v1/admin/permissions`、`/v1/admin/apps`（含 `/{code}/versions`、`/{code}/keys`）、`/v1/admin/audit` | 门户管理页 | 访问 token + `admingate/*` 权限 | 管理员、会话（踢下线）、角色、权限码、系统与版本、密钥、审计日志 |
+| `POST /v1/apps/register`、`POST /v1/apps/rollback` | 命令行工具 | 发布密钥，或访问 token + `admingate/apps:publish` | 注册子应用新版本、回滚 |
+| `PUT /internal/v1/apps/{code}/manifest` | 命令行工具（`admingate push`） | 服务密钥 | 推送声明文件：权限码目录和路由表 |
 | `/internal/v1/authz`（任意方法） | 网关、SDK、直接接入的后端 | 服务密钥 | 按原始方法和路径判断一次请求：通过返回 200 和管理员信息头，否则 401 或 403 |
 | `POST /internal/v1/introspect` | 需要单独查管理员信息的后端 | 服务密钥 | 校验访问 token，返回管理员 ID、名称、权限码、是否超管 |
 | `GET /healthz`、`GET /readyz`、`GET /metrics` | 负载均衡、监控 | 无，仅内网端口 | 存活、就绪、Prometheus 指标 |
@@ -284,9 +284,9 @@ bun create adminhub orders
 | 官方 SDK | 几行 | 需要在代码里做细粒度判断，或前面没有网关 |
 | 直接调 HTTP 接口 | 约 50 行 | 没有官方 SDK 的语言 |
 
-### 声明文件 adminhub.yaml
+### 声明文件 admingate.yaml
 
-每个业务后端仓库放一份声明文件，写本系统的权限码目录和路由表。部署时执行 `adminhub push`，用服务密钥推送给账号权限中心。三种接入方式共用这一份。
+每个业务后端仓库放一份声明文件，写本系统的权限码目录和路由表。部署时执行 `admingate push`，用服务密钥推送给账号权限中心。三种接入方式共用这一份。
 
 ```yaml
 version: 1
@@ -315,31 +315,31 @@ routes:
 
 | 请求头 | 内容 |
 | --- | --- |
-| `X-Adminhub-Admin-Id` | 管理员 ID |
-| `X-Adminhub-Admin-Name` | 管理员名称（URL 编码） |
-| `X-Adminhub-Permissions` | 该管理员在本系统的权限码，短码，逗号分隔 |
-| `X-Adminhub-Super` | 是否超级管理员 |
+| `X-Admingate-Admin-Id` | 管理员 ID |
+| `X-Admingate-Admin-Name` | 管理员名称（URL 编码） |
+| `X-Admingate-Permissions` | 该管理员在本系统的权限码，短码，逗号分隔 |
+| `X-Admingate-Super` | 是否超级管理员 |
 
 Nginx 示例：
 
 ```nginx
 location /admin/ {
-    auth_request /_adminhub_authz;
-    auth_request_set $hub_admin $upstream_http_x_adminhub_admin_id;
-    auth_request_set $hub_perms $upstream_http_x_adminhub_permissions;
-    proxy_set_header X-Adminhub-Admin-Id    $hub_admin;   # 覆盖客户端自带的同名头
-    proxy_set_header X-Adminhub-Permissions $hub_perms;
+    auth_request /_admingate_authz;
+    auth_request_set $hub_admin $upstream_http_x_admingate_admin_id;
+    auth_request_set $hub_perms $upstream_http_x_admingate_permissions;
+    proxy_set_header X-Admingate-Admin-Id    $hub_admin;   # 覆盖客户端自带的同名头
+    proxy_set_header X-Admingate-Permissions $hub_perms;
     proxy_pass http://orders_backend;
 }
 
-location = /_adminhub_authz {
+location = /_admingate_authz {
     internal;
-    proxy_pass http://adminhub_internal/internal/v1/authz?app=orders;
+    proxy_pass http://admingate_internal/internal/v1/authz?app=orders;
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
     proxy_set_header X-Original-Method $request_method;
     proxy_set_header X-Original-URI    $request_uri;
-    proxy_set_header X-Adminhub-Service-Key $adminhub_service_key;
+    proxy_set_header X-Admingate-Service-Key $admingate_service_key;
 }
 ```
 
@@ -348,7 +348,7 @@ Traefik `forwardAuth`、Caddy `forward_auth`、Envoy `ext_authz`、ingress-nginx
 安全前提，必须满足：
 
 - 业务后端只接受来自网关的流量，不能被直接访问。
-- 网关必须用账号权限中心返回的值覆盖 `X-Adminhub-*` 请求头，不能透传客户端自带的同名头。
+- 网关必须用账号权限中心返回的值覆盖 `X-Admingate-*` 请求头，不能透传客户端自带的同名头。
 - 浏览器的 `OPTIONS` 预检请求不走鉴权，由网关或业务后端按门户域名放行跨域。
 
 ### 方式二：官方 SDK
@@ -356,20 +356,20 @@ Traefik `forwardAuth`、Caddy `forward_auth`、Envoy `ext_authz`、ingress-nginx
 SDK 很薄：中间件调用同一个 `/internal/v1/authz` 接口，按 token、方法、路径缓存 10 秒，只缓存通过的结果；路由表用声明文件，不在代码里再写一份。
 
 ```go
-hub := adminhub.New(adminhub.Config{
-	BaseURL:    os.Getenv("ADMINHUB_URL"),         // 账号权限中心的内网地址
+hub := admingate.New(admingate.Config{
+	BaseURL:    os.Getenv("ADMINGATE_URL"),         // 账号权限中心的内网地址
 	AppCode:    "orders",
-	ServiceKey: os.Getenv("ADMINHUB_SERVICE_KEY"),
+	ServiceKey: os.Getenv("ADMINGATE_SERVICE_KEY"),
 })
-mux.Handle("/admin/", hub.Middleware(adminHandler)) // 按 adminhub.yaml 的路由表判断
+mux.Handle("/admin/", hub.Middleware(adminHandler)) // 按 admingate.yaml 的路由表判断
 
 // handler 里
-me := adminhub.FromContext(ctx)              // 管理员 ID、名称、权限码、是否超管
-if !adminhub.Can(ctx, "refund:approve") { /* 细粒度判断 */ }
+me := admingate.FromContext(ctx)              // 管理员 ID、名称、权限码、是否超管
+if !admingate.Can(ctx, "refund:approve") { /* 细粒度判断 */ }
 ```
 
 - 账号权限中心超时、不可用或返回错误时一律拒绝，不放行。
-- 前面已经有网关转发鉴权时，改用 `adminhub.FromHeaders` 中间件，只解析请求头，不重复校验。
+- 前面已经有网关转发鉴权时，改用 `admingate.FromHeaders` 中间件，只解析请求头，不重复校验。
 - 第一版官方 SDK 只有 Go；Node/TS、Java、Python 按需求增加。
 
 ### 一致性测试
@@ -378,7 +378,7 @@ if !adminhub.Can(ctx, "refund:approve") { /* 细粒度判断 */ }
 
 ### 方式三：直接调 HTTP 接口
 
-1. 部署时用 `adminhub push` 推送声明文件，这一步与语言无关。
+1. 部署时用 `admingate push` 推送声明文件，这一步与语言无关。
 2. 每个管理接口请求，把原始方法、路径和 `Authorization` 发给 `/internal/v1/authz?app=<code>`，带上服务密钥。
 3. 返回 200 才放行，并从返回头读取管理员信息；其他情况一律拒绝，包括超时和网络错误。结果可以缓存，只缓存 200，时间不超过 10 秒（账号权限中心本身缓存 20 秒，合计仍在 30 秒内）。
 
@@ -426,11 +426,11 @@ if !adminhub.Can(ctx, "refund:approve") { /* 细粒度判断 */ }
 
 | 风险 | 对策 |
 | --- | --- |
-| 恶意或有漏洞的子应用读走 token、调用别的系统 | 子应用的上线等同改门户代码：发布要用本系统的发布密钥或 `adminhub/apps:publish` 权限，每次发布记审计并在门户显示发布人。门户的 CSP 只允许加载本域名 `/apps/` 下的脚本。第一版不做 JS 沙箱，文档首页写明这一点 |
+| 恶意或有漏洞的子应用读走 token、调用别的系统 | 子应用的上线等同改门户代码：发布要用本系统的发布密钥或 `admingate/apps:publish` 权限，每次发布记审计并在门户显示发布人。门户的 CSP 只允许加载本域名 `/apps/` 下的脚本。第一版不做 JS 沙箱，文档首页写明这一点 |
 | 静态文件被篡改 | `/apps/` 的存储只有发布通道能写，Web 服务器只读；每次发布是新目录，不覆盖旧文件 |
 | 访问 token 被盗 | 只放内存、15 分钟过期；续期凭证是 httpOnly cookie，页面脚本读不到；被盗用的续期凭证会因轮换检测作废整条会话 |
 | 续期接口被跨站请求利用 | cookie 用 SameSite=Strict，续期和退出接口同时校验 `Origin` 必须是门户域名 |
-| 伪造 `X-Adminhub-*` 请求头 | 网关必须覆盖这些头，业务后端只接受网关流量，见「方式一：网关转发鉴权」 |
+| 伪造 `X-Admingate-*` 请求头 | 网关必须覆盖这些头，业务后端只接受网关流量，见「方式一：网关转发鉴权」 |
 | 服务密钥泄露 | 一把密钥只能查询本系统的鉴权结果、推送本系统的声明文件，拿不到其他系统的权限码。支持多把同时有效，轮换不停机；库里只存哈希 |
 | 一个系统越权访问另一个系统 | `authz` 的 `app` 参数必须和服务密钥所属系统一致；返回的权限码只包含本系统的 |
 | 业务后端漏写声明，接口裸奔 | 未登记的路由一律拒绝，不存在默认放行 |
@@ -440,22 +440,22 @@ if !adminhub.Can(ctx, "refund:approve") { /* 细粒度判断 */ }
 
 ## 发布与回滚
 
-子应用发布只有一条命令，由命令行工具 `adminhub` 提供；前端项目通过 npm 包装直接用 `bunx adminhub`，各项目不自己写部署脚本。
+子应用发布只有一条命令，由命令行工具 `admingate` 提供；前端项目通过 npm 包装直接用 `bunx admingate`，各项目不自己写部署脚本。
 
 ```bash
-bunx adminhub publish --env staging
+bunx admingate publish --env staging
 ```
 
 这条命令依次完成：
 
-1. **检查**：读取门户的 `/adminhub-portal.json`，门户不支持本应用的接入协议版本就停止发布。
+1. **检查**：读取门户的 `/admingate-portal.json`，门户不支持本应用的接入协议版本就停止发布。
 2. **打包**：执行项目的构建命令（默认 `bun run build`），生成入口 `index.js` 和分块文件。
 3. **上传**：上传到 `<根目录>/<code>/<version>/`，每次发布是新目录，不覆盖旧文件。上传方式可插拔：第一版支持 SSH 目录、S3 兼容存储和本机目录（体验环境、CI 用）。
 4. **注册**：调用 `POST /v1/apps/register`，提交 `code`、`name`、`entry`、`version`、`protocol`、`api_base` 和页面清单。门户随即切换到新版本，用户刷新即生效。
 
-业务后端部署时用同一个工具执行 `adminhub push`，推送声明文件，见「业务后端接入」。
+业务后端部署时用同一个工具执行 `admingate push`，推送声明文件，见「业务后端接入」。
 
-各环境的差异写在子应用仓库的 `adminhub.config.ts` 里：
+各环境的差异写在子应用仓库的 `admingate.config.ts` 里：
 
 ```ts
 export default {
@@ -478,11 +478,11 @@ export default {
 ### 版本与回滚
 
 - 每次注册都记一条版本历史，存储里默认保留最近 10 个版本的文件。
-- 回滚不重新打包：在门户管理页选历史版本，或执行 `bunx adminhub rollback --env production <version>`，把 `entry` 指回旧地址。
+- 回滚不重新打包：在门户管理页选历史版本，或执行 `bunx admingate rollback --env production <version>`，把 `entry` 指回旧地址。
 
 ### 发布鉴权
 
-CI 里用本系统的发布密钥（在门户的系统管理页生成，只能发布这一个系统）；人工发布和回滚用自己的账号，需要 `adminhub/apps:publish` 权限。命令行工具从环境变量读取凭据，不写进仓库。
+CI 里用本系统的发布密钥（在门户的系统管理页生成，只能发布这一个系统）；人工发布和回滚用自己的账号，需要 `admingate/apps:publish` 权限。命令行工具从环境变量读取凭据，不写进仓库。
 
 ## 部署形态
 
@@ -491,29 +491,29 @@ CI 里用本系统的发布密钥（在门户的系统管理页生成，只能�
 | 路径 | 指向 |
 | --- | --- |
 | `/` | 门户静态文件 |
-| `/api/` | `adminhub-server` 的公网端口 |
+| `/api/` | `admingate-server` 的公网端口 |
 | `/apps/` | 子应用静态文件的存储（目录或对象存储） |
 
 同域部署时，门户、子应用、账号权限中心之间不涉及跨域，续期 cookie 只发给本域名的 `/api/v1/auth/`，一次登录全部系统可用。只有业务后端在各自的域名上，由它们放行门户域名的跨域请求；访问 token 走请求头，不依赖 cookie。
 
 ### 快速体验
 
-`docker compose up` 启动 PostgreSQL、`adminhub-server` 和门户（同一个 nginx 还托管 `/apps/` 下的子应用文件）；示例 Go 业务后端用 `--profile example` 按需启动。超级管理员由 `adminhub-server init-admin` 命令创建，密码只在命令输出里显示一次。
+`docker compose up` 启动 PostgreSQL、`admingate-server` 和门户（同一个 nginx 还托管 `/apps/` 下的子应用文件）；示例 Go 业务后端用 `--profile example` 按需启动。超级管理员由 `admingate-server init-admin` 命令创建，密码只在命令输出里显示一次。
 
-README 的快速上手据此分几步：在门户里创建 `orders`、`billing` 两个系统并生成密钥，用 `adminhub push` 推送声明文件，用 `adminhub publish --env local` 发布两个示例子应用，再启动示例后端。之后可以用模板新建自己的子应用，加一个指向体验环境的 `local` 环境，发布到同一个门户。
+README 的快速上手据此分几步：在门户里创建 `orders`、`billing` 两个系统并生成密钥，用 `admingate push` 推送声明文件，用 `admingate publish --env local` 发布两个示例子应用，再启动示例后端。之后可以用模板新建自己的子应用，加一个指向体验环境的 `local` 环境，发布到同一个门户。
 
 ### 生产部署
 
-- `adminhub-server` 是单个二进制或镜像，配置全部走环境变量：数据库地址、JWT 密钥、token 有效期、公网和内网两个监听地址。
+- `admingate-server` 是单个二进制或镜像，配置全部走环境变量：数据库地址、JWT 密钥、token 有效期、公网和内网两个监听地址。
 - 启动时自动执行数据库迁移；版本升级只做向前兼容的迁移。
 - 门户是静态文件，可以放任意 Web 服务器或对象存储；门户配置在启动时读取，改配置不用重新打包。
-- 业务后端通过内网地址访问 `adminhub-server` 的内部接口。
+- 业务后端通过内网地址访问 `admingate-server` 的内部接口。
 
 ### 可用性与运维
 
 账号权限中心在每个管理请求的路径上，它的可用性就是整个后台的可用性。
 
-- **多实例**：`adminhub-server` 不在本机保存状态，生产至少部署两个实例。会话和数据在 PostgreSQL；token 校验结果在各实例内存里缓存 20 秒，加上 SDK 最多 10 秒的放行缓存，撤销最晚 30 秒生效，不依赖 Redis。
+- **多实例**：`admingate-server` 不在本机保存状态，生产至少部署两个实例。会话和数据在 PostgreSQL；token 校验结果在各实例内存里缓存 20 秒，加上 SDK 最多 10 秒的放行缓存，撤销最晚 30 秒生效，不依赖 Redis。
 - **签名密钥轮换**：支持多把签名密钥同时存在，按 `kid` 区分。新 token 用新密钥签，旧密钥保留到旧 token 全部过期后删除。
 - **数据库升级**：迁移只做向前兼容的变更，滚动升级期间新旧实例可以同时运行。
 
@@ -539,12 +539,12 @@ README 的快速上手据此分几步：在门户里创建 `orders`、`billing` 
 
 | 对象 | 约定 |
 | --- | --- |
-| 子应用接入协议 | 清单里的 `protocol` 由壳库自动写入。门户构建时生成 `/adminhub-portal.json`，写明支持哪些协议版本；`adminhub publish` 先读这个文件，不支持就拒绝发布，避免发布后白屏 |
+| 子应用接入协议 | 清单里的 `protocol` 由壳库自动写入。门户构建时生成 `/admingate-portal.json`，写明支持哪些协议版本；`admingate publish` 先读这个文件，不支持就拒绝发布，避免发布后白屏 |
 | 门户与壳库升级 | 子应用自带框架，门户和壳库升级不要求子应用重新发布；门户至少同时支持当前和上一个协议版本 |
 | 子应用清单与 `ctx` | 字段只增不改；门户遇到不认识的字段直接忽略，子应用用到门户还没提供的 `ctx` 能力时由壳库给出明确报错 |
 | 账号权限中心接口 | `/v1` 只增加字段、接口和错误码，不改含义、不删除，客户端对不认识的错误码按通用错误处理；破坏性改动走 `/v2`，旧版本至少保留一个大版本周期 |
 | 声明文件 | 顶层带 `version: 1`；账号权限中心同时接受当前和上一个格式版本 |
-| 网关请求头 | `X-Adminhub-*` 在 1.0 冻结；之后只增加新头，不改、不删已有的头 |
+| 网关请求头 | `X-Admingate-*` 在 1.0 冻结；之后只增加新头，不改、不删已有的头 |
 | 各语言 SDK | 写明支持的账号权限中心最低版本；一致性测试按版本分组，SDK 声明通过哪一组 |
 
 ## 开源规范

@@ -17,7 +17,7 @@ var (
 	shortCodeRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$`)
 	versionRe   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 	assetRe     = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-	reserved    = map[string]bool{"adminhub": true, "api": true, "apps": true, "assets": true, "login": true}
+	reserved    = map[string]bool{"admingate": true, "api": true, "apps": true, "assets": true, "login": true}
 )
 
 func validAppCode(code string) bool { return appCodeRe.MatchString(code) && !reserved[code] }
@@ -162,7 +162,7 @@ type appVersion struct {
 // handleVersions accepts a JWT with apps:read or the app's own publish key (CLI in CI).
 func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
-	if _, _, ok := s.publisher(w, r, code, "adminhub/apps:read"); !ok || !s.appExists(w, r, code) {
+	if _, _, ok := s.publisher(w, r, code, "admingate/apps:read"); !ok || !s.appExists(w, r, code) {
 		return
 	}
 	list[appVersion](s, w, r, `select version, name, entry, styles, protocol, api_base, pages, published_by, created_at,
@@ -184,10 +184,10 @@ func (s *Server) appExists(w http.ResponseWriter, r *http.Request, code string) 
 
 // ---- publishing: register / rollback ----
 
-// publisher authenticates a call that accepts a publish key: an ahp_ key of the app, or a JWT with perm.
+// publisher authenticates a call that accepts a publish key: an agp_ key of the app, or a JWT with perm.
 func (s *Server) publisher(w http.ResponseWriter, r *http.Request, code, perm string) (a actor, isKey, ok bool) {
 	tok := bearer(r)
-	if strings.HasPrefix(tok, "ahp_") {
+	if strings.HasPrefix(tok, "agp_") {
 		var id int64
 		var app, name string
 		err := s.db.QueryRow(r.Context(), `update app_keys set last_used_at = now()
@@ -278,7 +278,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, code, msg)
 		return
 	}
-	who, isKey, ok := s.publisher(w, r, req.Code, "adminhub/apps:publish")
+	who, isKey, ok := s.publisher(w, r, req.Code, "admingate/apps:publish")
 	if !ok {
 		return
 	}
@@ -326,7 +326,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.m.inc("adminhub_publish_total", "app", req.Code, "action", "publish")
+	s.m.inc("admingate_publish_total", "app", req.Code, "action", "publish")
 	writeJSON(w, 200, map[string]any{"app": out, "pruned": pruned})
 }
 
@@ -335,7 +335,7 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	who, _, ok := s.publisher(w, r, req.Code, "adminhub/apps:publish")
+	who, _, ok := s.publisher(w, r, req.Code, "admingate/apps:publish")
 	if !ok {
 		return
 	}
@@ -366,7 +366,7 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.m.inc("adminhub_publish_total", "app", req.Code, "action", "rollback")
+	s.m.inc("admingate_publish_total", "app", req.Code, "action", "rollback")
 	writeJSON(w, 200, out)
 }
 
@@ -397,7 +397,7 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request, p *prin
 	if !decode(w, r, &req) {
 		return
 	}
-	prefix := map[string]string{"service": "ahs_", "publish": "ahp_"}[req.Kind]
+	prefix := map[string]string{"service": "ags_", "publish": "agp_"}[req.Kind]
 	if prefix == "" || strings.TrimSpace(req.Name) == "" {
 		badRequest(w, `kind must be "service" or "publish" and name is required`)
 		return

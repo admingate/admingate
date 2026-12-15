@@ -1,5 +1,5 @@
 import { Alert, Box, Button, Center, Field, Image, Input, Stack, Text } from '@chakra-ui/react'
-import { HubError, type PortalConfig } from '@adminhub/shell'
+import { HubError, type PortalConfig } from '@admingate/shell'
 import { useState, type FormEvent } from 'react'
 import { errorText } from './hub'
 import type { T } from './i18n'
@@ -34,7 +34,7 @@ export function Login({ config, t, onLogin }: { config: PortalConfig; t: T; onLo
           <Stack gap="3" align="center" mb="2">
             {config.logo && <Image src={config.logo} alt="" boxSize="10" />}
             <Text textStyle="xl" fontWeight="semibold">
-              {config.title ?? 'AdminHub'}
+              {config.title ?? 'AdminGate'}
             </Text>
             <Text textStyle="sm" color="fg.muted">
               {t('login.subtitle')}

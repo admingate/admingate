@@ -1,10 +1,10 @@
-# AdminHub Design
+# AdminGate Design
 
 > This document explains the approach and its trade-offs. Interfaces, data formats and protocol details are defined by [`docs/spec.md`](../spec.md); where the two disagree, the spec wins.
 
 ## Goals and principles
 
-AdminHub is an open-source solution for a unified admin back office: one portal address and one account and permission center, with many business admin apps developed and deployed independently and used together in the same back office.
+AdminGate is an open-source solution for a unified admin back office: one portal address and one account and permission center, with many business admin apps developed and deployed independently and used together in the same back office.
 
 - **One entry point**: users visit one address, log in once, and see the systems and menus their permissions allow.
 - **No coupling between systems**: each business admin app (sub-app) is its own repository. Its frontend depends only on the shell library; its backend depends only on a declaration file and the HTTP API of the account and permission center.
@@ -20,20 +20,20 @@ Not in 1.0: a runtime JS sandbox, several sub-apps running on one page at the sa
 
 ## Core concepts
 
-Items marked "open source" in the table are parts provided by AdminHub; sub-apps and business backends are the adopter's own code.
+Items marked "open source" in the table are parts provided by AdminGate; sub-apps and business backends are the adopter's own code.
 
 | Name | What it is | Owner |
 | --- | --- | --- |
 | Portal | The single back-office address: login page, app switcher, menus, dynamic sub-app loading, plus admin pages for admins, roles and systems. Written in React + Chakra UI 3; that is only the portal's own implementation and does not constrain the framework a sub-app chooses | Open source |
-| Shell library (`@adminhub/shell`) | Framework-agnostic frontend library that sub-apps depend on: manifest definition, login and tokens, request wrapper, permission checks, standalone local run | Open source |
-| Framework adapter (`@adminhub/shell-react`) | Generates `mount` / `unmount` and provides React-style hooks and components; 1.0 has React only, Vue and others are added on demand, and other frameworks can integrate without an adapter | Open source |
-| Theme package (`@adminhub/chakra-theme`) | The portal's Chakra UI theme; sub-apps using Chakra import it to match the portal's look | Open source |
-| Sub-app template (`create-adminhub`) | `bun create adminhub` generates a sub-app that runs and publishes out of the box, React + Chakra UI 3 by default | Open source |
-| CLI (`adminhub`) | A single Go binary: publishing and rolling back sub-apps, pushing business backends' declaration files; also distributed as an npm package so frontend projects can run `bunx adminhub` | Open source |
-| Account and permission center (`adminhub-server`) | A standalone Go service: login and tokens, admins, roles, permission codes, route tables, the system registry and versions, auditing, and the single decision point for every admin request | Open source |
+| Shell library (`@admingate/shell`) | Framework-agnostic frontend library that sub-apps depend on: manifest definition, login and tokens, request wrapper, permission checks, standalone local run | Open source |
+| Framework adapter (`@admingate/shell-react`) | Generates `mount` / `unmount` and provides React-style hooks and components; 1.0 has React only, Vue and others are added on demand, and other frameworks can integrate without an adapter | Open source |
+| Theme package (`@admingate/chakra-theme`) | The portal's Chakra UI theme; sub-apps using Chakra import it to match the portal's look | Open source |
+| Sub-app template (`create-admingate`) | `bun create admingate` generates a sub-app that runs and publishes out of the box, React + Chakra UI 3 by default | Open source |
+| CLI (`admingate`) | A single Go binary: publishing and rolling back sub-apps, pushing business backends' declaration files; also distributed as an npm package so frontend projects can run `bunx admingate` | Open source |
+| Account and permission center (`admingate-server`) | A standalone Go service: login and tokens, admins, roles, permission codes, route tables, the system registry and versions, auditing, and the single decision point for every admin request | Open source |
 | Official SDK | Thin library a business backend integrates in code; 1.0 has Go only, and every future language SDK must pass the conformance tests | Open source |
 | Sub-app (app) | The frontend of one business admin, any framework, own repository, own releases, identified by a system code `code`, e.g. `orders` | Adopter |
-| Business backend | Each system's own backend; serves that system's admin API and has an `adminhub.yaml` declaration file in its repository | Adopter |
+| Business backend | Each system's own backend; serves that system's admin API and has an `admingate.yaml` declaration file in its repository | Adopter |
 
 This document uses two example systems: the order system `orders` and the billing system `billing`.
 
@@ -54,16 +54,16 @@ The browser talks to only two kinds of address: the single domain the portal liv
 The open-source parts live in one monorepo and are released together; sub-apps and business backends live in the adopter's own repositories.
 
 ```
-adminhub/
+admingate/
 ├── server/                     Account and permission center (Go)
-├── cli/                        CLI adminhub (Go, single binary)
+├── cli/                        CLI admingate (Go, single binary)
 ├── sdk/go/                     Go SDK (own go.mod, stdlib only)
 ├── apps/portal/                Portal (React + Chakra UI 3)
-├── packages/shell/             Shell library @adminhub/shell (framework-agnostic)
+├── packages/shell/             Shell library @admingate/shell (framework-agnostic)
 ├── packages/shell-react/       React adapter
 ├── packages/chakra-theme/      The portal's Chakra UI theme
-├── packages/cli/               npm wrapper: installs the adminhub binary for the platform
-├── packages/create-adminhub/   Sub-app templates: React + Chakra UI (default), plain JS
+├── packages/cli/               npm wrapper: installs the admingate binary for the platform
+├── packages/create-admingate/   Sub-app templates: React + Chakra UI (default), plain JS
 ├── api/openapi.yaml            API definition of the account and permission center
 ├── schema/                     Formats of the declaration file and the sub-app manifest
 ├── conformance/                Language-neutral SDK conformance tests
@@ -72,7 +72,7 @@ adminhub/
 └── docs/                       Documentation in Chinese and English
 ```
 
-- Frontend packages (shell, adapters, create-adminhub) are published to npm; the portal is packaged as static files and an image. The shell library depends on no frontend framework; adapters declare their framework only as a peer dependency.
+- Frontend packages (shell, adapters, create-admingate) are published to npm; the portal is packaged as static files and an image. The shell library depends on no frontend framework; adapters declare their framework only as a peer dependency.
 - The account and permission center and the CLI ship binaries for each platform and images. The CLI does not depend on Node, so CI for a backend in any language can use it directly; frontend projects use the same binary through the npm wrapper.
 - The Go SDK is released with its own tag (`sdk/go/vX.Y.Z`); business backends pull only this small module and none of the server's dependencies. SDKs for other languages will live under `sdk/<language>/`.
 
@@ -82,7 +82,7 @@ A sub-app can use any frontend framework: React, Vue, Svelte, Angular, Solid or 
 
 ```ts
 // src/app.ts — the sub-app entry, imported by the portal at runtime
-import { defineApp } from '@adminhub/shell'
+import { defineApp } from '@admingate/shell'
 
 export default defineApp({
   code: 'orders',          // system code: route prefix /orders, permission prefix orders/
@@ -109,21 +109,21 @@ When the portal calls `mount` it passes `ctx`; everything a page needs comes fro
 
 ### Framework adapters
 
-An adapter generates `mount` / `unmount` and wraps `ctx` in the idioms of its framework. 1.0 ships the React adapter only; a Vue adapter `@adminhub/shell-vue` is planned for 1.x, and the Vue code below shows the intended shape, subject to change at release:
+An adapter generates `mount` / `unmount` and wraps `ctx` in the idioms of its framework. 1.0 ships the React adapter only; a Vue adapter `@admingate/shell-vue` is planned for 1.x, and the Vue code below shows the intended shape, subject to change at release:
 
 ```tsx
-// React: @adminhub/shell-react, provides useShell(), usePermission(), <Can>
-import { defineApp } from '@adminhub/shell'
-import { reactMount } from '@adminhub/shell-react'
+// React: @admingate/shell-react, provides useShell(), usePermission(), <Can>
+import { defineApp } from '@admingate/shell'
+import { reactMount } from '@admingate/shell-react'
 import App from './App'   // App uses react-router with basename = useShell().basePath
 
 export default defineApp({ code: 'orders', name: 'Orders', pages, ...reactMount(App) })
 ```
 
 ```ts
-// Vue (planned for 1.x): @adminhub/shell-vue, provides useShell() and a v-can directive
-import { defineApp } from '@adminhub/shell'
-import { vueMount } from '@adminhub/shell-vue'
+// Vue (planned for 1.x): @admingate/shell-vue, provides useShell() and a v-can directive
+import { defineApp } from '@admingate/shell'
+import { vueMount } from '@admingate/shell-vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 
@@ -139,13 +139,13 @@ Frameworks without an adapter (in 1.0, every framework except React) write `moun
 
 ```ts
 // src/main.ts — entry for local bun dev
-import { runStandalone } from '@adminhub/shell/standalone'
+import { runStandalone } from '@admingate/shell/standalone'
 import app from './app'
 
 runStandalone(app)   // starts the same frame as production (login page, menu, top bar) and mounts only this app
 ```
 
-`runStandalone` loads the build output of the portal frame on demand, so the frame you see locally is the same one as in production. The frame runs inside a Shadow DOM and does not interfere with the sub-app's framework or global styles; the shell library itself still has no third-party runtime dependency. The portal owns only the frame; the sub-app picks its own component library for the content area. Sub-apps using Chakra UI import `@adminhub/chakra-theme` to match the portal.
+`runStandalone` loads the build output of the portal frame on demand, so the frame you see locally is the same one as in production. The frame runs inside a Shadow DOM and does not interfere with the sub-app's framework or global styles; the shell library itself still has no third-party runtime dependency. The portal owns only the frame; the sub-app picks its own component library for the content area. Sub-apps using Chakra UI import `@admingate/chakra-theme` to match the portal.
 
 The manifest only references permission codes, it does not register them; the backend is the source of truth for permission codes, see "Account and permission center".
 
@@ -158,21 +158,21 @@ There are only two build requirements: produce one ES module entry, and load chu
 Creating a sub-app takes one command:
 
 ```bash
-bun create adminhub orders
+bun create admingate orders
 ```
 
-The default template uses the same stack as the portal: Vite, React 19, Chakra UI 3, react-router 7. Right after generation `bun dev` runs it and `bunx adminhub publish` publishes it. It already contains:
+The default template uses the same stack as the portal: Vite, React 19, Chakra UI 3, react-router 7. Right after generation `bun dev` runs it and `bunx admingate publish` publishes it. It already contains:
 
-- `src/app.ts`: `defineApp` and `reactMount`; the manifest is read from `app` in `adminhub.config.ts`.
+- `src/app.ts`: `defineApp` and `reactMount`; the manifest is read from `app` in `admingate.config.ts`.
 - `src/main.tsx`: local entry, calls `runStandalone`.
-- `src/theme.ts`: imports `@adminhub/chakra-theme`; `src/App.tsx` wraps the app in a Chakra Provider with it and sets up the router, with basename taken from `basePath`.
+- `src/theme.ts`: imports `@admingate/chakra-theme`; `src/App.tsx` wraps the app in a Chakra Provider with it and sets up the router, with basename taken from `basePath`.
 - An example list page: table, pagination, search; fetches data with `ctx.request()` and shows buttons with `<Can>`.
 - An example form page: validation and submit, plus handling of missing permissions.
-- `adminhub.config.ts`: the manifest (`code` and `name` filled from the command arguments, pages and permissions) and the staging and production addresses; credentials are read from environment variables.
+- `admingate.config.ts`: the manifest (`code` and `name` filled from the command arguments, pages and permissions) and the staging and production addresses; credentials are read from environment variables.
 - `.env.development`: local development against staging.
 - Build configuration: ES module entry and relative-path chunks already set up.
 
-There is also a plain JS template (`bun create adminhub orders --template vanilla`) as a reference for sub-apps that don't use React and write `mount` / `unmount` by hand.
+There is also a plain JS template (`bun create admingate orders --template vanilla`) as a reference for sub-apps that don't use React and write `mount` / `unmount` by hand.
 
 ## Portal
 
@@ -184,7 +184,7 @@ Each sub-app has one row in the registry, written automatically by the publish t
 
 | Field | Example | Meaning |
 | --- | --- | --- |
-| `code` | `orders` | System code, unique; also the route prefix and permission prefix. `adminhub`, `api`, `apps`, `assets` and `login` collide with the portal's top-level paths and are reserved |
+| `code` | `orders` | System code, unique; also the route prefix and permission prefix. `admingate`, `api`, `apps`, `assets` and `login` collide with the portal's top-level paths and are reserved |
 | `name` | Orders | Name in the app switcher |
 | `entry` | `/apps/orders/1.4.0-a1b2c3/index.js` | Entry of the active version |
 | `version` | `1.4.0-a1b2c3` | Version plus git short SHA |
@@ -222,7 +222,7 @@ Portal name, logo, primary color (CSS variables), default language and the addre
 
 ## Account and permission center
 
-`adminhub-server` is a standalone Go service. It manages only accounts and permissions and hosts no business API; the token signing keys exist only here.
+`admingate-server` is a standalone Go service. It manages only accounts and permissions and hosts no business API; the token signing keys exist only here.
 
 ### Data model
 
@@ -239,9 +239,9 @@ Storage: the first version supports PostgreSQL only, with tables in a configurab
 
 ### Permission codes
 
-- **Format**: `system/module:action`, e.g. `orders/refund:approve`. The account and permission center's own codes use the `adminhub/` prefix, e.g. `adminhub/roles:write`.
+- **Format**: `system/module:action`, e.g. `orders/refund:approve`. The account and permission center's own codes use the `admingate/` prefix, e.g. `admingate/roles:write`.
 - **Short codes in code**: sub-apps, declaration files and SDKs write only `refund:approve`; the prefix is added from the system code.
-- **The backend is the source of truth**: the backend is what blocks API calls, so the permission catalogue and the route table are written in the backend's `adminhub.yaml` and pushed on deploy; the frontend manifest only references them.
+- **The backend is the source of truth**: the backend is what blocks API calls, so the permission catalogue and the route table are written in the backend's `admingate.yaml` and pushed on deploy; the frontend manifest only references them.
 - **Own system only**: a service key can push only its own system's permission codes and route table.
 - **Undeclared means denied**: a route not found in the route table is always rejected. This rule is implemented once, in the account and permission center, and shared by all integration modes.
 - **Never deleted automatically**: permission codes removed from a declaration are only marked unused and taken offline manually in the admin pages, so one deploy cannot wipe out role grants by mistake.
@@ -258,9 +258,9 @@ Storage: the first version supports PostgreSQL only, with tables in a configurab
 | `GET /v1/auth/profile` | Portal, shell | Access token | Current user, roles, permission codes, super admin flag |
 | `POST /v1/auth/password` | Portal | Access token | Changes one's own password and revokes one's other sessions |
 | `GET /v1/apps` | Portal | Access token | Systems in which the current user has at least one permission code |
-| `/v1/admin/admins`, `/v1/admin/admins/{id}/sessions`, `/v1/admin/roles`, `/v1/admin/permissions`, `/v1/admin/apps` (including `/{code}/versions`, `/{code}/keys`), `/v1/admin/audit` | Portal admin pages | Access token + `adminhub/*` permissions | Admins, sessions (kick), roles, permission codes, systems and versions, keys, audit log |
-| `POST /v1/apps/register`, `POST /v1/apps/rollback` | CLI | Publish key, or access token + `adminhub/apps:publish` | Register a new sub-app version, roll back |
-| `PUT /internal/v1/apps/{code}/manifest` | CLI (`adminhub push`) | Service key | Push the declaration file: permission catalogue and route table |
+| `/v1/admin/admins`, `/v1/admin/admins/{id}/sessions`, `/v1/admin/roles`, `/v1/admin/permissions`, `/v1/admin/apps` (including `/{code}/versions`, `/{code}/keys`), `/v1/admin/audit` | Portal admin pages | Access token + `admingate/*` permissions | Admins, sessions (kick), roles, permission codes, systems and versions, keys, audit log |
+| `POST /v1/apps/register`, `POST /v1/apps/rollback` | CLI | Publish key, or access token + `admingate/apps:publish` | Register a new sub-app version, roll back |
+| `PUT /internal/v1/apps/{code}/manifest` | CLI (`admingate push`) | Service key | Push the declaration file: permission catalogue and route table |
 | `/internal/v1/authz` (any method) | Gateways, SDKs, directly integrated backends | Service key | Decides one request by its original method and path: 200 with admin headers if allowed, otherwise 401 or 403 |
 | `POST /internal/v1/introspect` | Backends that need to look up the admin separately | Service key | Validates an access token and returns admin ID, name, permission codes, super admin flag |
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | Load balancers, monitoring | None, internal port only | Liveness, readiness, Prometheus metrics |
@@ -284,9 +284,9 @@ A business backend in any language can integrate in one of three ways. All three
 | Official SDK | A few lines | Fine-grained checks in code, or no gateway in front |
 | Direct HTTP API call | About 50 lines | Languages without an official SDK |
 
-### Declaration file adminhub.yaml
+### Declaration file admingate.yaml
 
-Each backend repository has one declaration file with that system's permission catalogue and route table. On deploy, `adminhub push` sends it to the account and permission center with the service key. All three integration modes share this one file.
+Each backend repository has one declaration file with that system's permission catalogue and route table. On deploy, `admingate push` sends it to the account and permission center with the service key. All three integration modes share this one file.
 
 ```yaml
 version: 1
@@ -315,31 +315,31 @@ The business backend reads the admin from the request headers:
 
 | Header | Content |
 | --- | --- |
-| `X-Adminhub-Admin-Id` | Admin ID |
-| `X-Adminhub-Admin-Name` | Admin name (URL-encoded) |
-| `X-Adminhub-Permissions` | The admin's permission codes in this system, short codes, comma-separated |
-| `X-Adminhub-Super` | Whether the admin is a super admin |
+| `X-Admingate-Admin-Id` | Admin ID |
+| `X-Admingate-Admin-Name` | Admin name (URL-encoded) |
+| `X-Admingate-Permissions` | The admin's permission codes in this system, short codes, comma-separated |
+| `X-Admingate-Super` | Whether the admin is a super admin |
 
 Nginx example:
 
 ```nginx
 location /admin/ {
-    auth_request /_adminhub_authz;
-    auth_request_set $hub_admin $upstream_http_x_adminhub_admin_id;
-    auth_request_set $hub_perms $upstream_http_x_adminhub_permissions;
-    proxy_set_header X-Adminhub-Admin-Id    $hub_admin;   # overwrites any header of the same name sent by the client
-    proxy_set_header X-Adminhub-Permissions $hub_perms;
+    auth_request /_admingate_authz;
+    auth_request_set $hub_admin $upstream_http_x_admingate_admin_id;
+    auth_request_set $hub_perms $upstream_http_x_admingate_permissions;
+    proxy_set_header X-Admingate-Admin-Id    $hub_admin;   # overwrites any header of the same name sent by the client
+    proxy_set_header X-Admingate-Permissions $hub_perms;
     proxy_pass http://orders_backend;
 }
 
-location = /_adminhub_authz {
+location = /_admingate_authz {
     internal;
-    proxy_pass http://adminhub_internal/internal/v1/authz?app=orders;
+    proxy_pass http://admingate_internal/internal/v1/authz?app=orders;
     proxy_pass_request_body off;
     proxy_set_header Content-Length "";
     proxy_set_header X-Original-Method $request_method;
     proxy_set_header X-Original-URI    $request_uri;
-    proxy_set_header X-Adminhub-Service-Key $adminhub_service_key;
+    proxy_set_header X-Admingate-Service-Key $admingate_service_key;
 }
 ```
 
@@ -348,7 +348,7 @@ Traefik `forwardAuth`, Caddy `forward_auth`, Envoy `ext_authz` and the ingress-n
 Security prerequisites, mandatory:
 
 - The business backend accepts traffic only from the gateway and cannot be reached directly.
-- The gateway must overwrite the `X-Adminhub-*` request headers with the values returned by the account and permission center and must never pass through client-supplied headers of the same name.
+- The gateway must overwrite the `X-Admingate-*` request headers with the values returned by the account and permission center and must never pass through client-supplied headers of the same name.
 - Browser `OPTIONS` preflight requests skip authorization; the gateway or the business backend allows cross-origin requests from the portal's domain.
 
 ### Mode 2: official SDK
@@ -356,20 +356,20 @@ Security prerequisites, mandatory:
 The SDK is thin: its middleware calls the same `/internal/v1/authz` endpoint and caches by token, method and path for 10 seconds, caching only allowed results; the route table comes from the declaration file and is not written again in code.
 
 ```go
-hub := adminhub.New(adminhub.Config{
-	BaseURL:    os.Getenv("ADMINHUB_URL"),         // internal address of the account and permission center
+hub := admingate.New(admingate.Config{
+	BaseURL:    os.Getenv("ADMINGATE_URL"),         // internal address of the account and permission center
 	AppCode:    "orders",
-	ServiceKey: os.Getenv("ADMINHUB_SERVICE_KEY"),
+	ServiceKey: os.Getenv("ADMINGATE_SERVICE_KEY"),
 })
-mux.Handle("/admin/", hub.Middleware(adminHandler)) // decides by the route table in adminhub.yaml
+mux.Handle("/admin/", hub.Middleware(adminHandler)) // decides by the route table in admingate.yaml
 
 // in a handler
-me := adminhub.FromContext(ctx)              // admin ID, name, permission codes, super admin flag
-if !adminhub.Can(ctx, "refund:approve") { /* fine-grained check */ }
+me := admingate.FromContext(ctx)              // admin ID, name, permission codes, super admin flag
+if !admingate.Can(ctx, "refund:approve") { /* fine-grained check */ }
 ```
 
 - If the account and permission center times out, is unavailable or returns an error, the request is always rejected, never allowed.
-- When a gateway in front already does forward auth, use the `adminhub.FromHeaders` middleware instead; it only parses the headers and does not check again.
+- When a gateway in front already does forward auth, use the `admingate.FromHeaders` middleware instead; it only parses the headers and does not check again.
 - The first version has an official SDK for Go only; Node/TS, Java and Python are added on demand.
 
 ### Conformance tests
@@ -378,7 +378,7 @@ The repository's `conformance/` directory provides a language-neutral test suite
 
 ### Mode 3: direct HTTP API call
 
-1. On deploy, push the declaration file with `adminhub push`; this step is language-independent.
+1. On deploy, push the declaration file with `admingate push`; this step is language-independent.
 2. For every admin API request, send the original method, path and `Authorization` to `/internal/v1/authz?app=<code>` with the service key.
 3. Allow only on 200 and read the admin from the response headers; reject in every other case, including timeouts and network errors. Results may be cached, only 200s, for no more than 10 seconds (the account and permission center already caches for 20 seconds, so the total stays within 30 seconds).
 
@@ -426,11 +426,11 @@ The system has four trust levels; each trusts only the level below it:
 
 | Risk | Countermeasure |
 | --- | --- |
-| A malicious or vulnerable sub-app reads the token and calls other systems | Putting a sub-app live is equivalent to changing the portal's code: publishing requires the system's publish key or the `adminhub/apps:publish` permission, every publish is audited, and the portal shows who published. The portal's CSP only allows scripts from `/apps/` on its own domain. The first version has no JS sandbox, and the documentation's front page says so |
+| A malicious or vulnerable sub-app reads the token and calls other systems | Putting a sub-app live is equivalent to changing the portal's code: publishing requires the system's publish key or the `admingate/apps:publish` permission, every publish is audited, and the portal shows who published. The portal's CSP only allows scripts from `/apps/` on its own domain. The first version has no JS sandbox, and the documentation's front page says so |
 | Static files are tampered with | Only the publish channel can write the `/apps/` storage; the web server only reads it. Every publish is a new directory and never overwrites old files |
 | Access token stolen | Kept only in memory, expires in 15 minutes; the refresh credential is an httpOnly cookie that page scripts cannot read; a stolen refresh credential is caught by rotation detection and the whole session revoked |
 | Cross-site requests against the refresh endpoint | The cookie is SameSite=Strict, and the refresh and logout endpoints also require `Origin` to be the portal's domain |
-| Forged `X-Adminhub-*` request headers | The gateway must overwrite these headers and the business backend accepts only gateway traffic; see "Mode 1: gateway forward auth" |
+| Forged `X-Admingate-*` request headers | The gateway must overwrite these headers and the business backend accepts only gateway traffic; see "Mode 1: gateway forward auth" |
 | Service key leaked | One key can only query its own system's authorization decisions and push its own system's declaration file, and cannot see other systems' permission codes. Several keys can be valid at once for rotation without downtime; the database stores only hashes |
 | One system accessing another beyond its rights | The `app` parameter of `authz` must match the system the service key belongs to; returned permission codes include only that system's |
 | A backend forgets a declaration and an endpoint is left open | Undeclared routes are always rejected; there is no default allow |
@@ -440,22 +440,22 @@ The system has four trust levels; each trusts only the level below it:
 
 ## Publishing and rollback
 
-Publishing a sub-app is one command, provided by the CLI `adminhub`; frontend projects use it directly through the npm wrapper as `bunx adminhub`, and no project writes its own deploy script.
+Publishing a sub-app is one command, provided by the CLI `admingate`; frontend projects use it directly through the npm wrapper as `bunx admingate`, and no project writes its own deploy script.
 
 ```bash
-bunx adminhub publish --env staging
+bunx admingate publish --env staging
 ```
 
 The command does the following in order:
 
-1. **Check**: reads the portal's `/adminhub-portal.json` and stops if the portal does not support this app's protocol version.
+1. **Check**: reads the portal's `/admingate-portal.json` and stops if the portal does not support this app's protocol version.
 2. **Build**: runs the project's build command (default `bun run build`) and produces the entry `index.js` and chunk files.
 3. **Upload**: uploads to `<root>/<code>/<version>/`; every publish is a new directory and never overwrites old files. Upload methods are pluggable: the first version supports an SSH directory, S3-compatible storage and a local directory (for the try-out environment and CI).
 4. **Register**: calls `POST /v1/apps/register` with `code`, `name`, `entry`, `version`, `protocol`, `api_base` and the page list. The portal switches to the new version at once; users see it on reload.
 
-When a business backend deploys, it runs `adminhub push` with the same tool to push its declaration file; see "Business backend integration".
+When a business backend deploys, it runs `admingate push` with the same tool to push its declaration file; see "Business backend integration".
 
-Differences between environments are written in the sub-app repository's `adminhub.config.ts`:
+Differences between environments are written in the sub-app repository's `admingate.config.ts`:
 
 ```ts
 export default {
@@ -478,11 +478,11 @@ export default {
 ### Versions and rollback
 
 - Every registration adds a version history entry; storage keeps the files of the last 10 versions by default.
-- Rollback does not rebuild: pick a previous version in the portal's admin pages, or run `bunx adminhub rollback --env production <version>`, which points `entry` back to the old address.
+- Rollback does not rebuild: pick a previous version in the portal's admin pages, or run `bunx admingate rollback --env production <version>`, which points `entry` back to the old address.
 
 ### Publish authorization
 
-CI uses the system's publish key (generated on the portal's system admin page; it can publish only that one system). Manual publishes and rollbacks use one's own account and need the `adminhub/apps:publish` permission. The CLI reads credentials from environment variables; they never go into the repository.
+CI uses the system's publish key (generated on the portal's system admin page; it can publish only that one system). Manual publishes and rollbacks use one's own account and need the `admingate/apps:publish` permission. The CLI reads credentials from environment variables; they never go into the repository.
 
 ## Deployment
 
@@ -491,29 +491,29 @@ The recommended setup puts the portal, the account and permission center and the
 | Path | Points to |
 | --- | --- |
 | `/` | Portal static files |
-| `/api/` | Public port of `adminhub-server` |
+| `/api/` | Public port of `admingate-server` |
 | `/apps/` | Storage of sub-app static files (directory or object storage) |
 
 With a single domain, the portal, sub-apps and the account and permission center make no cross-origin requests to each other; the refresh cookie is sent only to `/api/v1/auth/` on this domain, and one login works for every system. Only business backends live on their own domains and allow cross-origin requests from the portal's domain; the access token travels in a header and does not rely on cookies.
 
 ### Quick try-out
 
-`docker compose up` starts PostgreSQL, `adminhub-server` and the portal (the same nginx also serves the sub-app files under `/apps/`); the example Go backend is started on demand with `--profile example`. The super admin is created with the `adminhub-server init-admin` command; the password is shown only once, in the command output.
+`docker compose up` starts PostgreSQL, `admingate-server` and the portal (the same nginx also serves the sub-app files under `/apps/`); the example Go backend is started on demand with `--profile example`. The super admin is created with the `admingate-server init-admin` command; the password is shown only once, in the command output.
 
-The README's quick start builds on this in a few steps: create the `orders` and `billing` systems in the portal and generate their keys, push the declaration files with `adminhub push`, publish the two example sub-apps with `adminhub publish --env local`, and start the example backend. After that you can create your own sub-app from the template, add a `local` environment pointing at the try-out environment, and publish it to the same portal.
+The README's quick start builds on this in a few steps: create the `orders` and `billing` systems in the portal and generate their keys, push the declaration files with `admingate push`, publish the two example sub-apps with `admingate publish --env local`, and start the example backend. After that you can create your own sub-app from the template, add a `local` environment pointing at the try-out environment, and publish it to the same portal.
 
 ### Production deployment
 
-- `adminhub-server` is a single binary or image, configured entirely through environment variables: database address, JWT keys, token lifetimes, and the public and internal listen addresses.
+- `admingate-server` is a single binary or image, configured entirely through environment variables: database address, JWT keys, token lifetimes, and the public and internal listen addresses.
 - Database migrations run automatically at startup; upgrades only apply backward-compatible migrations.
 - The portal is static files and can be served by any web server or object storage; the portal configuration is read at startup, so changing it does not require a rebuild.
-- Business backends reach the internal endpoints of `adminhub-server` through an internal address.
+- Business backends reach the internal endpoints of `admingate-server` through an internal address.
 
 ### Availability and operations
 
 The account and permission center sits on the path of every admin request; its availability is the availability of the whole back office.
 
-- **Multiple instances**: `adminhub-server` keeps no local state; production runs at least two instances. Sessions and data are in PostgreSQL; token validation results are cached in each instance's memory for 20 seconds, plus at most 10 seconds of allow caching in the SDK, so revocation takes effect within 30 seconds, with no Redis needed.
+- **Multiple instances**: `admingate-server` keeps no local state; production runs at least two instances. Sessions and data are in PostgreSQL; token validation results are cached in each instance's memory for 20 seconds, plus at most 10 seconds of allow caching in the SDK, so revocation takes effect within 30 seconds, with no Redis needed.
 - **Signing key rotation**: several signing keys can coexist, distinguished by `kid`. New tokens are signed with the new key; the old key is kept until all old tokens have expired, then removed.
 - **Database upgrades**: migrations only make backward-compatible changes, so old and new instances can run side by side during a rolling upgrade.
 
@@ -539,12 +539,12 @@ Every part is released independently; the rules below ensure that upgrading one 
 
 | Subject | Rule |
 | --- | --- |
-| Sub-app protocol | `protocol` in the manifest is written automatically by the shell. The portal build generates `/adminhub-portal.json` listing the supported protocol versions; `adminhub publish` reads this file first and refuses to publish if unsupported, avoiding a blank screen after publishing |
+| Sub-app protocol | `protocol` in the manifest is written automatically by the shell. The portal build generates `/admingate-portal.json` listing the supported protocol versions; `admingate publish` reads this file first and refuses to publish if unsupported, avoiding a blank screen after publishing |
 | Portal and shell upgrades | Sub-apps bundle their own framework, so upgrading the portal or the shell does not require republishing sub-apps; the portal supports at least the current and the previous protocol version |
 | Sub-app manifest and `ctx` | Fields are only added, never changed; the portal ignores fields it does not know, and if a sub-app uses a `ctx` capability the portal does not provide yet, the shell reports a clear error |
 | Account and permission center API | `/v1` only gains fields, endpoints and error codes, never changes meanings or removes anything, and clients treat unknown error codes as generic errors; breaking changes go to `/v2`, and the old version is kept for at least one major version cycle |
 | Declaration file | Top level carries `version: 1`; the account and permission center accepts the current and the previous format version |
-| Gateway headers | `X-Adminhub-*` is frozen in 1.0; later only new headers are added, existing ones are never changed or removed |
+| Gateway headers | `X-Admingate-*` is frozen in 1.0; later only new headers are added, existing ones are never changed or removed |
 | Language SDKs | Each states the minimum account and permission center version it supports; conformance tests are grouped by version, and an SDK declares which group it passes |
 
 ## Open-source conventions

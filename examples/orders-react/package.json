@@ -9,9 +9,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@adminhub/chakra-theme": "workspace:*",
-    "@adminhub/shell": "workspace:*",
-    "@adminhub/shell-react": "workspace:*",
+    "@admingate/chakra-theme": "workspace:*",
+    "@admingate/shell": "workspace:*",
+    "@admingate/shell-react": "workspace:*",
     "@chakra-ui/react": "^3.38.0",
     "@emotion/react": "^11.14.0",
     "react": "^19.3.1",
@@ -19,8 +19,8 @@
     "react-router": "^7.18.7"
   },
   "devDependencies": {
-    "@adminhub/cli": "workspace:*",
-    "@adminhub/portal": "workspace:*",
+    "admingate": "workspace:*",
+    "@admingate/portal": "workspace:*",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",

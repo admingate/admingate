@@ -16,5 +16,5 @@ td:nth-child(3) {
 }
 button {
   margin-inline-start: 8px;
-  color: var(--adminhub-primary, #2563eb);
+  color: var(--admingate-primary, #2563eb);
 }

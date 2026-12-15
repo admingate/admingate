@@ -1,5 +1,5 @@
-import { defineApp } from '@adminhub/shell'
-import config from '../adminhub.config'
+import { defineApp } from '@admingate/shell'
+import config from '../admingate.config'
 import './app.css'
 
 const COLUMNS = ['Invoice', 'Customer', 'Amount', 'Status', 'Due']

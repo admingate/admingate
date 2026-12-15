@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const refreshCookie = "adminhub_refresh"
+const refreshCookie = "admingate_refresh"
 
 type tokenResponse struct {
 	AccessToken  string    `json:"access_token"`
@@ -57,7 +57,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := s.clientIP(r)
 	rateLimited := func() {
-		s.m.inc("adminhub_login_total", "result", "rate_limited")
+		s.m.inc("admingate_login_total", "result", "rate_limited")
 		writeErr(w, 429, "rate_limited", "too many login attempts, try again later")
 	}
 	// The IP limit is checked first so a flood never grows the username map;
@@ -67,7 +67,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !usernameRe.MatchString(req.Username) {
-		s.m.inc("adminhub_login_total", "result", "failed")
+		s.m.inc("admingate_login_total", "result", "failed")
 		writeErr(w, 401, "unauthenticated", "invalid username or password")
 		return
 	}
@@ -82,7 +82,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		if code == "account_locked" {
 			result = "locked"
 		}
-		s.m.inc("adminhub_login_total", "result", result)
+		s.m.inc("admingate_login_total", "result", result)
 		audit(ctx, s.db, actor{"admin", adminID, req.Username, ip}, "auth.login_failed", "admin", adminID, nil, map[string]string{"reason": code})
 		writeErr(w, status, code, msg)
 	}
@@ -145,7 +145,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, r, s, err)
 		return
 	}
-	s.m.inc("adminhub_login_total", "result", "ok")
+	s.m.inc("admingate_login_total", "result", "ok")
 	s.issue(w, r, id, sessID, refresh, expires)
 }
 

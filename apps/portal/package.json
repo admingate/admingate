@@ -1,7 +1,7 @@
 {
-  "name": "@adminhub/portal",
+  "name": "@admingate/portal",
   "version": "0.1.0",
-  "description": "AdminHub portal: the site, and a prebuilt start() used by runStandalone",
+  "description": "AdminGate portal: the site, and a prebuilt start() used by runStandalone",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -16,7 +16,7 @@
     "test": "bun test",
     "mock": "bun dev/mock.ts"
   },
-  "peerDependencies": { "@adminhub/shell": "^0.1.0" },
+  "peerDependencies": { "@admingate/shell": "^0.1.0" },
   "devDependencies": {
     "@chakra-ui/react": "^3.38.0",
     "@emotion/cache": "^11.14.0",

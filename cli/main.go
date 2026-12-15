@@ -1,4 +1,4 @@
-// Command adminhub publishes AdminHub sub-apps and pushes backend declaration files.
+// Command admingate publishes AdminGate sub-apps and pushes backend declaration files.
 package main
 
 import (
@@ -21,16 +21,16 @@ import (
 var version = "dev" // set with -ldflags "-X main.version=..."
 
 const usage = `usage:
-  adminhub publish  --env <name> [--config adminhub.config.ts] [--skip-build] [--dir dist]
-  adminhub rollback --env <name> [--config adminhub.config.ts] <version>
-  adminhub versions --env <name> [--config adminhub.config.ts]
-  adminhub push     [--file adminhub.yaml] [--server $ADMINHUB_URL]   (service key in $ADMINHUB_SERVICE_KEY)
-  adminhub version`
+  admingate publish  --env <name> [--config admingate.config.ts] [--skip-build] [--dir dist]
+  admingate rollback --env <name> [--config admingate.config.ts] <version>
+  admingate versions --env <name> [--config admingate.config.ts]
+  admingate push     [--file admingate.yaml] [--server $ADMINGATE_URL]   (service key in $ADMINGATE_SERVICE_KEY)
+  admingate version`
 
 var (
 	appCodeRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 	versionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
-	reserved  = map[string]bool{"adminhub": true, "api": true, "apps": true, "assets": true, "login": true}
+	reserved  = map[string]bool{"admingate": true, "api": true, "apps": true, "assets": true, "login": true}
 )
 
 func main() {
@@ -39,7 +39,7 @@ func main() {
 		return
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "adminhub: "+err.Error())
+		fmt.Fprintln(os.Stderr, "admingate: "+err.Error())
 		os.Exit(1)
 	}
 }
@@ -49,21 +49,21 @@ func run(args []string) error {
 		return errors.New("missing command\n" + usage)
 	}
 	cmd, args := args[0], args[1:]
-	fs := flag.NewFlagSet("adminhub "+cmd, flag.ContinueOnError)
+	fs := flag.NewFlagSet("admingate "+cmd, flag.ContinueOnError)
 	switch cmd {
 	case "version", "--version", "-v":
-		fmt.Println("adminhub", version)
+		fmt.Println("admingate", version)
 		return nil
 	case "push":
-		file := fs.String("file", "adminhub.yaml", "declaration file")
-		server := fs.String("server", os.Getenv("ADMINHUB_URL"), "AdminHub internal URL (default $ADMINHUB_URL)")
+		file := fs.String("file", "admingate.yaml", "declaration file")
+		server := fs.String("server", os.Getenv("ADMINGATE_URL"), "AdminGate internal URL (default $ADMINGATE_URL)")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		return push(*file, *server, os.Getenv("ADMINHUB_SERVICE_KEY"))
+		return push(*file, *server, os.Getenv("ADMINGATE_SERVICE_KEY"))
 	case "publish", "rollback", "versions":
-		envName := fs.String("env", "", "environment from adminhub.config.ts (required)")
-		cfgFile := fs.String("config", "adminhub.config.ts", "config file")
+		envName := fs.String("env", "", "environment from admingate.config.ts (required)")
+		cfgFile := fs.String("config", "admingate.config.ts", "config file")
 		skip := fs.Bool("skip-build", false, "publish: do not run the build command")
 		dir := fs.String("dir", "", "publish: build output directory (default: outDir from the config, else dist)")
 		if err := fs.Parse(args); err != nil {
@@ -120,7 +120,7 @@ func run(args []string) error {
 	return fmt.Errorf("unknown command %q\n%s", cmd, usage)
 }
 
-// config mirrors the default export of adminhub.config.ts (JSON field names match case-insensitively).
+// config mirrors the default export of admingate.config.ts (JSON field names match case-insensitively).
 type config struct {
 	dir string // directory of the config file; build, outDir and package.json are relative to it
 	App struct {
@@ -152,7 +152,7 @@ type uploadConfig struct {
 // evalScript prints the config's default export as JSON on the last stdout line,
 // so console.log calls inside the config do not break parsing.
 const evalScript = `const {pathToFileURL}=await import("node:url");` +
-	`const m=await import(pathToFileURL(process.env.ADMINHUB_CONFIG_FILE).href);` +
+	`const m=await import(pathToFileURL(process.env.ADMINGATE_CONFIG_FILE).href);` +
 	`process.stdout.write("\n"+JSON.stringify(m.default))`
 
 func loadConfig(file string) (*config, error) {
@@ -169,7 +169,7 @@ func loadConfig(file string) (*config, error) {
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = filepath.Dir(abs)
-	cmd.Env = append(os.Environ(), "ADMINHUB_CONFIG_FILE="+abs)
+	cmd.Env = append(os.Environ(), "ADMINGATE_CONFIG_FILE="+abs)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -181,7 +181,7 @@ func loadConfig(file string) (*config, error) {
 		return nil, fmt.Errorf("%s: default export is not a plain object: %w", file, err)
 	}
 	if !appCodeRe.MatchString(c.App.Code) || reserved[c.App.Code] {
-		return nil, fmt.Errorf("%s: app.code %q must match %s and not be adminhub/api/apps/assets/login", file, c.App.Code, appCodeRe)
+		return nil, fmt.Errorf("%s: app.code %q must match %s and not be admingate/api/apps/assets/login", file, c.App.Code, appCodeRe)
 	}
 	if c.App.Name == "" {
 		return nil, fmt.Errorf("%s: app.name is required", file)

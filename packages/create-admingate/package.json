@@ -1,0 +1,11 @@
+{
+  "name": "create-admingate",
+  "version": "0.1.0",
+  "description": "Scaffold an AdminGate sub-app: bun create admingate <dir>",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "create-admingate": "index.js" },
+  "files": ["index.js", "templates"],
+  "scripts": { "test": "bun test" },
+  "engines": { "node": ">=20" }
+}

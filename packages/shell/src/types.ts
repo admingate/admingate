@@ -59,7 +59,7 @@ export interface DefinedApp extends AppDefinition {
 }
 
 export interface StandaloneOptions {
-  /** AdminHub server base, e.g. 'https://admin-staging.example.com/api'. Default: import.meta.env.VITE_ADMINHUB_SERVER */
+  /** AdminGate server base, e.g. 'https://admin-staging.example.com/api'. Default: import.meta.env.VITE_ADMINGATE_SERVER */
   server?: string
   /** This app's backend. Default: import.meta.env.VITE_API_BASE */
   apiBase?: string
@@ -82,10 +82,10 @@ export interface Profile {
 export interface PortalConfig {
   title?: string
   logo?: string
-  /** Also exposed to sub-apps as `--adminhub-primary` on document.documentElement. */
+  /** Also exposed to sub-apps as `--admingate-primary` on document.documentElement. */
   primaryColor?: string
   locale?: 'en' | 'zh-CN'
-  /** AdminHub server base. Default '/api'. */
+  /** AdminGate server base. Default '/api'. */
   server?: string
   /** Message overrides per locale: { 'zh-CN': { key: text } }. */
   messages?: Record<string, Record<string, string>>
@@ -93,9 +93,9 @@ export interface PortalConfig {
   apiBase?: string
 }
 
-/** Argument of `start()` exported by `@adminhub/portal`. */
+/** Argument of `start()` exported by `@admingate/portal`. */
 export interface StartOptions {
-  /** The portal creates its `#adminhub` shadow host inside this element. */
+  /** The portal creates its `#admingate` shadow host inside this element. */
   container: HTMLElement
   config?: PortalConfig
   /** Standalone mode: show only this app, no registry, dev-login when the server is cross-origin. */

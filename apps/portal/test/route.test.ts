@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { Profile } from '@adminhub/shell'
+import type { Profile } from '@admingate/shell'
 import { readdirSync, readFileSync } from 'node:fs'
 import { adminSections, ADMIN_SECTIONS, ICONS, matchPage, resolveApp, splitPath } from '../src/route'
 
@@ -34,8 +34,8 @@ test('pages the user lacks are denied; super admins and unknown pages pass', () 
   expect(resolveApp(app, 'unknown/page', profile([]))).toEqual({})
 })
 
-test('admin sections follow adminhub permissions', () => {
-  expect(adminSections(profile(['adminhub/roles:read'])).map((s) => s.key)).toEqual(['roles', 'permissions'])
+test('admin sections follow admingate permissions', () => {
+  expect(adminSections(profile(['admingate/roles:read'])).map((s) => s.key)).toEqual(['roles', 'permissions'])
   expect(adminSections(profile([], true)).length).toBe(5)
   expect(adminSections(profile(['orders/x:y']))).toEqual([])
 })
@@ -49,8 +49,8 @@ test('splitPath', () => {
 test('every icon used by the admin sections, templates and examples exists', () => {
   const root = `${import.meta.dir}/../../..`
   const configs = [
-    ...['react', 'vanilla'].map((t) => `${root}/packages/create-adminhub/templates/${t}/adminhub.config.ts`),
-    ...readdirSync(`${root}/examples`).map((e) => `${root}/examples/${e}/adminhub.config.ts`).filter((f) => Bun.file(f).size > 0),
+    ...['react', 'vanilla'].map((t) => `${root}/packages/create-admingate/templates/${t}/admingate.config.ts`),
+    ...readdirSync(`${root}/examples`).map((e) => `${root}/examples/${e}/admingate.config.ts`).filter((f) => Bun.file(f).size > 0),
   ]
   const used = [...ADMIN_SECTIONS.map((s) => s.icon), ...configs.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/icon: '(\w+)'/g)].map((m) => m[1]))]
   expect(used).toContain('form')

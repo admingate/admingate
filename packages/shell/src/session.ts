@@ -1,6 +1,6 @@
 import type { Profile, ShellEvent } from './types'
 
-/** An HTTP error from the AdminHub server: `code` is the `error` field of the JSON body. */
+/** An HTTP error from the AdminGate server: `code` is the `error` field of the JSON body. */
 export class HubError extends Error {
   status: number
   code: string
@@ -18,7 +18,7 @@ export async function fail(res: Response): Promise<never> {
 }
 
 /** How long before expiry to refresh: 60 s, or a quarter of the token's lifetime (exp − iat) when that is shorter,
- *  so a short ADMINHUB_ACCESS_TTL does not refresh on every call. */
+ *  so a short ADMINGATE_ACCESS_TTL does not refresh on every call. */
 function earlyRefresh(jwt: string): number {
   try {
     const c = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
@@ -28,7 +28,7 @@ function earlyRefresh(jwt: string): number {
 }
 
 export interface SessionOptions {
-  /** AdminHub server base, e.g. '/api' or 'https://admin.example.com/api'. */
+  /** AdminGate server base, e.g. '/api' or 'https://admin.example.com/api'. */
   server: string
   /** Dev-login (§3): the refresh token travels in JSON bodies and lives in sessionStorage (per tab, gone when the browser closes). Default: cookie mode. */
   devLogin?: boolean
@@ -54,7 +54,7 @@ export interface Session {
 
 export function createSession(opts: SessionOptions): Session {
   const server = opts.server.replace(/\/+$/, '')
-  const key = `adminhub_refresh:${server}`
+  const key = `admingate_refresh:${server}`
   const listeners = new Map<ShellEvent, Set<() => void>>()
   let token = ''
   let exp = 0

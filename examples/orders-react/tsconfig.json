@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src", "adminhub.config.ts", "vite.config.ts"]
+  "include": ["src", "admingate.config.ts", "vite.config.ts"]
 }

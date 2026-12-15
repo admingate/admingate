@@ -1,4 +1,4 @@
-module github.com/adminhub-dev/adminhub
+module github.com/admingate/admingate
 
 go 1.24.0
 

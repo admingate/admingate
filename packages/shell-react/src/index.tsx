@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { AppContext, AppDefinition } from '@adminhub/shell'
+import type { AppContext, AppDefinition } from '@admingate/shell'
 
 // rev changes on every `profile` event, so every useShell() consumer re-renders with the new permissions.
 const Shell = createContext<{ ctx: AppContext; rev: number } | null>(null)
@@ -34,7 +34,7 @@ export function reactMount(App: ComponentType): Pick<AppDefinition, 'mount' | 'u
 
 export function useShell(): AppContext {
   const v = useContext(Shell)
-  if (!v) throw new Error('adminhub: useShell() used outside reactMount/ShellProvider')
+  if (!v) throw new Error('admingate: useShell() used outside reactMount/ShellProvider')
   return v.ctx
 }
 

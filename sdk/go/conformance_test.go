@@ -1,4 +1,4 @@
-package adminhub
+package admingate
 
 import (
 	"encoding/json"
@@ -16,7 +16,7 @@ const (
 	confCacheTTL = 500 * time.Millisecond
 	confSlow     = 1000 * time.Millisecond
 	confApp      = "orders"
-	confKey      = "ahs_conformance"
+	confKey      = "ags_conformance"
 )
 
 // confGroups are the conformance groups (protocol/contract versions, conformance/README.md) this SDK passes.
@@ -75,7 +75,7 @@ func TestConformance(t *testing.T) {
 			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				if r.URL.Path != "/internal/v1/authz" || r.URL.Query().Get("app") != confApp ||
-					r.Header.Get("X-Adminhub-Service-Key") != confKey ||
+					r.Header.Get("X-Admingate-Service-Key") != confKey ||
 					r.Header.Get("X-Original-Method") != c.Route.Method ||
 					r.Header.Get("X-Original-URI") != wantURI.Load() ||
 					r.Header.Get("Authorization") != map[bool]string{true: "Bearer " + c.Token}[c.Token != ""] {

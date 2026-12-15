@@ -7,7 +7,7 @@ Thanks for helping! Before you start:
 2. Keep it light: every feature in scope, the fewest lines and dependencies. Standard
    library first; a new dependency needs a sentence in the PR saying why the standard
    library or existing code cannot do it.
-3. Compatibility: `/v1`, the declaration file format, the `X-Adminhub-*` gateway headers
+3. Compatibility: `/v1`, the declaration file format, the `X-Admingate-*` gateway headers
    and sub-app protocol 1 only change in backwards-compatible ways.
 
 ## Development

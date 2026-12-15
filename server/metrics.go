@@ -22,8 +22,8 @@ type metrics struct {
 }
 
 var counterNames = []string{
-	"adminhub_authz_total", "adminhub_token_cache_total", "adminhub_login_total",
-	"adminhub_publish_total", "adminhub_http_requests_total",
+	"admingate_authz_total", "admingate_token_cache_total", "admingate_login_total",
+	"admingate_publish_total", "admingate_http_requests_total",
 }
 
 func newMetrics() *metrics {
@@ -78,7 +78,7 @@ func (m *metrics) write(w io.Writer) {
 			fmt.Fprintf(w, "%s{%s} %d\n", name, l, m.counters[name][l])
 		}
 	}
-	const h = "adminhub_authz_duration_seconds"
+	const h = "admingate_authz_duration_seconds"
 	fmt.Fprintf(w, "# TYPE %s histogram\n", h)
 	var cum uint64
 	for i, ub := range m.buckets {
