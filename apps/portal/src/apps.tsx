@@ -37,7 +37,7 @@ interface Key {
 }
 
 const CODE = /^[a-z][a-z0-9-]{1,31}$/
-const RESERVED = ['adminhub', 'api', 'apps', 'assets']
+const RESERVED = ['adminhub', 'api', 'apps', 'assets', 'login']
 
 export function Apps() {
   const { api, t, can, locale } = useHub()

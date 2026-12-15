@@ -1,4 +1,6 @@
 // Every user-visible portal string. `config.messages[locale]` overrides any key.
+import { HubError } from '@adminhub/shell'
+
 
 const en = {
   retry: 'Retry', cancel: 'Cancel', close: 'Close', save: 'Save', saved: 'Saved', create: 'Create', edit: 'Edit',
@@ -49,7 +51,14 @@ const en = {
   'err.network': 'Cannot reach the server. Check your connection.', 'err.unknown': 'Something went wrong.',
   'err.forbidden': 'You do not have permission for this action.', 'err.not_found': 'Not found.',
   'err.unauthenticated': 'Your session has ended. Sign in again.', 'err.rate_limited': 'Too many requests. Try again shortly.',
-  'err.internal': 'Server error. Try again later.',
+  'err.internal': 'Server error. Try again later.', 'err.bad_request': 'The request was rejected as invalid. Check the form and try again.',
+  'err.conflict': 'This conflicts with existing data (it may already exist). Refresh and try again.',
+  'err.account_locked': 'Too many failed attempts. The account is locked for 15 minutes.',
+  'err.unsupported_protocol': 'Unsupported app protocol.', 'err.invalid_service_key': 'Invalid service key.',
+  'err.route_not_declared': 'This API route is not declared by the app.', 'err.authz_unavailable': 'Authorization service unavailable. Try again later.',
+  'err.invalid_app_code': 'Invalid or reserved app code.', 'err.invalid_username': 'Usernames use letters, digits and . _ @ - (at most 64).',
+  'err.password_too_short': 'The password must be at least 10 characters.', 'err.wrong_password': 'The current password is incorrect.',
+  'err.username_taken': 'This username is already taken.',
 }
 
 export type MessageKey = keyof typeof en
@@ -103,7 +112,14 @@ const zh: Record<MessageKey, string> = {
   'err.network': '无法连接服务器，请检查网络。', 'err.unknown': '出错了。',
   'err.forbidden': '你没有执行此操作的权限。', 'err.not_found': '不存在。',
   'err.unauthenticated': '登录已失效，请重新登录。', 'err.rate_limited': '请求过于频繁，请稍后再试。',
-  'err.internal': '服务器错误，请稍后再试。',
+  'err.internal': '服务器错误，请稍后再试。', 'err.bad_request': '请求无效，请检查填写内容后重试。',
+  'err.conflict': '与现有数据冲突（可能已存在），请刷新后重试。',
+  'err.account_locked': '失败次数过多，账户已锁定 15 分钟。',
+  'err.unsupported_protocol': '不支持的应用协议。', 'err.invalid_service_key': '服务密钥无效。',
+  'err.route_not_declared': '应用没有声明这个接口路由。', 'err.authz_unavailable': '鉴权服务暂不可用，请稍后再试。',
+  'err.invalid_app_code': '应用代码不合法或为保留字。', 'err.invalid_username': '用户名只能用字母、数字和 . _ @ -，最多 64 个字符。',
+  'err.password_too_short': '密码至少 10 个字符。', 'err.wrong_password': '当前密码不正确。',
+  'err.username_taken': '该用户名已被使用。',
 }
 
 const BASE: Record<string, Record<string, string>> = { en, 'zh-CN': zh }
@@ -117,4 +133,18 @@ export const pickLocale = (configured?: string) =>
 export function createT(locale: string, overrides: Record<string, Record<string, string>> = {}): T {
   const table: Record<string, string> = { ...en, ...BASE[locale], ...overrides[locale] }
   return (key, vars = {}, fallback) => (table[key] ?? fallback ?? key).replace(/\{(\w+)\}/g, (m, k) => String(vars[k] ?? m))
+}
+
+/** Every `error` code the server (and SDK) can return; each has an `err.<code>` message in both tables. */
+export const ERROR_CODES = [
+  'bad_request', 'unauthenticated', 'forbidden', 'not_found', 'conflict', 'account_locked', 'rate_limited', 'internal',
+  'unsupported_protocol', 'invalid_service_key', 'route_not_declared', 'authz_unavailable',
+  'invalid_app_code', 'invalid_username', 'password_too_short', 'wrong_password', 'username_taken',
+] as const
+
+/** A localized message for any error. Unknown server codes get the generic text, never the server's English message. */
+export function errorText(t: T, e: unknown): string {
+  if (e instanceof HubError) return t(`err.${e.code}`, {}, t('err.unknown'))
+  if (e instanceof TypeError) return t('err.network')
+  return e instanceof Error ? e.message : String(e)
 }

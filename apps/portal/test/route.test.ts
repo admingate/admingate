@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Profile } from '@adminhub/shell'
-import { adminSections, matchPage, resolveApp, splitPath } from '../src/route'
+import { readdirSync, readFileSync } from 'node:fs'
+import { adminSections, ADMIN_SECTIONS, ICONS, matchPage, resolveApp, splitPath } from '../src/route'
 
 const profile = (permissions: string[], is_super = false): Profile => ({ id: 1, username: 'u', name: 'U', is_super, roles: [], permissions })
 const app = {
@@ -43,4 +44,15 @@ test('splitPath', () => {
   expect(splitPath('/orders/list/12')).toEqual(['orders', 'list/12'])
   expect(splitPath('/orders/')).toEqual(['orders', ''])
   expect(splitPath('/')).toEqual(['', ''])
+})
+
+test('every icon used by the admin sections, templates and examples exists', () => {
+  const root = `${import.meta.dir}/../../..`
+  const configs = [
+    ...['react', 'vanilla'].map((t) => `${root}/packages/create-adminhub/templates/${t}/adminhub.config.ts`),
+    ...readdirSync(`${root}/examples`).map((e) => `${root}/examples/${e}/adminhub.config.ts`).filter((f) => Bun.file(f).size > 0),
+  ]
+  const used = [...ADMIN_SECTIONS.map((s) => s.icon), ...configs.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/icon: '(\w+)'/g)].map((m) => m[1]))]
+  expect(used).toContain('form')
+  for (const name of used) expect(ICONS[name]).toBeDefined()
 })
