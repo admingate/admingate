@@ -56,6 +56,7 @@ docker compose -f deploy/docker-compose.yml exec server /adminhub-server init-ad
    echo "ORDERS_SERVICE_KEY=<orders 服务密钥>" > deploy/.env
    docker compose -f deploy/docker-compose.yml --profile example up -d orders-api
    ```
+   第一次启动要先编译 Go 后端，等 `docker compose -f deploy/docker-compose.yml logs orders-api` 里出现 `orders backend on :9000` 再刷新。
 
 刷新门户，系统切换器里就有 **Orders** 和 **Billing**。再建一个只有 `orders/order:view` 的角色和一个使用该角色的管理员，可以看到菜单、按钮和接口都按权限受限。
 

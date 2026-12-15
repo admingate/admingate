@@ -66,6 +66,8 @@ Publish the two example apps:
    echo "ORDERS_SERVICE_KEY=<orders service key>" > deploy/.env
    docker compose -f deploy/docker-compose.yml --profile example up -d orders-api
    ```
+   The first start compiles the Go backend; wait until `docker compose -f deploy/docker-compose.yml logs orders-api`
+   shows `orders backend on :9000`.
 
 Reload the portal: **Orders** and **Billing** appear in the app switcher. Create a role with
 only `orders/order:view` and an admin with that role to see menus, buttons and API calls

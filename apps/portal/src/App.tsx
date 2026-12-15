@@ -24,6 +24,9 @@ const go = (href: string) => (e: MouseEvent) => {
   navigate(href)
 }
 
+/** Set by the log-out menu: an explicit log-out goes to a plain /login, without ?next. */
+let loggedOut = false
+
 export function Root({ session, config, t, locale, host, localApp }: Props) {
   const path = usePath()
   const [status, setStatus] = useState<'boot' | 'in' | 'out'>('boot')
@@ -68,7 +71,9 @@ export function Root({ session, config, t, locale, host, localApp }: Props) {
   const next = new URLSearchParams(location.search).get('next') || '/'
   const loggedIn = status === 'in' && profile
   useEffect(() => {
-    if (status === 'out' && path !== '/login') redirect(`/login?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`)
+    // An explicit log-out starts fresh (the next person may not be allowed on this page); an expired session comes back here.
+    if (status === 'out' && path !== '/login') redirect(loggedOut ? '/login' : `/login?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`)
+    if (status === 'in') loggedOut = false
     if (loggedIn && path === '/login') redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/')
   }, [status, loggedIn, path, next])
 
@@ -289,7 +294,7 @@ function TopBar({ app, adminActive, hasAdmin, hasNav, onToggleNav }: { app?: App
               <Menu.Item value="account" onSelect={() => navigate('/_account')}>
                 {t('account.password')}
               </Menu.Item>
-              <Menu.Item value="logout" color="fg.error" onSelect={() => void session.logout()}>
+              <Menu.Item value="logout" color="fg.error" onSelect={() => ((loggedOut = true), void session.logout())}>
                 {t('logout')}
               </Menu.Item>
             </Menu.Content>
