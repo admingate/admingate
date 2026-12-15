@@ -44,6 +44,9 @@ func newUploader(u uploadConfig, cfgDir string) (uploader, error) {
 		if u.Host == "" || u.Dir == "" {
 			return nil, errors.New(`upload type "ssh" needs host and dir`)
 		}
+		if strings.HasPrefix(u.Host, "-") {
+			return nil, fmt.Errorf("ssh host %q must not start with '-'", u.Host)
+		}
 		return sshUploader{u.Host, u.Dir}, nil
 	case "s3":
 		s := &s3Uploader{u: u, key: os.Getenv("AWS_ACCESS_KEY_ID"), secret: os.Getenv("AWS_SECRET_ACCESS_KEY"), token: os.Getenv("AWS_SESSION_TOKEN")}
@@ -132,7 +135,7 @@ func (s sshUploader) remove(dst string) error {
 }
 
 func (s sshUploader) ssh(script string, stdin io.Reader) error {
-	cmd := exec.Command("ssh", s.host, script)
+	cmd := exec.Command("ssh", "--", s.host, script)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("ssh %s: %w", s.host, err)

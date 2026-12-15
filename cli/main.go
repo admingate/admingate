@@ -91,6 +91,9 @@ func run(args []string) error {
 			return fmt.Errorf("environment %q has no server", *envName)
 		}
 		env.Server = strings.TrimRight(env.Server, "/")
+		if err := secureURL("server", env.Server); err != nil {
+			return err
+		}
 		switch cmd {
 		case "publish":
 			return publish(c, env, *skip, *dir)
@@ -245,4 +248,20 @@ func redact(u string) string {
 		return u
 	}
 	return p.Redacted()
+}
+
+// secureURL refuses plain http except for loopback hosts: passwords, tokens and
+// publish keys would otherwise travel in clear text.
+func secureURL(what, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%s %q is not an absolute URL", what, raw)
+	}
+	switch h := u.Hostname(); {
+	case u.Scheme == "https":
+		return nil
+	case u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1"):
+		return nil
+	}
+	return fmt.Errorf("%s %q must use https (plain http is only allowed for localhost, 127.0.0.1 and ::1): credentials would be sent in clear text", what, raw)
 }
