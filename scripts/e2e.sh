@@ -5,7 +5,9 @@
 # nginx forward-auth gateway (examples/nginx) checked for allow/deny, publish + rollback via the CLI,
 # and a server container recreated mid-run without restarting the web nginx.
 #
-# Needs: docker compose, go, bun, curl. Build the JS first: bun install && bun run build
+# The CLI is built from this checkout and run through the npm package's wrapper (packages/admingate/cli.js).
+#
+# Needs: docker compose, go, bun, node, curl. Build the JS first: bun install && bun run build
 # Env: ADMINGATE_WEB_PORT (8000) ADMINGATE_INTERNAL_PORT (8081) ORDERS_API_PORT (9000)
 #      ORDERS_GATEWAY_PORT (9001) E2E_PROJECT (admingate-e2e)
 #      E2E_KEEP=1 leaves the stack running and prints the variables for scripts/bench.sh.
@@ -65,7 +67,9 @@ wait_for() { # SECONDS DESCRIPTION COMMAND...
 [ -f "$ROOT/apps/portal/dist/site/index.html" ] || die "portal not built: run bun install && bun run build"
 echo "== building the CLI"
 (cd "$ROOT" && go build -o "$WORK/admingate" ./cli)
-CLI=$WORK/admingate
+export ADMINGATE_CLI_BINARY=$WORK/admingate
+CLI=$ROOT/packages/admingate/cli.js
+"$CLI" version
 
 echo "== starting $PROJECT (web :$ADMINGATE_WEB_PORT, internal :$ADMINGATE_INTERNAL_PORT)"
 compose down -v --remove-orphans >/dev/null 2>&1 || true

@@ -22,7 +22,7 @@ overrides in `.env.development.local`). The AdminGate server must list `http://l
 | `src/app.ts` | Build entry. `defineApp(...)` + `reactMount(App)`; its default export is what the portal mounts. |
 | `src/main.tsx` | Dev-only entry used by `index.html`: `runStandalone(app)`. |
 | `src/App.tsx` | Chakra provider, router (`basename` = `ctx.basePath`), routes. |
-| `src/theme.ts` | The Chakra system from `@admingate/chakra-theme` (same look as the portal); customize it here. |
+| `src/theme.ts` | The Chakra system from `admingate/chakra` (same look as the portal); customize it here. |
 | `src/pages/OrderList.tsx` | Sample list page (see below). |
 | `src/pages/RefundForm.tsx` | Sample form page (see below). |
 

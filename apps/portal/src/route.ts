@@ -1,4 +1,4 @@
-import { can, type Page, type Profile } from '@admingate/shell'
+import { can, type Page, type Profile } from 'admingate'
 
 /** Page whose path is `rest` or a prefix of it ('list' matches 'list' and 'list/12'); the longest wins. */
 export function matchPage(pages: Page[], rest: string): Page | undefined {

@@ -11,3 +11,4 @@ coverage/
 local/
 output/
 .playwright-cli/
+packages/admingate/SHA256SUMS

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Alert, Button, Field, Heading, Input, Stack, Text } from '@chakra-ui/react'
-import { useShell } from '@admingate/shell-react'
+import { useShell } from 'admingate/react'
 import { errorText, type Order } from '../api'
 
 type Fields = { order_id: string; amount: string }

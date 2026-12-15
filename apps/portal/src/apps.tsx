@@ -1,7 +1,6 @@
 import { Alert, Badge, Box, Button, Code, DataList, Field, HStack, Input, Link, NativeSelect, SimpleGrid, Stack, Table, Tabs, Text } from '@chakra-ui/react'
-import { navigate } from '@admingate/shell'
+import { isSuperOf, navigate } from 'admingate'
 import { useState } from 'react'
-import { isSuperOf } from '@admingate/shell'
 import { Permissions } from './admin'
 import { Members } from './members'
 import { OwnerField } from './register-keys'

@@ -1,5 +1,5 @@
 import { Box, Button } from '@chakra-ui/react'
-import { createContext as createAppContext, PROTOCOL, type DefinedApp } from '@admingate/shell'
+import { createContext as createAppContext, PROTOCOL, type DefinedApp } from 'admingate'
 import { useEffect, useState } from 'react'
 import { Empty, Loading, redirect, useHub, type App } from './hub'
 import { resolveApp } from './route'

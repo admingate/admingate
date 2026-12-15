@@ -1,6 +1,6 @@
 // SAMPLE PAGE — replace it: an "Invoices" table over in-memory data (src/data.ts). Keep the defineApp /
 // mount / unmount shape, render your own page, and update `pages` in admingate.config.ts.
-import { defineApp } from '@admingate/shell'
+import { defineApp } from 'admingate'
 import config from '../admingate.config'
 import './app.css'
 

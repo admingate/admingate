@@ -1,5 +1,5 @@
-import { defineApp } from '@admingate/shell'
-import { reactMount } from '@admingate/shell-react'
+import { defineApp } from 'admingate'
+import { reactMount } from 'admingate/react'
 import config from '../admingate.config'
 import App from './App.tsx' // explicit extension: app.ts and App.tsx differ only in case
 

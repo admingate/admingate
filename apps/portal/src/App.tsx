@@ -1,7 +1,6 @@
 import { Avatar, Box, Button, Flex, Image, Link, Menu, Portal, Stack, Text } from '@chakra-ui/react'
-import { can, navigate, type DefinedApp, type PortalConfig, type Profile, type Session } from '@admingate/shell'
+import { can, isSuperOf, navigate, type DefinedApp, type PortalConfig, type Profile, type Session } from 'admingate'
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
-import { isSuperOf } from '@admingate/shell'
 import { AdminArea } from './admin'
 import { Account } from './account'
 import { callApi, Empty, ErrorBox, HubContext, Icon, Loading, redirect, Toasts, useHub, usePath, type App, type Hub } from './hub'

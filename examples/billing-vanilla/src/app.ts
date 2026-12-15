@@ -1,4 +1,4 @@
-import { defineApp } from '@admingate/shell'
+import { defineApp } from 'admingate'
 import config from '../admingate.config'
 import './app.css'
 

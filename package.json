@@ -7,8 +7,8 @@
     "examples/*"
   ],
   "scripts": {
-    "build": "bun run --cwd packages/shell build && bun run --cwd packages/chakra-theme build && bun run --cwd packages/shell-react build && bun run --cwd apps/portal build && bun run --cwd examples/orders-react build && bun run --cwd examples/billing-vanilla build",
-    "typecheck": "bun run --cwd packages/shell-react typecheck && bun run --cwd apps/portal typecheck && bun run --cwd examples/orders-react typecheck && bun run --cwd examples/billing-vanilla typecheck",
-    "test": "bun run --cwd packages/shell test && bun run --cwd packages/shell-react test && bun run --cwd packages/create-admingate test && bun run --cwd apps/portal test"
+    "build": "bun run --cwd packages/admingate build && bun run --cwd apps/portal build && bun run --cwd examples/orders-react build && bun run --cwd examples/billing-vanilla build",
+    "typecheck": "bun run --cwd packages/admingate typecheck && bun run --cwd apps/portal typecheck && bun run --cwd examples/orders-react typecheck && bun run --cwd examples/billing-vanilla typecheck",
+    "test": "bun run --cwd packages/admingate test && bun run --cwd packages/create-admingate test && bun run --cwd apps/portal test"
   }
 }

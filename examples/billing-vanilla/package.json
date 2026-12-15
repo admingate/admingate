@@ -9,11 +9,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@admingate/shell": "workspace:*"
+    "admingate": "workspace:*"
   },
   "devDependencies": {
-    "admingate": "workspace:*",
-    "@admingate/portal": "workspace:*",
     "typescript": "^5.9.3",
     "vite": "^7.3.8"
   }

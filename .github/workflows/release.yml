@@ -18,21 +18,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.25" }
-      - uses: oven-sh/setup-bun@v2
       - name: Build server and CLI for linux/darwin/windows x amd64/arm64
         run: |
           set -eu
           v=${GITHUB_REF_NAME#v}
-          bun scripts/set-version.ts "$v"
-          (cd packages/cli && bun build-platforms.ts)   # CLI, also used as the npm platform packages
           mkdir -p dist
           for os in linux darwin windows; do
             for arch in amd64 arm64; do
               ext=$([ $os = windows ] && echo .exe || true)
-              cpu=$([ $arch = amd64 ] && echo x64 || echo arm64)
-              cp "packages/cli/platforms/$os-$cpu/bin/admingate$ext" "dist/admingate_${v}_${os}_${arch}$ext"
-              GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$v" \
-                -o "dist/admingate-server_${v}_${os}_${arch}$ext" ./server
+              export GOOS=$os GOARCH=$arch CGO_ENABLED=0
+              # The npm package downloads the CLI by this name (packages/admingate/cli.js).
+              go build -trimpath -ldflags "-s -w -X main.version=$v" -o "dist/admingate_${v}_${os}_${arch}$ext" ./cli
+              go build -trimpath -ldflags "-s -w -X main.version=$v" -o "dist/admingate-server_${v}_${os}_${arch}$ext" ./server
             done
           done
           (cd dist && sha256sum * > SHA256SUMS)
@@ -42,7 +39,7 @@ jobs:
           pre=$([[ $GITHUB_REF_NAME == *-* ]] && echo --prerelease || true)
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
       - uses: actions/upload-artifact@v4
-        with: { name: cli-platforms, path: packages/cli/platforms }
+        with: { name: sha256sums, path: dist/SHA256SUMS }
 
   npm:
     needs: binaries
@@ -59,9 +56,8 @@ jobs:
       - run: bun scripts/set-version.ts "${GITHUB_REF_NAME#v}"   # before the build: the portal embeds its version
       - run: bun run build
       - uses: actions/download-artifact@v4
-        with: { name: cli-platforms, path: packages/cli/platforms }
-      - run: chmod +x packages/cli/platforms/*/bin/*   # artifacts lose the exec bit; the tarball keeps it
-      - run: scripts/publish-npm.sh
+        with: { name: sha256sums, path: dist }
+      - run: scripts/publish-npm.sh dist/SHA256SUMS   # ships the CLI checksums inside the admingate package
 
   images:
     if: startsWith(github.ref_name, 'v')

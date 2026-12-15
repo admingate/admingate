@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { Profile } from '@admingate/shell'
+import type { Profile } from 'admingate'
 import { readdirSync, readFileSync } from 'node:fs'
 import { adminSections, ADMIN_SECTIONS, ICONS, matchPage, resolveApp, splitPath } from '../src/route'
 
