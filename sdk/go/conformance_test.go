@@ -31,8 +31,9 @@ type confCase struct {
 		Can     map[string]bool
 	}
 	Repeat *struct {
-		AfterMS        int `json:"after_ms"`
-		ExpectHubCalls int `json:"expect_hub_calls"`
+		AfterMS        int    `json:"after_ms"`
+		Path           string `json:"path"`
+		ExpectHubCalls int    `json:"expect_hub_calls"`
 	}
 }
 
@@ -49,6 +50,8 @@ func TestConformance(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			var calls atomic.Int32
+			var wantURI atomic.Value // path of the request in flight
+			wantURI.Store(c.Route.Path)
 			var hub struct {
 				Status int
 				Body   json.RawMessage
@@ -64,7 +67,7 @@ func TestConformance(t *testing.T) {
 				if r.URL.Path != "/internal/v1/authz" || r.URL.Query().Get("app") != confApp ||
 					r.Header.Get("X-Adminhub-Service-Key") != confKey ||
 					r.Header.Get("X-Original-Method") != c.Route.Method ||
-					r.Header.Get("X-Original-URI") != c.Route.Path ||
+					r.Header.Get("X-Original-URI") != wantURI.Load() ||
 					r.Header.Get("Authorization") != map[bool]string{true: "Bearer " + c.Token}[c.Token != ""] {
 					t.Errorf("bad authz request: %s %s %v", r.Method, r.URL, r.Header)
 					w.WriteHeader(500)
@@ -98,8 +101,9 @@ func TestConformance(t *testing.T) {
 				json.NewEncoder(w).Encode(res)
 			}))
 
-			check := func() {
-				req := httptest.NewRequest(c.Route.Method, c.Route.Path, nil)
+			check := func(path string) {
+				wantURI.Store(path)
+				req := httptest.NewRequest(c.Route.Method, path, nil)
 				if c.Token != "" {
 					req.Header.Set("Authorization", "Bearer "+c.Token)
 				}
@@ -128,10 +132,14 @@ func TestConformance(t *testing.T) {
 					}
 				}
 			}
-			check()
+			check(c.Route.Path)
 			if c.Repeat != nil {
 				time.Sleep(time.Duration(c.Repeat.AfterMS) * time.Millisecond)
-				check()
+				path := c.Route.Path
+				if c.Repeat.Path != "" {
+					path = c.Repeat.Path
+				}
+				check(path)
 				if n := int(calls.Load()); n != c.Repeat.ExpectHubCalls {
 					t.Errorf("hub calls %d, want %d", n, c.Repeat.ExpectHubCalls)
 				}

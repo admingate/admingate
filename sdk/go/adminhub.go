@@ -118,7 +118,7 @@ func Can(ctx context.Context, perm string) bool {
 // are passed to the client unchanged. Anything else (5xx, timeout, network error,
 // malformed answer) → 503 {"error":"authz_unavailable"}; the request never reaches next.
 // OPTIONS requests (CORS preflight) go straight to next. Allow decisions are cached
-// for CacheTTL per token, method and path; denials are never cached.
+// for CacheTTL per token, method and escaped path; denials are never cached.
 func (h *Hub) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions {
@@ -127,7 +127,9 @@ func (h *Hub) Middleware(next http.Handler) http.Handler {
 		}
 		auth := r.Header.Get("Authorization")
 		sum := sha256.Sum256([]byte(auth))
-		key := hex.EncodeToString(sum[:]) + " " + r.Method + " " + r.URL.Path
+		// The key uses exactly the (escaped) path sent to the hub: keying on the decoded
+		// r.URL.Path would let "/a/1%2Fb" (one segment) share a decision with "/a/1/b".
+		key := hex.EncodeToString(sum[:]) + " " + r.Method + " " + r.URL.EscapedPath()
 
 		h.mu.Lock()
 		c, ok := h.cache[key]

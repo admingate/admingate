@@ -109,6 +109,22 @@
     "repeat": { "after_ms": 0, "expect_hub_calls": 2 }
   },
   {
+    "name": "cache not shared between escaped and unescaped slash (encoded first)",
+    "route": { "method": "GET", "path": "/admin/orders/1%2Fpayment-details" },
+    "token": "tok-alice",
+    "hub": { "status": 200, "body": { "allow": true, "admin": { "id": 7, "name": "Alice", "username": "alice", "is_super": false, "permissions": ["order:view"] } } },
+    "expect": { "status": 200, "admin_id": 7 },
+    "repeat": { "after_ms": 0, "path": "/admin/orders/1/payment-details", "expect_hub_calls": 2 }
+  },
+  {
+    "name": "cache not shared between escaped and unescaped slash (plain first)",
+    "route": { "method": "GET", "path": "/admin/orders/1/payment-details" },
+    "token": "tok-alice",
+    "hub": { "status": 200, "body": { "allow": true, "admin": { "id": 7, "name": "Alice", "username": "alice", "is_super": false, "permissions": ["order:view"] } } },
+    "expect": { "status": 200, "admin_id": 7 },
+    "repeat": { "after_ms": 0, "path": "/admin/orders/1%2Fpayment-details", "expect_hub_calls": 2 }
+  },
+  {
     "name": "OPTIONS passthrough",
     "route": { "method": "OPTIONS", "path": "/admin/orders" },
     "token": "",
