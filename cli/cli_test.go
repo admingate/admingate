@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -469,22 +471,49 @@ func TestSecureURLAndSSHHost(t *testing.T) {
 		"ftp://localhost":               false,
 		"admin.example.com":             false,
 	} {
-		if err := secureURL("server", u); (err == nil) != ok {
+		if _, err := secureURL("server", u, false); (err == nil) != ok {
 			t.Errorf("%s: %v", u, err)
 		}
 	}
-	err := run([]string{"versions", "--env", "staging", "--config", writeConfig(t, "http://admin.example.com/api")})
+	err := run([]string{"versions", "--env", "staging", "--config", writeConfig(t, "http://admin.example.com/api", "")})
 	if err == nil || !strings.Contains(err.Error(), "must use https") {
 		t.Fatalf("plain http server: %v", err)
+	}
+	err = run([]string{"versions", "--env", "staging", "--config", writeConfig(t, "https://admin.example.com/api", "portal: 'http://admin.example.com',")})
+	if err == nil || !strings.Contains(err.Error(), `portal "http://admin.example.com" must use https`) {
+		t.Fatalf("plain http portal: %v", err)
+	}
+	if ok, err := secureURL("server", "http://adminhub-web/api", true); ok || err != nil {
+		t.Fatalf("insecure http: %v %v", ok, err)
+	}
+	if _, err := secureURL("server", "ftp://adminhub-web", true); err == nil {
+		t.Fatal("insecure must still require http(s)")
+	}
+
+	// insecure: true lets a docker-network URL through (with a warning) and reaches the server.
+	var hit bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		w.Write([]byte(`{"items":[]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("ADMINHUB_PUBLISH_KEY", "ahp_test")
+	nonLoopback := strings.Replace(srv.URL, "127.0.0.1", "adminhub-web.localtest", 1)
+	client.Transport = &http.Transport{DialContext: func(ctx context.Context, n, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+	}}
+	defer func() { client.Transport = nil }()
+	if err := run([]string{"versions", "--env", "staging", "--config", writeConfig(t, nonLoopback+"/api", "insecure: true,")}); err != nil || !hit {
+		t.Fatalf("insecure environment: %v (hit=%v)", err, hit)
 	}
 	if _, err := newUploader(uploadConfig{Type: "ssh", Host: "-oProxyCommand=touch /tmp/x", Dir: "/srv"}, ""); err == nil {
 		t.Fatal("ssh host starting with '-' must be rejected")
 	}
 }
 
-func writeConfig(t *testing.T, server string) string {
+func writeConfig(t *testing.T, server, extra string) string {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"adminhub.config.ts": `export default { app: { code: 'orders', name: 'Orders', pages: [] },
-  environments: { staging: { server: '` + server + `', upload: { type: 'dir', dir: 'srv' } } } }`})
+  environments: { staging: { server: '` + server + `', ` + extra + ` upload: { type: 'dir', dir: 'srv' } } } }`})
 	return filepath.Join(dir, "adminhub.config.ts")
 }
