@@ -105,7 +105,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *prin
 	ctx := r.Context()
 	var out AppAdmin
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		created, err := insertApp(ctx, tx, p.actor(r, s), req.Code, req.Name, owner, nil)
+		created, err := insertApp(ctx, tx, p.actor(r, s), req.Code, req.Name, owner)
 		if err != nil {
 			return err
 		}
@@ -198,30 +198,15 @@ func (s *Server) appExists(w http.ResponseWriter, r *http.Request, code string) 
 
 // ---- publishing: register / rollback ----
 
-// publishedBy is who publishes: an admin (who may create the system), a publish key, or a registrar.
+// publishedBy is who publishes: an admin (who may create the system) or a publish key.
 type publishedBy struct {
 	actor
-	admin int64      // set for an access token
-	reg   *registrar // set for a registration key
+	admin int64 // set for an access token
 }
 
-// publisher authenticates a call that accepts a publish key: an agp_ key of the app, the agr_ key
-// that registered it (or may register it, if it does not exist yet), or a JWT with perm.
+// publisher authenticates a call that accepts a publish key: an agp_ key of the app or a JWT with perm.
 func (s *Server) publisher(w http.ResponseWriter, r *http.Request, code, perm string) (a publishedBy, ok bool) {
 	tok := bearer(r)
-	if strings.HasPrefix(tok, registerKeyPrefix) {
-		reg, err := s.registrar(r, tok)
-		if err == nil {
-			if err = reg.owns(r.Context(), s.db, code); isNoRows(err) {
-				err = nil // not registered yet: handleRegister claims it, the other callers answer 404
-			}
-		}
-		if err != nil {
-			s.fail(w, r, err)
-			return a, false
-		}
-		return publishedBy{actor: reg.actor, reg: reg}, true
-	}
 	if strings.HasPrefix(tok, "agp_") {
 		var id int64
 		var app, name string
@@ -325,14 +310,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var out AppAdmin
 	pruned := []string{}
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var err error
-		if who.reg != nil {
-			err = who.reg.claim(ctx, tx, req.Code, req.Name)
-		} else if who.admin != 0 {
-			_, err = insertApp(ctx, tx, who.actor, req.Code, req.Name, who.admin, nil)
-		}
-		if err != nil {
-			return err
+		if who.admin != 0 {
+			if _, err := insertApp(ctx, tx, who.actor, req.Code, req.Name, who.admin); err != nil {
+				return err
+			}
 		}
 		before, err := one[AppAdmin](ctx, tx, "select "+appCols+" from apps where code = $1 for update", req.Code)
 		if err != nil {
@@ -441,11 +422,16 @@ var keyPrefixes = map[string]string{"service": "ags_", "publish": "agp_"}
 
 func insertKey(ctx context.Context, tx pgx.Tx, who actor, code, kind, name string) (out createdKey, err error) {
 	out.Secret = keyPrefixes[kind] + randToken(32)
-	if out.appKey, err = one[appKey](ctx, tx, `insert into app_keys(app_code, kind, name, key_hash, key_prefix, created_by)
-		values ($1,$2,$3,$4,$5,$6) returning `+keyCols, code, kind, name, sha256hex(out.Secret), out.Secret[:12], who.Name); err != nil {
-		return out, err
+	out.appKey, err = saveKey(ctx, tx, who, code, kind, name, sha256hex(out.Secret), out.Secret[:12])
+	return out, err
+}
+
+func saveKey(ctx context.Context, tx pgx.Tx, who actor, code, kind, name, hash, prefix string) (k appKey, err error) {
+	if k, err = one[appKey](ctx, tx, `insert into app_keys(app_code, kind, name, key_hash, key_prefix, created_by)
+		values ($1,$2,$3,$4,$5,$6) returning `+keyCols, code, kind, name, hash, prefix, who.Name); err != nil {
+		return k, err
 	}
-	return out, audit(ctx, tx, who, "key.created", "key", strconv.FormatInt(out.ID, 10), nil, out.appKey)
+	return k, audit(ctx, tx, who, "key.created", "key", strconv.FormatInt(k.ID, 10), nil, k)
 }
 
 func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request, p *principal) {

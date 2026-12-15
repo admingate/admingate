@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -253,7 +254,7 @@ type declPerm struct {
 type manifest struct {
 	Version     int
 	App         string
-	Name        string // display name, used when a registration key registers the system
+	Name        string // display name, used when the system joins
 	Permissions []declPerm
 	Routes      []struct{ Match, Perm string }
 }
@@ -307,23 +308,19 @@ func (m *manifest) parse(app string) ([]route, error) {
 	return routes, nil
 }
 
+// handleManifest takes a system's declaration. With ?register=1 a key nobody knows yet is not an
+// error but a request to join: it waits for a top-level super admin (§2.2).
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	app, ctx := r.PathValue("code"), r.Context()
 	raw := r.Header.Get("X-Admingate-Service-Key")
-	var who actor
-	var reg *registrar
-	var err error
-	if strings.HasPrefix(raw, registerKeyPrefix) {
-		if reg, err = s.registrar(r, raw); err == nil {
-			who = reg.actor
-		}
-	} else {
-		var key keyInfo
-		var ok bool
-		if key, ok, err = s.serviceKey(ctx, raw); err == nil && (!ok || key.App != app) {
-			err = errf(500, "invalid_service_key", "invalid service key")
-		}
-		who = actor{"key", strconv.FormatInt(key.ID, 10), "key:" + key.Name, s.clientIP(r)}
+	key, ok, err := s.serviceKey(ctx, raw)
+	if err == nil && !ok { // maybe approved a moment ago: "unknown" is cached for 30 s
+		s.svcKeys.del(sha256hex(raw))
+		key, ok, err = s.serviceKey(ctx, raw)
+	}
+	join := !ok && r.URL.Query().Get("register") == "1" && newKeyRe.MatchString(raw)
+	if err == nil && !join && (!ok || key.App != app) {
+		err = errf(500, "invalid_service_key", "invalid service key")
 	}
 	if err != nil {
 		s.fail(w, r, err)
@@ -333,55 +330,63 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &m) {
 		return
 	}
+	declared, _ := json.Marshal(m) // before parse rewrites the codes
 	routes, err := m.parse(app)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	codes, unused, public := []string{}, []string{}, []string{}
-	for _, rt := range routes {
-		if rt.Perm == "public" {
-			public = append(public, rt.pattern())
-		}
+	if join {
+		s.requestToJoin(w, r, app, raw, m.Name, declared)
+		return
 	}
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if reg != nil {
-			if err := reg.claim(ctx, tx, app, m.Name); err != nil {
-				return err
-			}
-		}
-		for _, p := range m.Permissions {
-			codes = append(codes, p.Code)
-			if _, err := tx.Exec(ctx, `insert into permissions(code, app_code, name, type, sort) values ($1,$2,$3,$4,$5)
-				on conflict (code) do update set name = excluded.name, type = excluded.type, sort = excluded.sort,
-					unused = false, updated_at = now()`, p.Code, app, p.Name, p.Type, p.Sort); err != nil {
-				return err
-			}
-		}
-		// Absent permissions are marked unused, never deleted (roles may still reference them).
-		if err := tx.QueryRow(ctx, `with u as (update permissions set unused = true,
-				updated_at = case when unused then updated_at else now() end
-			where app_code = $1 and code <> all($2::text[]) returning code) select array(select code from u order by 1)`,
-			app, codes).Scan(&unused); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "delete from routes where app_code = $1", app); err != nil {
-			return err
-		}
-		for i, rt := range routes {
-			if _, err := tx.Exec(ctx, "insert into routes(app_code, idx, method, path, perm) values ($1,$2,$3,$4,$5)",
-				app, i, rt.Method, rt.Path, rt.Perm); err != nil {
-				return err
-			}
-		}
-		return audit(ctx, tx, who, "app.manifest_pushed", "app", app, nil, map[string]any{"permissions": codes, "routes": len(routes), "public": public, "unused": unused})
+	who := actor{"key", strconv.FormatInt(key.ID, 10), "key:" + key.Name, s.clientIP(r)}
+	var unused []string
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		unused, err = applyManifest(ctx, tx, who, app, m, routes)
+		return err
 	})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	s.routes.del(app)
-	writeJSON(w, 200, map[string]any{"permissions": len(codes), "routes": len(routes), "unused": unused})
+	writeJSON(w, 200, map[string]any{"permissions": len(m.Permissions), "routes": len(routes), "unused": unused})
+}
+
+// applyManifest makes a parsed declaration the system's current one and returns the permissions it no longer lists.
+func applyManifest(ctx context.Context, tx pgx.Tx, who actor, app string, m manifest, routes []route) ([]string, error) {
+	codes, unused, public := []string{}, []string{}, []string{}
+	for _, rt := range routes {
+		if rt.Perm == "public" {
+			public = append(public, rt.pattern())
+		}
+	}
+	for _, p := range m.Permissions {
+		codes = append(codes, p.Code)
+		if _, err := tx.Exec(ctx, `insert into permissions(code, app_code, name, type, sort) values ($1,$2,$3,$4,$5)
+			on conflict (code) do update set name = excluded.name, type = excluded.type, sort = excluded.sort,
+				unused = false, updated_at = now()`, p.Code, app, p.Name, p.Type, p.Sort); err != nil {
+			return nil, err
+		}
+	}
+	// Absent permissions are marked unused, never deleted (roles may still reference them).
+	if err := tx.QueryRow(ctx, `with u as (update permissions set unused = true,
+			updated_at = case when unused then updated_at else now() end
+		where app_code = $1 and code <> all($2::text[]) returning code) select array(select code from u order by 1)`,
+		app, codes).Scan(&unused); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, "delete from routes where app_code = $1", app); err != nil {
+		return nil, err
+	}
+	for i, rt := range routes {
+		if _, err := tx.Exec(ctx, "insert into routes(app_code, idx, method, path, perm) values ($1,$2,$3,$4,$5)",
+			app, i, rt.Method, rt.Path, rt.Perm); err != nil {
+			return nil, err
+		}
+	}
+	return unused, audit(ctx, tx, who, "app.manifest_pushed", "app", app, nil, map[string]any{"permissions": codes, "routes": len(routes), "public": public, "unused": unused})
 }
 
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {

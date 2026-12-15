@@ -2,16 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
-	"strconv"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// This file holds what makes a system self-governing (§2.1): its super admins, the people
-// it grants roles to, and the registration keys with which it registers itself.
+// This file holds what makes a system self-governing (§2.1): its super admins and the people
+// it grants roles to; and how a system joins (§2.2): its backend asks, the top level approves.
 // Its roles and permissions share the handlers of admin.go: {code} is "" on the top-level paths.
 
 // scoped requires a super admin of the system {code} (a top-level super admin is one everywhere).
@@ -25,6 +26,17 @@ func (s *Server) scoped(h authedHandler) http.HandlerFunc {
 		if s.appExists(w, r, code) {
 			h(w, r, p)
 		}
+	})
+}
+
+// topOnly requires a top-level super admin.
+func (s *Server) topOnly(h authedHandler) http.HandlerFunc {
+	return s.authed("", func(w http.ResponseWriter, r *http.Request, p *principal) {
+		if !p.IsSuper {
+			writeErr(w, 403, "forbidden", "only a top-level super admin can do this")
+			return
+		}
+		h(w, r, p)
 	})
 }
 
@@ -118,8 +130,8 @@ func (s *Server) changeMember(w http.ResponseWriter, r *http.Request, p *princip
 // ---- creating a system ----
 
 // insertApp creates the system with its default super admin; false if the code is already taken.
-func insertApp(ctx context.Context, tx pgx.Tx, who actor, code, name string, owner int64, regKey *int64) (bool, error) {
-	tag, err := tx.Exec(ctx, "insert into apps(code, name, register_key_id) values ($1, $2, $3) on conflict (code) do nothing", code, name, regKey)
+func insertApp(ctx context.Context, tx pgx.Tx, who actor, code, name string, owner int64) (bool, error) {
+	tag, err := tx.Exec(ctx, "insert into apps(code, name) values ($1, $2) on conflict (code) do nothing", code, name)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
 	}
@@ -140,40 +152,95 @@ func pickOwner(p *principal, owner *int64) (int64, error) {
 	return *owner, nil
 }
 
-// ---- registration keys ----
+// ---- joining ----
 
-type registerKey struct {
-	ID         int64      `json:"id"`
-	Name       string     `json:"name"`
-	OwnerID    int64      `json:"owner_id"` // super admin of the systems it registers
-	Owner      string     `json:"owner"`    // its username
-	KeyPrefix  string     `json:"key_prefix"`
-	Apps       []string   `json:"apps"`
-	CreatedBy  string     `json:"created_by"`
-	CreatedAt  time.Time  `json:"created_at"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	RevokedAt  *time.Time `json:"revoked_at"`
-}
+// A backend generates its own service key and sends it with its declaration. Nobody has to hand out
+// keys: the key is worthless until a top-level super admin approves it, and only its hash is stored.
 
-const registerKeyCols = `id, name, owner_id, (select username from admins where id = owner_id), key_prefix, array(select code from apps where register_key_id = register_keys.id order by 1),
-	created_by, created_at, last_used_at, revoked_at`
+var newKeyRe = regexp.MustCompile(`^ags_[A-Za-z0-9_-]{43}$`) // 32 random bytes, as keys issued here
 
-const registerKeyPrefix = "agr_"
+// maxRegistrations bounds what callers without any credential can store.
+const maxRegistrations = 100
 
-func (s *Server) handleListRegisterKeys(w http.ResponseWriter, r *http.Request, _ *principal) {
-	list[registerKey](s, w, r, "select "+registerKeyCols+" from register_keys order by id")
-}
-
-func (s *Server) handleCreateRegisterKey(w http.ResponseWriter, r *http.Request, p *principal) {
-	var req struct {
-		Name    string
-		OwnerID *int64 `json:"owner_id"`
-	}
-	if !decode(w, r, &req) {
+func (s *Server) requestToJoin(w http.ResponseWriter, r *http.Request, app, key, name string, declared []byte) {
+	if !validAppCode(app) {
+		writeErr(w, 400, "invalid_app_code", "invalid app code")
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" {
-		badRequest(w, "name is required")
+	ctx, hash := r.Context(), sha256hex(key)
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		// Requests and approvals run one after the other, so an approved key cannot become pending again.
+		if _, err := tx.Exec(ctx, "lock table registrations in share row exclusive mode"); err != nil {
+			return err
+		}
+		var used bool
+		var app0 *string
+		var count int
+		if err := tx.QueryRow(ctx, `select exists(select 1 from app_keys where key_hash = $1),
+			(select app_code from registrations where key_hash = $1), (select count(*) from registrations)`, hash).Scan(&used, &app0, &count); err != nil {
+			return err
+		}
+		switch {
+		case used || app0 != nil && *app0 != app:
+			return errf(500, "invalid_service_key", "this service key was revoked or belongs to another app; use a new one (or a new --service-key-file) to register again")
+		case app0 == nil && count >= maxRegistrations:
+			return errf(429, "rate_limited", "too many apps are waiting for approval")
+		}
+		_, err := tx.Exec(ctx, `insert into registrations(app_code, name, key_hash, key_prefix, manifest, ip) values ($1,$2,$3,$4,$5,$6)
+			on conflict (key_hash) do update set name = excluded.name, manifest = excluded.manifest, ip = excluded.ip, updated_at = now()`,
+			app, firstNonEmpty(strings.TrimSpace(name), app), hash, key[:12], string(declared), s.clientIP(r))
+		return err
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, 202, map[string]any{"pending": true})
+}
+
+type registration struct {
+	ID          int64     `json:"id"`
+	AppCode     string    `json:"app_code"`
+	Name        string    `json:"name"`
+	KeyPrefix   string    `json:"key_prefix"`  // shown by the CLI too, to tell the real backend from an impostor
+	AppExists   bool      `json:"app_exists"`  // approving adds the key to this app instead of creating it
+	Permissions []string  `json:"permissions"` // short codes
+	Routes      []string  `json:"routes"`
+	Public      []string  `json:"public"` // routes anyone may call
+	IP          string    `json:"ip"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+const registrationCols = `id, app_code, name, key_prefix, exists(select 1 from apps where code = app_code),
+	array(select x#>>'{}' from jsonb_path_query(manifest, '$.Permissions[*].Code') x),
+	array(select x#>>'{}' from jsonb_path_query(manifest, '$.Routes[*].Match') x),
+	array(select x#>>'{}' from jsonb_path_query(manifest, '$.Routes[*] ? (@.Perm == "public").Match') x),
+	ip, created_at, updated_at`
+
+func (s *Server) handleListRegistrations(w http.ResponseWriter, r *http.Request, _ *principal) {
+	list[registration](s, w, r, "select "+registrationCols+" from registrations order by id")
+}
+
+// takeRegistration removes a request, so it is decided only once, and returns it.
+func takeRegistration(ctx context.Context, tx pgx.Tx, id int64) (reg registration, hash string, declared []byte, err error) {
+	if err = tx.QueryRow(ctx, "select key_hash, manifest from registrations where id = $1 for update", id).Scan(&hash, &declared); err != nil {
+		return
+	}
+	if reg, err = one[registration](ctx, tx, "select "+registrationCols+" from registrations where id = $1", id); err == nil {
+		_, err = tx.Exec(ctx, "delete from registrations where id = $1", id)
+	}
+	return
+}
+
+// handleApproveRegistration takes the system over: it is created with its super admin (unless it
+// exists), the backend's key starts working and its declaration applies. Nothing has to be redeployed.
+func (s *Server) handleApproveRegistration(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := pathID(w, r, "id")
+	var req struct {
+		OwnerID *int64 `json:"owner_id"` // super admin of a new system; default: the caller
+	}
+	if !ok || !decode(w, r, &req) {
 		return
 	}
 	owner, err := pickOwner(p, req.OwnerID)
@@ -181,121 +248,64 @@ func (s *Server) handleCreateRegisterKey(w http.ResponseWriter, r *http.Request,
 		s.fail(w, r, err)
 		return
 	}
-	s.writeRegisterKey(w, r, p, 201, "register_key.created", `insert into register_keys(key_hash, key_prefix, name, owner_id, created_by)
-		values ($1,$2,$3,$4,$5) returning `+registerKeyCols, req.Name, owner, p.Username)
-}
-
-// handleRotateRegisterKey replaces the secret and keeps the key's systems; the old secret stops working at once.
-func (s *Server) handleRotateRegisterKey(w http.ResponseWriter, r *http.Request, p *principal) {
-	if id, ok := pathID(w, r, "id"); ok {
-		s.writeRegisterKey(w, r, p, 200, "register_key.rotated", `update register_keys set key_hash = $1, key_prefix = $2
-			where id = $3 and revoked_at is null returning `+registerKeyCols, id)
-	}
-}
-
-// writeRegisterKey runs sql with a new secret's hash ($1) and prefix ($2) and returns the secret once.
-func (s *Server) writeRegisterKey(w http.ResponseWriter, r *http.Request, p *principal, status int, action, sql string, args ...any) {
-	secret := registerKeyPrefix + randToken(32)
-	var out struct {
-		registerKey
-		Secret string `json:"secret"`
-	}
-	ctx := r.Context()
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
-		if out.registerKey, err = one[registerKey](ctx, tx, sql, append([]any{sha256hex(secret), secret[:12]}, args...)...); err != nil {
+	ctx, who := r.Context(), p.actor(r, s)
+	var out AppAdmin
+	var hash string
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		reg, h, declared, err := takeRegistration(ctx, tx, id)
+		if err != nil {
 			return err
 		}
-		return audit(ctx, tx, p.actor(r, s), action, "register_key", strconv.FormatInt(out.ID, 10), nil, out.registerKey)
+		hash = h
+		var m manifest
+		if err := json.Unmarshal(declared, &m); err != nil {
+			return err
+		}
+		routes, err := m.parse(reg.AppCode)
+		if err != nil {
+			return err
+		}
+		if err := audit(ctx, tx, who, "registration.approved", "app", reg.AppCode, nil, reg); err != nil {
+			return err
+		}
+		if _, err := insertApp(ctx, tx, who, reg.AppCode, reg.Name, owner); err != nil {
+			return err
+		}
+		if _, err := saveKey(ctx, tx, who, reg.AppCode, "service", "backend", hash, reg.KeyPrefix); err != nil {
+			return err
+		}
+		if _, err := applyManifest(ctx, tx, who, reg.AppCode, m, routes); err != nil {
+			return err
+		}
+		out, err = one[AppAdmin](ctx, tx, "select "+appCols+" from apps where code = $1", reg.AppCode)
+		return err
 	})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	out.Secret = secret
-	writeJSON(w, status, out)
+	s.svcKeys.del(hash) // works at once on this instance; on others within the 30 s cache
+	s.routes.del(out.Code)
+	writeJSON(w, 200, out)
 }
 
-func (s *Server) handleRevokeRegisterKey(w http.ResponseWriter, r *http.Request, p *principal) {
+// handleRejectRegistration drops a request; the backend's next deploy would ask again.
+func (s *Server) handleRejectRegistration(w http.ResponseWriter, r *http.Request, p *principal) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
 	}
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		k, err := one[registerKey](ctx, tx, "update register_keys set revoked_at = now() where id = $1 and revoked_at is null returning "+registerKeyCols, id)
+		reg, _, _, err := takeRegistration(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		return audit(ctx, tx, p.actor(r, s), "register_key.revoked", "register_key", strconv.FormatInt(id, 10), nil, k)
+		return audit(ctx, tx, p.actor(r, s), "registration.rejected", "app", reg.AppCode, nil, reg)
 	})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	w.WriteHeader(204)
-}
-
-// registrar is the holder of a valid registration key.
-type registrar struct {
-	ID, Owner int64
-	actor
-}
-
-// registrar resolves an agr_ key; an unknown or revoked one is a 401.
-func (s *Server) registrar(r *http.Request, raw string) (*registrar, error) {
-	k := &registrar{actor: actor{Type: "key", IP: s.clientIP(r)}}
-	err := s.db.QueryRow(r.Context(), `update register_keys set last_used_at = now()
-		where key_hash = $1 and revoked_at is null returning id, owner_id, 'register-key:' || name`, sha256hex(raw)).Scan(&k.ID, &k.Owner, &k.Name)
-	if isNoRows(err) {
-		return nil, errf(401, "unauthenticated", "invalid registration key")
-	}
-	k.actor.ID = strconv.FormatInt(k.ID, 10)
-	return k, err
-}
-
-// claim creates the system on first contact and locks it; a system registered by another key
-// (or created in the portal) is refused, so a key can never take over someone else's system.
-func (k *registrar) claim(ctx context.Context, tx pgx.Tx, code, name string) error {
-	if !validAppCode(code) {
-		return errf(400, "invalid_app_code", "invalid app code")
-	}
-	if created, err := insertApp(ctx, tx, k.actor, code, firstNonEmpty(strings.TrimSpace(name), code), k.Owner, &k.ID); created || err != nil {
-		return err
-	}
-	return k.owns(ctx, tx, code)
-}
-
-// owns checks that this key registered the system, locking its row; no rows if it does not exist.
-func (k *registrar) owns(ctx context.Context, q dbtx, code string) error {
-	var mine bool
-	if err := q.QueryRow(ctx, "select register_key_id is not distinct from $2 from apps where code = $1 for update", code, k.ID).Scan(&mine); err != nil {
-		return err
-	}
-	if !mine {
-		return errf(403, "forbidden", "system "+code+" was not registered with this registration key")
-	}
-	return nil
-}
-
-// handleIssueServiceKey gives a system registered with the calling registration key a service key
-// for its backend, so the registration key itself never has to reach a running backend.
-func (s *Server) handleIssueServiceKey(w http.ResponseWriter, r *http.Request) {
-	k, err := s.registrar(r, r.Header.Get("X-Admingate-Service-Key"))
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	code, ctx := r.PathValue("code"), r.Context()
-	var out createdKey
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
-		if err = k.owns(ctx, tx, code); err == nil {
-			out, err = insertKey(ctx, tx, k.actor, code, "service", "auto")
-		}
-		return err
-	})
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	writeJSON(w, 201, out)
 }
