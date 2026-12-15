@@ -95,6 +95,12 @@ export default defineApp({ ...config.app, ...reactMount(App) })
 Inside the app, `useShell()` (or the `ctx` passed to `mount`) gives `basePath`, `user`,
 `can('refund:approve')`, `request('/admin/orders')` with the user's token, and `navigate()`.
 
+To try it on the quick-start stack, add a `local` environment like the one in
+`examples/orders-react/adminhub.config.ts` (`server: 'http://localhost:8000/api'` and
+`upload: { type: 'dir', dir: '<adminhub checkout>/deploy/data/apps' }`) and run
+`bunx adminhub publish --env local`. Without `ADMINHUB_PUBLISH_KEY` the CLI asks for an
+admin login with the `adminhub/apps:publish` permission and creates the app on first publish.
+
 ## Protecting a backend
 
 Declare permissions and routes in `adminhub.yaml` (undeclared routes are rejected):
@@ -120,6 +126,27 @@ mux.Handle("/admin/", hub.Middleware(adminHandler))
 
 or let your gateway call `/internal/v1/authz` (see `examples/nginx/`). Any other language can
 call the same HTTP endpoint; `conformance/` describes the expected behaviour.
+
+## Security model
+
+- **No JavaScript sandbox between sub-apps.** Sub-apps run in the portal's page and
+  JavaScript realm and can read the user's access token. Sub-apps are trusted code:
+  publishing one is equivalent to changing the portal. Control it with publish keys and
+  the `adminhub/apps:publish` permission.
+- **Safe defaults.** Routes not declared in `adminhub.yaml` are rejected; the SDK and
+  gateways fail closed when AdminHub is unreachable; access tokens live only in memory and
+  the refresh credential is an `HttpOnly`, `SameSite=Strict` cookie; passwords are
+  argon2id with rate limits and lockout; keys are stored hashed and shown once;
+  revocation reaches every system within 30 seconds.
+- **Gateway prerequisites.** Business backends must be reachable only through the gateway
+  (or protected by the SDK in code). The gateway must overwrite every `X-Adminhub-*`
+  request header with AdminHub's answer and never pass client-sent ones through.
+- **Three permissions are super-admin level.** `adminhub/apps:write`,
+  `adminhub/keys:write` and `adminhub/apps:publish` let their holder run JavaScript in the
+  portal or redirect users' tokens to another server. Grant them only to fully trusted
+  people.
+
+Details and the vulnerability reporting process: [SECURITY.md](SECURITY.md).
 
 ## Production
 

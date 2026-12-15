@@ -71,9 +71,24 @@ bunx adminhub publish --env staging
 
 页面里通过 `useShell()`（或 `mount` 收到的 `ctx`）拿到 `basePath`、`user`、`can('refund:approve')`、带登录 token 的 `request('/admin/orders')` 和 `navigate()`。
 
+想在本地快速体验环境里试，就照 `examples/orders-react/adminhub.config.ts` 加一个 `local` 环境（`server: 'http://localhost:8000/api'`，`upload: { type: 'dir', dir: '<adminhub 仓库目录>/deploy/data/apps' }`），再执行 `bunx adminhub publish --env local`。没有设置 `ADMINHUB_PUBLISH_KEY` 时，命令行会要求用有 `adminhub/apps:publish` 权限的管理员账号登录，首次发布时自动创建该系统。
+
 ## 保护业务后端
 
-在 `adminhub.yaml` 里声明权限码和路由（未登记的路由一律拒绝），部署时 `adminhub push`。然后在 Go 后端里挂 SDK 中间件：
+在 `adminhub.yaml` 里声明权限码和路由（未登记的路由一律拒绝）：
+
+```yaml
+version: 1
+app: orders
+permissions:
+  - { code: "order:view", name: "查看订单" }
+  - { code: "refund:approve", name: "审核退款" }
+routes:
+  - { match: "GET /admin/orders", perm: "order:view" }
+  - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
+```
+
+部署时用 `adminhub push` 推送，然后在 Go 后端里挂 SDK 中间件：
 
 ```go
 hub := adminhub.New(adminhub.Config{BaseURL: os.Getenv("ADMINHUB_URL"), AppCode: "orders",
@@ -82,6 +97,15 @@ mux.Handle("/admin/", hub.Middleware(adminHandler))
 ```
 
 或者由网关调用 `/internal/v1/authz`（见 `examples/nginx/`）。其他语言直接调同一个 HTTP 接口即可，行为以 `conformance/` 为准。
+
+## 安全模型
+
+- **子应用之间没有 JS 沙箱**：子应用和门户在同一个页面、同一个 JS 环境里运行，能读到用户的访问 token。子应用是受信任的代码，发布子应用等同于修改门户；用发布密钥和 `adminhub/apps:publish` 权限把关。
+- **默认安全**：`adminhub.yaml` 里没登记的路由一律拒绝；AdminHub 不可用时 SDK 和网关一律拒绝；访问 token 只放内存，续期凭证是 `HttpOnly`、`SameSite=Strict` 的 cookie；密码用 argon2id，登录限流并在连续失败后锁定；密钥只存哈希、只显示一次；撤销在 30 秒内到达所有系统。
+- **网关模式的前提**：业务后端只能经网关访问（或在代码里用 SDK 保护）。网关必须用 AdminHub 返回的值覆盖所有 `X-Adminhub-*` 请求头，不能透传客户端自带的同名头。
+- **三个权限等同超级管理员**：`adminhub/apps:write`、`adminhub/keys:write`、`adminhub/apps:publish` 的持有人能在门户里运行 JS，或把用户的 token 引到别的服务器。只授予完全可信的人。
+
+详细说明和漏洞报告方式见 [SECURITY.md](SECURITY.md)。
 
 ## 生产部署
 
