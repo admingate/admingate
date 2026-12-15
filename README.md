@@ -4,7 +4,7 @@
 lives in its own repository and deploys on its own; each backend deploys on its own, in any
 language. Users get one address, one login, and the menus they are allowed to see.
 
-[中文说明](README.zh-CN.md) · [Design](docs/zh/design.md) · [Spec](docs/spec.md) · [Security](SECURITY.md)
+[中文说明](README.zh-CN.md) · [Docs](docs/README.md) · [Design](docs/en/design.md) · [Spec](docs/spec.md) · [Security](SECURITY.md)
 
 - **Micro-frontends without lock-in.** A sub-app is any ES module exporting
   `defineApp({ code, name, pages, mount, unmount })`. React, Vue, Svelte or plain JS —
