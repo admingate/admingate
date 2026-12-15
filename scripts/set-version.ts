@@ -14,9 +14,11 @@ const packages = ['packages/shell', 'packages/shell-react', 'packages/chakra-the
 const templates = ['packages/create-admingate/templates/react', 'packages/create-admingate/templates/vanilla']
 
 type Deps = Record<string, string> | undefined
+// Our packages: the @admingate scope plus the unscoped CLI package `admingate`.
+const ours = (name: string) => name.startsWith('@admingate/') || name === 'admingate'
 const caret = (deps: Deps, onlyCaret: boolean) => {
   for (const name of Object.keys(deps ?? {})) {
-    if (name.startsWith('@admingate/') && (!onlyCaret || deps![name].startsWith('^'))) deps![name] = `^${version}`
+    if (ours(name) && (!onlyCaret || deps![name].startsWith('^'))) deps![name] = `^${version}`
   }
 }
 

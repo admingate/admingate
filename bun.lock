@@ -30,8 +30,8 @@
         "@admingate/shell": "workspace:*",
       },
       "devDependencies": {
-        "admingate": "workspace:*",
         "@admingate/portal": "workspace:*",
+        "admingate": "workspace:*",
         "typescript": "^5.9.3",
         "vite": "^7.3.8",
       },
@@ -50,11 +50,11 @@
         "react-router": "^7.18.7",
       },
       "devDependencies": {
-        "admingate": "workspace:*",
         "@admingate/portal": "workspace:*",
         "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^5.2.0",
+        "admingate": "workspace:*",
         "typescript": "^5.9.3",
         "vite": "^7.3.8",
       },
@@ -113,7 +113,7 @@
       "name": "@admingate/shell-react",
       "version": "0.1.0",
       "dependencies": {
-        "@admingate/shell": "workspace:*",
+        "@admingate/shell": "workspace:^",
       },
       "devDependencies": {
         "@types/react": "^19.3.4",
@@ -130,8 +130,6 @@
   },
   "packages": {
     "@admingate/chakra-theme": ["@admingate/chakra-theme@workspace:packages/chakra-theme"],
-
-    "admingate": ["admingate@workspace:packages/cli"],
 
     "@admingate/portal": ["@admingate/portal@workspace:apps/portal"],
 
@@ -542,6 +540,8 @@
     "@zag-js/types": ["@zag-js/types@1.47.0", "", { "dependencies": { "csstype": "3.2.3" } }, "sha512-3TTiZR+PnODKSLl5PgpzS7QjBTQfB5K+M6q6NHXpr80Z9Rn2UxNoMFK3TA68lec5mryOvvum1P3EIS8Ho9NCGA=="],
 
     "@zag-js/utils": ["@zag-js/utils@1.47.0", "", {}, "sha512-vD4JoPJkFBGA2C5/HcfKrhkxqjFlJrfQj0wSoypvYghP1nJYaa6PNJs0zo3EeI4/NJ0EuJSnUg0zsCo+Dhm4iQ=="],
+
+    "admingate": ["admingate@workspace:packages/cli"],
 
     "babel-plugin-macros": ["babel-plugin-macros@3.1.0", "", { "dependencies": { "@babel/runtime": "^7.12.5", "cosmiconfig": "^7.0.0", "resolve": "^1.19.0" } }, "sha512-Cg7TFGpIr01vOQNODXOOaGz2NpCU5gl8x1qJFbb6hbZxR7XrcE2vtbAsTAbJ7/xwJtUuJEw8K8Zr/AE0LHlesg=="],
 
