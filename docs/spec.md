@@ -178,11 +178,11 @@ A service key that is missing, unknown, revoked, or belongs to another app than 
 
 Input: app code, original method, original path, `Authorization` header.
 
-1. Original method/URI from `X-Original-Method` + `X-Original-URI` (nginx) or `X-Forwarded-Method` + `X-Forwarded-Uri` (Traefik, Caddy); fall back to the authz request's own method and the `uri` query parameter. Strip the query string. Missing → 400.
+1. Original method/URI from `X-Original-Method` + `X-Original-URI` (nginx) or `X-Forwarded-Method` + `X-Forwarded-Uri` (Traefik, Caddy); fall back to the authz request's own method and the `uri` query parameter. Strip the query string. Missing → 400. If any `X-Original-*` header and any `X-Forwarded-Method`/`X-Forwarded-Uri` header are both present → 400 `bad_request` (Traefik/Caddy pass client headers through, so a client could inject `X-Original-*`).
 2. `OPTIONS` → 200 with no admin headers (CORS preflight never carries credentials).
-3. Match `<METHOD> <path>` against the app's route table. Matching uses a per-app `net/http.ServeMux` built from the routes (Go 1.22 pattern syntax: `{id}` one segment, `{rest...}` remainder, `GET` also matches `HEAD`, method-less pattern matches any method). Built when routes change; held in memory and refreshed from the DB at most every 5 s (so pushes reach every instance within 5 s). No match, or ServeMux would redirect (unclean path) → 403 `route_not_declared`.
+3. Match `<METHOD> <path>` against the app's route table. Matching uses a per-app `net/http.ServeMux` built from the routes (Go 1.22 pattern syntax: `{id}` one segment, `{rest...}` remainder, `GET` also matches `HEAD`, method-less pattern matches any method). Built when routes change; held in memory and refreshed from the DB at most every 5 s (so pushes reach every instance within 5 s). No match, or ServeMux would redirect (unclean path) → 403 `route_not_declared`. Also `route_not_declared`, before matching: the escaped path contains `%2f`, `%2e` or `%5c` (any case), the path contains `;` or `\`, or `path.Clean(path) != path` (a trailing `/` is kept).
 4. Route perm `public` → 200, no admin headers.
-5. Validate token (signature, exp, session row valid, admin enabled). Invalid/missing → 401 `unauthenticated`. Token validation result is cached per token for 30 s (only positive results; cache key = sha256 of token).
+5. Validate token (signature, exp, session row valid, admin enabled). Invalid/missing → 401 `unauthenticated`. Token validation result is cached per token for 30 s (only positive results; cache key = sha256 of token). Service keys are cached 30 s, unknown/revoked ones too (negative cache).
 6. Super admin, or the required full code is in the admin's permission set → 200, else 403 `forbidden`.
 
 200 response headers (the frozen gateway contract):
