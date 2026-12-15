@@ -1,0 +1,16 @@
+{
+  "name": "@adminhub/shell-react",
+  "version": "0.1.0",
+  "description": "React adapter for AdminHub sub-apps",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc -p tsconfig.json --noEmit", "test": "bun test" },
+  "dependencies": { "@adminhub/shell": "workspace:*" },
+  "peerDependencies": { "react": ">=18", "react-dom": ">=18" },
+  "devDependencies": { "@types/react": "^19.3.4", "@types/react-dom": "^19.3.0", "react": "^19.3.1", "react-dom": "^19.3.1", "typescript": "^5.9.3" }
+}
