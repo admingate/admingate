@@ -1,0 +1,7 @@
+{
+  "title": "AdminHub",
+  "logo": "/logo.svg",
+  "primaryColor": "#2563eb",
+  "server": "/api",
+  "messages": {}
+}

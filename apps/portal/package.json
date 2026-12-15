@@ -1,0 +1,30 @@
+{
+  "name": "@adminhub/portal",
+  "version": "0.1.0",
+  "description": "AdminHub portal: the site, and a prebuilt start() used by runStandalone",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./lib.d.ts", "default": "./dist/lib/index.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "lib.d.ts"],
+  "scripts": {
+    "dev": "vite --port 15173 --strictPort",
+    "build": "vite build && vite build --mode lib",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test",
+    "mock": "bun dev/mock.ts"
+  },
+  "devDependencies": {
+    "@chakra-ui/react": "^3.38.0",
+    "@emotion/cache": "^11.14.0",
+    "@emotion/react": "^11.14.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.3"
+  }
+}
