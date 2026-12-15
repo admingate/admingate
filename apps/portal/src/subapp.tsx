@@ -65,13 +65,13 @@ function AppHost({ app, host, localApp }: { app: App; host: HTMLElement; localAp
     return () => {
       dead = true
       el.removeAttribute('slot')
+      // Synchronously: the next app's effect runs right after this cleanup, and its <link>s
+      // must not be observed (and later disabled) as this app's.
+      stopHead()
       mounting
         .then(() => ok && def!.unmount(el))
         .catch((e) => console.error(`adminhub: unmount ${app.code}`, e))
-        .finally(() => {
-          el.remove()
-          stopHead()
-        })
+        .finally(() => el.remove())
     }
   }, [app.code, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
 
