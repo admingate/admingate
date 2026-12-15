@@ -84,7 +84,7 @@ export function Root({ session, config, t, locale, host, localApp }: Props) {
   )
 
   let body: ReactNode
-  if (status === 'boot') body = <Loading />
+  if (status === 'boot') body = <Box minH="100vh" bg="bg.muted"><Loading /></Box>
   else if (status === 'out' || !hub)
     body = (
       <Login

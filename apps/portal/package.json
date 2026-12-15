@@ -16,6 +16,7 @@
     "test": "bun test",
     "mock": "bun dev/mock.ts"
   },
+  "peerDependencies": { "@adminhub/shell": "^0.1.0" },
   "devDependencies": {
     "@chakra-ui/react": "^3.38.0",
     "@emotion/cache": "^11.14.0",
