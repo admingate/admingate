@@ -66,3 +66,38 @@ export interface StandaloneOptions {
   /** Element to render into. Default: document.body */
   container?: HTMLElement
 }
+
+/** Body of GET /v1/auth/profile. For super admins `permissions` is empty (they pass every check). */
+export interface Profile {
+  id: number
+  username: string
+  name: string
+  is_super: boolean
+  roles: { id: number; name: string }[]
+  /** Full codes, e.g. 'orders/refund:approve'. */
+  permissions: string[]
+}
+
+/** Portal runtime config (GET /config.json). Every field is optional. */
+export interface PortalConfig {
+  title?: string
+  logo?: string
+  /** Also exposed to sub-apps as `--adminhub-primary` on document.documentElement. */
+  primaryColor?: string
+  locale?: 'en' | 'zh-CN'
+  /** AdminHub server base. Default '/api'. */
+  server?: string
+  /** Message overrides per locale: { 'zh-CN': { key: text } }. */
+  messages?: Record<string, Record<string, string>>
+  /** Standalone only: backend base of the local app (the registry's api_base otherwise). */
+  apiBase?: string
+}
+
+/** Argument of `start()` exported by `@adminhub/portal`. */
+export interface StartOptions {
+  /** The portal creates its `#adminhub` shadow host inside this element. */
+  container: HTMLElement
+  config?: PortalConfig
+  /** Standalone mode: show only this app, no registry, dev-login when the server is cross-origin. */
+  localApp?: DefinedApp
+}
