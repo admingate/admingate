@@ -2,7 +2,7 @@
 
 **把多个各自开发、各自部署的管理后台，统一到一个门户里使用。** 每个后台前端是独立仓库、独立发布；每个后端独立部署，语言不限。使用者只有一个地址、登录一次，按权限看到自己能用的系统和菜单。
 
-[English](README.md) · [文档索引](docs/README.md) · [设计说明](docs/zh/design.md) · [实现规格（英文）](docs/spec.md) · [安全说明](SECURITY.md)
+[English](README.md) · [文档索引](docs/README.md) · [设计说明](docs/zh/design.md) · [实现规格](docs/zh/spec.md) · [安全说明](SECURITY.md)
 
 - **微前端，不绑框架**：子应用就是一个导出 `defineApp({ code, name, pages, mount, unmount })` 的 ES 模块，React、Vue、Svelte、原生 JS 都行；每个子应用自带框架，可以各自升级。
 - **账号权限集中管理**：管理员、角色、权限码、会话、审计日志都在一个很小的 Go 服务里；每个管理请求都在这里统一判断，未登记的接口一律拒绝。
