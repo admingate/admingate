@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -99,6 +100,7 @@ func initAdmin(ctx context.Context, db *pgxpool.Pool, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	*username = strings.ToLower(*username)
 	if !usernameRe.MatchString(*username) {
 		return errors.New("--username is required and must match " + usernameRe.String())
 	}

@@ -53,6 +53,7 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 	if !decode(w, r, &req) {
 		return
 	}
+	req.Username = strings.ToLower(req.Username) // usernames are case-insensitive
 	switch {
 	case !usernameRe.MatchString(req.Username):
 		badRequest(w, "username must match "+usernameRe.String())
@@ -65,11 +66,16 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		return
 	}
 	ctx := r.Context()
+	var hash string
+	if !s.argon(ctx, func() { hash = hashPassword(req.Password) }) {
+		writeErr(w, 429, "rate_limited", "server busy, try again later")
+		return
+	}
 	var out adminInfo
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var id int64
 		if err := tx.QueryRow(ctx, "insert into admins(username, name, password_hash, is_super) values ($1,$2,$3,$4) returning id",
-			req.Username, req.Name, hashPassword(req.Password), req.IsSuper).Scan(&id); err != nil {
+			req.Username, req.Name, hash, req.IsSuper).Scan(&id); err != nil {
 			return err
 		}
 		if err := setRoles(ctx, tx, id, req.RoleIDs); err != nil {
@@ -107,12 +113,12 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		badRequest(w, "password must be at least 10 characters")
 		return
 	}
-	var hash *string
-	if req.Password != nil {
-		h := hashPassword(*req.Password)
-		hash = &h
-	}
 	ctx := r.Context()
+	var hash *string
+	if req.Password != nil && !s.argon(ctx, func() { h := hashPassword(*req.Password); hash = &h }) {
+		writeErr(w, 429, "rate_limited", "server busy, try again later")
+		return
+	}
 	var after adminInfo
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		before, err := one[adminInfo](ctx, tx, "select "+adminCols+" from admins where id = $1 for update", id)
