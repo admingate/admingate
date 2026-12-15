@@ -1,0 +1,420 @@
+package main
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func writeFiles(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Vectors from the AWS Signature Version 4 documentation.
+func TestSignV4AWSVectors(t *testing.T) {
+	const emptySHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	cases := []struct {
+		name, method, url, secret, akid, region, service, date, want string
+		headers                                                      map[string]string
+	}{
+		{"iam ListUsers", "GET", "https://iam.amazonaws.com/?Action=ListUsers&Version=2010-05-08",
+			"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "AKIDEXAMPLE", "us-east-1", "iam", "20150830T123600Z",
+			"5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7",
+			map[string]string{"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"}},
+		{"s3 GET object", "GET", "https://examplebucket.s3.amazonaws.com/test.txt",
+			"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "AKIAIOSFODNN7EXAMPLE", "us-east-1", "s3", "20130524T000000Z",
+			"f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41",
+			map[string]string{"Range": "bytes=0-9", "X-Amz-Content-Sha256": emptySHA}},
+		{"s3 ListObjects", "GET", "https://examplebucket.s3.amazonaws.com/?max-keys=2&prefix=J",
+			"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "AKIAIOSFODNN7EXAMPLE", "us-east-1", "s3", "20130524T000000Z",
+			"34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7",
+			map[string]string{"X-Amz-Content-Sha256": emptySHA}},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(c.method, c.url, nil)
+		req.Host = "" // use URL host, as an outgoing client request does
+		for k, v := range c.headers {
+			req.Header.Set(k, v)
+		}
+		now, _ := time.Parse("20060102T150405Z", c.date)
+		signV4(req, c.akid, c.secret, c.region, c.service, emptySHA, now)
+		if got := req.Header.Get("Authorization"); !strings.HasSuffix(got, "Signature="+c.want) {
+			t.Errorf("%s: got %s", c.name, got)
+		}
+	}
+}
+
+func TestLoadConfigWithBun(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"adminhub.config.ts": `
+const pages: { path: string; title: string; perm?: string; menu?: boolean }[] = [
+  { path: 'list', title: 'Orders', perm: 'order:view', menu: true },
+]
+console.log('noise from the config')
+export default {
+  app: { code: 'orders', name: 'Orders', pages },
+  environments: { staging: { server: 'https://a.example.com/api', apiBase: 'https://api.example.com', upload: { type: 'dir', dir: 'out' } } },
+}
+`})
+	c, err := loadConfig(filepath.Join(dir, "adminhub.config.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := c.Environments["staging"]
+	if c.App.Code != "orders" || c.App.Pages[0].Perm != "order:view" || !c.App.Pages[0].Menu ||
+		c.Build != "bun run build" || c.OutDir != "dist" || env.APIBase != "https://api.example.com" || env.Upload.Dir != "out" {
+		t.Fatalf("config %+v", c)
+	}
+
+	writeFiles(t, dir, map[string]string{"bad.config.ts": `export default { app: { code: 'Bad Code', name: 'x' } }`})
+	if _, err := loadConfig(filepath.Join(dir, "bad.config.ts")); err == nil || !strings.Contains(err.Error(), "app.code") {
+		t.Fatalf("want app.code error, got %v", err)
+	}
+	if _, err := loadConfig(filepath.Join(dir, "missing.ts")); err == nil {
+		t.Fatal("want missing file error")
+	}
+}
+
+func TestViteEntry(t *testing.T) {
+	t.Run("css on entry", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{".vite/manifest.json": `{
+			"src/main.ts": {"file": "index.js", "src": "src/main.ts", "isEntry": true, "css": ["assets/index-a1.css"]},
+			"src/lazy.ts": {"file": "assets/lazy-b2.js", "isDynamicEntry": true, "css": ["assets/lazy-b2.css"]}
+		}`})
+		entry, styles, err := viteEntry(dir)
+		if err != nil || entry != "index.js" || !slices.Equal(styles, []string{"assets/index-a1.css"}) {
+			t.Fatalf("%q %q %v", entry, styles, err)
+		}
+	})
+	t.Run("css on statically imported chunk", func(t *testing.T) {
+		// preserveEntrySignatures 'exports-only' + lazy pages: the entry is a re-export
+		// and the CSS hangs on the shared chunk; dynamic imports must not contribute.
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{".vite/manifest.json": `{
+			"src/app.ts": {"file": "index.js", "isEntry": true, "imports": ["_app-x1.js"], "dynamicImports": ["src/pages/list.tsx"]},
+			"_app-x1.js": {"file": "assets/app-x1.js", "css": ["assets/app-x1.css"], "imports": ["_vendor-y2.js"]},
+			"_vendor-y2.js": {"file": "assets/vendor-y2.js", "css": ["assets/vendor-y2.css", "assets/app-x1.css"], "imports": ["_app-x1.js"]},
+			"src/pages/list.tsx": {"file": "assets/list-z3.js", "isDynamicEntry": true, "css": ["assets/list-z3.css"]}
+		}`})
+		entry, styles, err := viteEntry(dir)
+		if err != nil || entry != "index.js" || !slices.Equal(styles, []string{"assets/app-x1.css", "assets/vendor-y2.css"}) {
+			t.Fatalf("%q %q %v", entry, styles, err)
+		}
+	})
+	t.Run("errors", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, _, err := viteEntry(dir); err == nil || !strings.Contains(err.Error(), "build.manifest") {
+			t.Fatalf("missing manifest: %v", err)
+		}
+		writeFiles(t, dir, map[string]string{".vite/manifest.json": `{"a": {"file": "a.js", "isEntry": true}, "b": {"file": "b.js", "isEntry": true}}`})
+		if _, _, err := viteEntry(dir); err == nil || !strings.Contains(err.Error(), "found 2") {
+			t.Fatalf("two entries: %v", err)
+		}
+	})
+}
+
+func testUploader(t *testing.T, up uploader, root string) {
+	t.Helper()
+	src := t.TempDir()
+	writeFiles(t, src, map[string]string{"index.js": "export default 1", "assets/a.css": "a{}", ".vite/manifest.json": "{}"})
+	if err := up.put(src, "orders/1.0.0-abc"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "orders/1.0.0-abc/assets/a.css"))
+	if err != nil || string(got) != "a{}" {
+		t.Fatalf("copied file: %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "orders/1.0.0-abc/.vite")); !os.IsNotExist(err) {
+		t.Fatal(".vite must not be uploaded")
+	}
+	if err := up.put(src, "orders/1.0.0-abc"); err == nil {
+		t.Fatal("second put must refuse to overwrite")
+	}
+	if err := up.remove("orders/1.0.0-abc"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "orders/1.0.0-abc")); !os.IsNotExist(err) {
+		t.Fatal("remove left files behind")
+	}
+}
+
+func TestDirUpload(t *testing.T) {
+	root := t.TempDir()
+	testUploader(t, dirUploader{root}, root)
+}
+
+// A fake ssh that runs the remote script locally exercises the whole ssh/tar path.
+func TestSSHUpload(t *testing.T) {
+	bin := t.TempDir()
+	writeFiles(t, bin, map[string]string{"ssh": "#!/bin/sh\n[ \"$1\" = static-host ] || exit 255\nexec sh -c \"$2\"\n"})
+	os.Chmod(filepath.Join(bin, "ssh"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root := filepath.Join(t.TempDir(), "it's apps") // quoting
+	testUploader(t, sshUploader{"static-host", root}, root)
+}
+
+// fakeS3 is a minimal path-style S3: PUT, DELETE, ListObjectsV2 (with pagination).
+type fakeS3 struct {
+	mu   sync.Mutex
+	objs map[string]http.Header
+}
+
+func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=AK/") {
+		w.WriteHeader(403)
+		return
+	}
+	key := strings.TrimPrefix(r.URL.Path, "/bucket/")
+	switch r.Method {
+	case "PUT":
+		io.Copy(io.Discard, r.Body)
+		f.objs[key] = r.Header.Clone()
+	case "DELETE":
+		delete(f.objs, key)
+		w.WriteHeader(204)
+	case "GET":
+		var keys []string
+		for k := range f.objs {
+			if strings.HasPrefix(k, r.URL.Query().Get("prefix")) && k > r.URL.Query().Get("continuation-token") {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		type obj struct{ Key string }
+		res := struct {
+			XMLName               xml.Name `xml:"ListBucketResult"`
+			IsTruncated           bool
+			NextContinuationToken string `xml:",omitempty"`
+			Contents              []obj
+		}{}
+		for i, k := range keys {
+			if i == 1 { // one key per page to exercise pagination
+				res.IsTruncated, res.NextContinuationToken = true, keys[0]
+				break
+			}
+			res.Contents = append(res.Contents, obj{k})
+		}
+		xml.NewEncoder(w).Encode(res)
+	}
+}
+
+func TestS3Upload(t *testing.T) {
+	f := &fakeS3{objs: map[string]http.Header{}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	t.Setenv("AWS_ACCESS_KEY_ID", "AK")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "SK")
+	up, err := newUploader(uploadConfig{Type: "s3", Bucket: "bucket", Region: "auto", Endpoint: srv.URL, Prefix: "/apps/"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := t.TempDir()
+	writeFiles(t, src, map[string]string{"index.js": "x", "assets/a.css": "a{}", "assets/f.woff2": "f", ".vite/manifest.json": "{}"})
+	if err := up.put(src, "orders/v1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.objs) != 3 {
+		t.Fatalf("objects %v", f.objs)
+	}
+	for k, ct := range map[string]string{"apps/orders/v1/index.js": "text/javascript; charset=utf-8", "apps/orders/v1/assets/a.css": "text/css; charset=utf-8", "apps/orders/v1/assets/f.woff2": "font/woff2"} {
+		if h := f.objs[k]; h == nil || h.Get("Content-Type") != ct || h.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			t.Errorf("%s: %v", k, h)
+		}
+	}
+	if err := up.put(src, "orders/v1"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("want exists error, got %v", err)
+	}
+	f.objs["apps/orders/v10/keep.js"] = http.Header{} // prefix must end with '/'
+	if err := up.remove("orders/v1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.objs) != 1 {
+		t.Fatalf("remove left %v", f.objs)
+	}
+	if _, err := newUploader(uploadConfig{Type: "s3", Bucket: "b"}, ""); err == nil {
+		t.Fatal("missing region must fail")
+	}
+}
+
+func TestPushValidation(t *testing.T) {
+	dir := t.TempDir()
+	good := `version: 1
+app: orders
+permissions:
+  - { code: "order:view", name: "View orders" }
+  - { code: "refund:approve", name: "Approve refunds", type: api, sort: 20 }
+  - { code: "report:menu", name: "Reports menu", type: menu }
+routes:
+  - { match: "GET /admin/orders", perm: "order:view" }
+  - { match: "GET /admin/orders/{id}", perm: "order:view" }
+  - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
+  - { match: "ANY /admin/reports/{rest...}", perm: "order:view" }
+  - { match: "GET /admin/health", perm: "public" }
+`
+	writeFiles(t, dir, map[string]string{"good.yaml": good})
+	d, err := readDeclaration(filepath.Join(dir, "good.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Permissions[0].Type != "api" || len(d.Routes) != 5 {
+		t.Fatalf("%+v", d)
+	}
+
+	bad := map[string]string{
+		"version: 2\napp: orders\n":                                     "version must be 1",
+		"version: 1\napp: Orders\n":                                     `app "Orders"`,
+		"version: 1\napp: apps\n":                                       `app "apps"`,
+		"version: 1\napp: orders\nextra: 1\n":                           "field extra not found",
+		"version: 1\napp: orders\npermissions: [{code: view, name: V}]": "short code",
+		"version: 1\napp: orders\npermissions: [{code: 'a:b', name: A}, {code: 'a:b', name: B}]":              "duplicate code",
+		"version: 1\napp: orders\npermissions: [{code: 'a:b'}]":                                               "name is required",
+		"version: 1\napp: orders\npermissions: [{code: 'a:b', name: A, type: page}]":                          `type must be`,
+		"version: 1\napp: orders\nroutes: [{match: 'FETCH /x', perm: public}]":                                "METHOD one of",
+		"version: 1\napp: orders\nroutes: [{match: 'GET x', perm: public}]":                                   `path must start with "/"`,
+		"version: 1\napp: orders\nroutes: [{match: 'GET /x', perm: 'a:b'}]":                                   `perm "a:b" is not declared`,
+		"version: 1\napp: orders\nroutes: [{match: 'GET /x/{id', perm: public}]":                              "bad wildcard",
+		"version: 1\napp: orders\nroutes: [{match: 'GET /x', perm: public}, {match: 'GET /x', perm: public}]": "conflicts with",
+	}
+	for y, want := range bad {
+		writeFiles(t, dir, map[string]string{"bad.yaml": y})
+		_, err := readDeclaration(filepath.Join(dir, "bad.yaml"))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: want error containing %q, got %v", y, want, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "registered at") {
+			t.Errorf("error leaks CLI source location: %v", err)
+		}
+	}
+}
+
+func TestPush(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PUT" || r.URL.Path != "/internal/v1/apps/orders/manifest" || r.Header.Get("X-Adminhub-Service-Key") != "ahs_k" {
+			w.WriteHeader(500)
+			w.Write([]byte(`{"error":"invalid_service_key"}`))
+			return
+		}
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(`{"permissions":1,"routes":1,"unused":["orders/old:thing"]}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"adminhub.yaml": "version: 1\napp: orders\npermissions: [{code: 'order:view', name: V}]\nroutes: [{match: 'GET /admin/orders', perm: 'order:view'}]\n"})
+	file := filepath.Join(dir, "adminhub.yaml")
+	if err := push(file, srv.URL+"/", "ahs_k"); err != nil {
+		t.Fatal(err)
+	}
+	perms := got["permissions"].([]any)[0].(map[string]any)
+	if got["version"] != 1.0 || got["app"] != "orders" || perms["code"] != "order:view" || perms["type"] != "api" {
+		t.Fatalf("body %v", got)
+	}
+	err := push(file, srv.URL, "ahs_wrong")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 500 invalid_service_key") {
+		t.Fatalf("got %v", err)
+	}
+	if err := push(file, "", "ahs_k"); err == nil {
+		t.Fatal("missing server must fail")
+	}
+}
+
+func TestPublishEndToEnd(t *testing.T) {
+	var reg map[string]any
+	registerStatus, protocols := 200, "[1]"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/adminhub-portal.json":
+			w.Write([]byte(`{"name":"adminhub-portal","version":"1.0.0","protocols":` + protocols + `}`))
+		case "/api/v1/apps/register":
+			if r.Header.Get("Authorization") != "Bearer ahp_test" {
+				w.WriteHeader(401)
+				return
+			}
+			json.NewDecoder(r.Body).Decode(&reg)
+			w.WriteHeader(registerStatus)
+			if registerStatus != 200 {
+				w.Write([]byte(`{"error":"bad_request","message":"nope"}`))
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"app": map[string]any{"entry": reg["entry"]}, "pruned": []string{"0.9.0", "../../etc"}})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	root := filepath.Join(dir, "srv")
+	writeFiles(t, dir, map[string]string{
+		"adminhub.config.ts": `export default {
+  app: { code: 'orders', name: 'Orders', pages: [{ path: 'list', title: 'List', perm: 'order:view', menu: true }] },
+  environments: { staging: { server: '` + srv.URL + `/api', apiBase: 'https://orders-api.example.com', upload: { type: 'dir', dir: 'srv' } } },
+}`,
+		"package.json":              `{"version":"1.2.3"}`,
+		"dist/index.js":             "export default {}",
+		"dist/assets/app.css":       "a{}",
+		"dist/.vite/manifest.json":  `{"src/main.ts":{"file":"index.js","isEntry":true,"css":["assets/app.css"]}}`,
+		"srv/orders/0.9.0/index.js": "old",
+	})
+	t.Setenv("ADMINHUB_PUBLISH_KEY", "ahp_test")
+	cfg := filepath.Join(dir, "adminhub.config.ts")
+	if err := run([]string{"publish", "--env", "staging", "--config", cfg, "--skip-build"}); err != nil {
+		t.Fatal(err)
+	}
+	ver, _ := reg["version"].(string)
+	if !versionRe.MatchString(ver) || reg["entry"] != "/apps/orders/"+ver+"/index.js" ||
+		reg["styles"].([]any)[0] != "/apps/orders/"+ver+"/assets/app.css" || reg["protocol"] != 1.0 ||
+		reg["api_base"] != "https://orders-api.example.com" || reg["pages"].([]any)[0].(map[string]any)["perm"] != "order:view" {
+		t.Fatalf("register body %v", reg)
+	}
+	if _, err := os.Stat(filepath.Join(root, "orders", ver, "index.js")); err != nil {
+		t.Fatal("new version not uploaded")
+	}
+	if _, err := os.Stat(filepath.Join(root, "orders/0.9.0")); !os.IsNotExist(err) {
+		t.Fatal("pruned version not deleted")
+	}
+
+	// Failed register removes the upload so the next run can retry.
+	os.RemoveAll(filepath.Join(root, "orders"))
+	registerStatus = 400
+	err := run([]string{"publish", "--env", "staging", "--config", cfg, "--skip-build"})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 400 bad_request: nope") {
+		t.Fatalf("got %v", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(root, "orders")); len(entries) != 0 {
+		t.Fatalf("upload not cleaned after failed register: %v", entries)
+	}
+
+	protocols = "[2]"
+	if err := run([]string{"publish", "--env", "staging", "--config", cfg, "--skip-build"}); err == nil || !strings.Contains(err.Error(), "needs protocol 1") {
+		t.Fatalf("unsupported portal: %v", err)
+	}
+	if err := run([]string{"publish", "--env", "prod", "--config", cfg, "--skip-build"}); err == nil || !strings.Contains(err.Error(), "available: staging") {
+		t.Fatalf("unknown env: %v", err)
+	}
+	if err := run([]string{"rollback", "--env", "staging", "--config", cfg}); err == nil || !strings.Contains(err.Error(), "wrong number of arguments") {
+		t.Fatalf("rollback without version: %v", err)
+	}
+}
