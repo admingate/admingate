@@ -1,0 +1,157 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"regexp"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+var (
+	permRe       = regexp.MustCompile(`^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$`)
+	registeredAt = regexp.MustCompile(` \(registered at [^)]*\)`)
+	routeMethods = map[string]bool{"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "ANY": true}
+)
+
+// declaration is adminhub.yaml (spec §7). The same field names are sent as JSON.
+type declaration struct {
+	Version     int         `json:"version"`
+	App         string      `json:"app"`
+	Permissions []declPerm  `json:"permissions"`
+	Routes      []declRoute `json:"routes"`
+}
+
+type declPerm struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Sort int    `json:"sort,omitempty"`
+}
+
+type declRoute struct {
+	Match string `json:"match"`
+	Perm  string `json:"perm"`
+}
+
+func readDeclaration(file string) (*declaration, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	d := &declaration{}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(d); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	if err := d.validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return d, nil
+}
+
+// validate applies the rules of spec §7 and fills defaults (type: api).
+func (d *declaration) validate() error {
+	var errs []string
+	if d.Version != 1 {
+		errs = append(errs, fmt.Sprintf("version must be 1, got %d", d.Version))
+	}
+	if !appCodeRe.MatchString(d.App) || reserved[d.App] {
+		errs = append(errs, fmt.Sprintf("app %q must match %s and not be adminhub/api/apps/assets", d.App, appCodeRe))
+	}
+	perms := map[string]bool{}
+	for i := range d.Permissions {
+		p := &d.Permissions[i]
+		at := fmt.Sprintf("permissions[%d] %q", i, p.Code)
+		switch {
+		case !permRe.MatchString(p.Code):
+			errs = append(errs, at+": code must be a short code module:action matching "+permRe.String())
+		case perms[p.Code]:
+			errs = append(errs, at+": duplicate code")
+		}
+		if p.Name == "" {
+			errs = append(errs, at+": name is required")
+		}
+		if p.Type == "" {
+			p.Type = "api"
+		} else if p.Type != "api" && p.Type != "menu" {
+			errs = append(errs, at+`: type must be "api" or "menu"`)
+		}
+		perms[p.Code] = true
+	}
+	mux := http.NewServeMux()
+	for i, r := range d.Routes {
+		at := fmt.Sprintf("routes[%d] %q", i, r.Match)
+		method, p, _ := strings.Cut(r.Match, " ")
+		switch {
+		case !routeMethods[method]:
+			errs = append(errs, at+`: match must be "<METHOD> <path>", METHOD one of GET HEAD POST PUT PATCH DELETE ANY`)
+		case !strings.HasPrefix(p, "/"):
+			errs = append(errs, at+`: path must start with "/"`)
+		default:
+			pattern := r.Match
+			if method == "ANY" {
+				pattern = p
+			}
+			if err := register(mux, pattern); err != nil {
+				errs = append(errs, at+": "+err.Error())
+			}
+		}
+		if r.Perm != "public" && !perms[r.Perm] {
+			errs = append(errs, fmt.Sprintf(`%s: perm %q is not declared in permissions (or use "public")`, at, r.Perm))
+		}
+	}
+	if d.Permissions == nil {
+		d.Permissions = []declPerm{}
+	}
+	if d.Routes == nil {
+		d.Routes = []declRoute{}
+	}
+	if len(errs) > 0 {
+		return errors.New("invalid declaration:\n  " + strings.Join(errs, "\n  "))
+	}
+	return nil
+}
+
+// register adds pattern to mux, turning ServeMux's panics (invalid or conflicting
+// patterns) into errors, so the CLI accepts exactly what the server's matcher accepts.
+func register(mux *http.ServeMux, pattern string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errors.New(registeredAt.ReplaceAllString(fmt.Sprint(r), ""))
+		}
+	}()
+	mux.HandleFunc(pattern, func(http.ResponseWriter, *http.Request) {})
+	return nil
+}
+
+func push(file, server, key string) error {
+	d, err := readDeclaration(file)
+	if err != nil {
+		return err
+	}
+	if server == "" {
+		return errors.New("--server or $ADMINHUB_URL (AdminHub internal URL) is required")
+	}
+	if key == "" {
+		return errors.New("$ADMINHUB_SERVICE_KEY is required")
+	}
+	var res struct {
+		Permissions, Routes int
+		Unused              []string
+	}
+	u := strings.TrimRight(server, "/") + "/internal/v1/apps/" + d.App + "/manifest"
+	if err := callJSON("PUT", u, http.Header{"X-Adminhub-Service-Key": {key}}, d, &res); err != nil {
+		return err
+	}
+	fmt.Printf("Pushed %s: %d permissions, %d routes\n", d.App, res.Permissions, res.Routes)
+	if len(res.Unused) > 0 {
+		fmt.Printf("No longer declared (marked unused, delete them in the portal when safe): %s\n", strings.Join(res.Unused, ", "))
+	}
+	return nil
+}
