@@ -1,6 +1,7 @@
 import { Avatar, Box, Button, Flex, Image, Link, Menu, Portal, Stack, Text } from '@chakra-ui/react'
 import { can, navigate, type DefinedApp, type PortalConfig, type Profile, type Session } from '@admingate/shell'
 import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { isSuperOf } from '@admingate/shell'
 import { AdminArea } from './admin'
 import { Account } from './account'
 import { callApi, Empty, ErrorBox, HubContext, Icon, Loading, redirect, Toasts, useHub, usePath, type App, type Hub } from './hub'
@@ -142,6 +143,8 @@ function Frame({ hub, path, host, localApp, appsError, appsLoaded }: { hub: Hub;
   else if (app) {
     const current = matchPage(app.pages, rest)
     nav = menuPages(app, profile).map((p) => ({ label: p.title, href: `/${app.code}/${p.path}`, icon: p.icon, active: p === current }))
+    // Its super admins manage members and roles right from the system.
+    if (!standalone && isSuperOf(profile, app.code)) nav.push({ label: t('members.manage'), href: `/_admin/apps/${app.code}`, icon: 'users', active: false })
     content = <AppView app={app} rest={rest} host={host} localApp={localApp} />
     padded = false
   } else content = <Empty title={t('notFound')} description={t('notFound.desc')} />

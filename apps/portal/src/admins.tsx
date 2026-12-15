@@ -9,7 +9,11 @@ export interface AdminInfo {
   name: string
   enabled: boolean
   is_super: boolean
+  /** Top-level roles. */
   role_ids: number[]
+  super_apps: string[]
+  /** Roles granted by the systems, as '<app>/<role name>'. */
+  app_roles: string[]
   locked_until: string | null
   created_at: string
   updated_at: string
@@ -89,6 +93,12 @@ export function Admins() {
                             <Badge colorPalette="gray" key={id} variant="outline">
                               {roleName(id)}
                             </Badge>
+                          ))}
+                          {a.super_apps.map((c) => (
+                            <Badge colorPalette="purple" key={`super/${c}`} variant="outline">{t('admins.superOf', { app: c })}</Badge>
+                          ))}
+                          {a.app_roles.map((r) => (
+                            <Badge colorPalette="blue" key={r} variant="outline">{r}</Badge>
                           ))}
                         </HStack>
                       </Table.Cell>
@@ -190,7 +200,7 @@ function AdminDialog({ admin, roles, onClose, onDone }: { admin?: AdminInfo; rol
       )}
       {can('admingate/roles:read') && (
         <Stack gap="1.5">
-          <Text textStyle="sm" fontWeight="medium">{t('admin.roles')}</Text>
+          <Text textStyle="sm" fontWeight="medium">{t('roles.top')}</Text>
           {roles?.length ? (
             <SimpleGrid columns={{ base: 1, sm: 2 }} gap="2" w="full">
               {roles.map((r) => (
@@ -202,6 +212,7 @@ function AdminDialog({ admin, roles, onClose, onDone }: { admin?: AdminInfo; rol
           ) : (
             <Text textStyle="sm" color="fg.muted">{t('roles.none')}</Text>
           )}
+          <Text textStyle="xs" color="fg.muted">{t('admins.rolesHint')}</Text>
         </Stack>
       )}
       {admin && admin.id !== profile.id && (

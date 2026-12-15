@@ -1,6 +1,11 @@
 import { Alert, Badge, Box, Button, Code, DataList, Field, HStack, Input, Link, NativeSelect, SimpleGrid, Stack, Table, Tabs, Text } from '@chakra-ui/react'
 import { navigate } from '@admingate/shell'
 import { useState } from 'react'
+import { isSuperOf } from '@admingate/shell'
+import { Permissions } from './admin'
+import { Members } from './members'
+import { OwnerField } from './register-keys'
+import { Roles } from './roles'
 import { Empty, ErrorBox, errorText, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, TableBox, Toggle, useHub, useLoad, type App } from './hub'
 
 interface AppAdmin extends Omit<App, 'entry' | 'version' | 'protocol'> {
@@ -40,6 +45,32 @@ const CODE = /^[a-z][a-z0-9-]{1,31}$/
 const RESERVED = ['admingate', 'api', 'apps', 'assets', 'login']
 
 export function Apps() {
+  const { can } = useHub()
+  return can('admingate/apps:read') ? <AllApps /> : <OwnApps />
+}
+
+/** The systems the admin is a super admin of, for someone without AdminGate permissions. */
+function OwnApps() {
+  const { t, profile } = useHub()
+  return (
+    <>
+      <PageHeader title={t('admin.apps')} note={t('apps.ownNote')} />
+      <SimpleGrid columns={{ base: 1, sm: 2, lg: 3 }} gap="3">
+        {profile.super_apps?.map((a) => (
+          <Link
+            key={a.code} href={`/_admin/apps/${a.code}`} onClick={(e) => (e.preventDefault(), navigate(`/_admin/apps/${a.code}`))}
+            display="block" bg="bg" borderWidth="1px" borderRadius="md" p="4" color="fg" _hover={{ borderColor: 'brand.solid', textDecoration: 'none' }}
+          >
+            <Text fontWeight="medium">{a.name}</Text>
+            <Text textStyle="xs" fontFamily="mono" color="fg.muted">{a.code}</Text>
+          </Link>
+        ))}
+      </SimpleGrid>
+    </>
+  )
+}
+
+function AllApps() {
   const { api, t, can, locale } = useHub()
   const list = useLoad(() => api<{ items: AppAdmin[] }>('/v1/admin/apps'))
   const [creating, setCreating] = useState(false)
@@ -102,6 +133,7 @@ function AppStatus({ app }: { app: AppAdmin }) {
 function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string): void }) {
   const { api, t } = useHub()
   const [f, setF] = useState({ code: '', name: '', sort: '0', api_base: '' })
+  const [owner, setOwner] = useState<number>()
   const bad = f.code !== '' && (!CODE.test(f.code) || RESERVED.includes(f.code))
   return (
     <FormDialog
@@ -109,7 +141,7 @@ function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string):
       onClose={onClose}
       onSubmit={async () => {
         if (bad) throw new Error(t('apps.codeInvalid'))
-        await api('/v1/admin/apps', 'POST', { code: f.code, name: f.name, sort: Number(f.sort) || 0, api_base: f.api_base })
+        await api('/v1/admin/apps', 'POST', { code: f.code, name: f.name, sort: Number(f.sort) || 0, api_base: f.api_base, owner_id: owner })
         notify(t('saved'))
         onDone(f.code)
       }}
@@ -121,6 +153,7 @@ function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string):
         <Field.ErrorText>{t('apps.codeInvalid')}</Field.ErrorText>
       </Field.Root>
       <AppFields f={f} setF={(v) => setF({ ...f, ...v })} />
+      <OwnerField value={owner} onChange={setOwner} />
     </FormDialog>
   )
 }
@@ -150,38 +183,57 @@ function AppFields({ f, setF, readOnly }: { f: Editable; setF(v: Partial<Editabl
 }
 
 export function AppDetail({ code }: { code: string }) {
-  const { api, t } = useHub()
-  const apps = useLoad(() => api<{ items: AppAdmin[] }>('/v1/admin/apps'), [code])
+  const { api, t, can, profile } = useHub()
+  const read = can('admingate/apps:read') // settings, versions and keys belong to the top level
+  const apps = useLoad(() => (read ? api<{ items: AppAdmin[] }>('/v1/admin/apps') : Promise.resolve({ items: [] as AppAdmin[] })), [code, read])
   if (apps.error) return <ErrorBox error={apps.error} retry={apps.reload} />
   if (!apps.data) return <Loading />
   const app = apps.data.items.find((a) => a.code === code)
-  if (!app) return <Empty title={t('notFound')} />
+  const own = isSuperOf(profile, code)
+  const name = app?.name ?? (own && !read && profile.super_apps?.find((a) => a.code === code)?.name)
+  if (!name) return <Empty title={t('notFound')} />
   return (
     <>
       <Link href="/_admin/apps" onClick={(e) => (e.preventDefault(), navigate('/_admin/apps'))} textStyle="sm" color="fg.muted" mb="2">
         ← {t('admin.apps')}
       </Link>
-      <PageHeader title={app.name}>
+      <PageHeader title={name}>
         <HStack>
-          <Code>{app.code}</Code>
-          <AppStatus app={app} />
+          <Code>{code}</Code>
+          {app && <AppStatus app={app} />}
         </HStack>
       </PageHeader>
-      <Tabs.Root defaultValue="settings" variant="line" lazyMount>
-        <Tabs.List mb="4">
-          <Tabs.Trigger value="settings">{t('apps.settings')}</Tabs.Trigger>
-          <Tabs.Trigger value="versions">{t('apps.versions')}</Tabs.Trigger>
-          <Tabs.Trigger value="keys">{t('apps.keys')}</Tabs.Trigger>
+      <Tabs.Root key={code} defaultValue={own ? 'members' : 'settings'} variant="line" lazyMount unmountOnExit>
+        <Tabs.List mb="4" overflowX="auto" overflowY="hidden">
+          {own && (
+            <>
+              <Tabs.Trigger value="members">{t('members')}</Tabs.Trigger>
+              <Tabs.Trigger value="roles">{t('admin.roles')}</Tabs.Trigger>
+              <Tabs.Trigger value="permissions">{t('admin.permissions')}</Tabs.Trigger>
+            </>
+          )}
+          {app && (
+            <>
+              <Tabs.Trigger value="settings">{t('apps.settings')}</Tabs.Trigger>
+              <Tabs.Trigger value="versions">{t('apps.versions')}</Tabs.Trigger>
+              <Tabs.Trigger value="keys">{t('apps.keys')}</Tabs.Trigger>
+            </>
+          )}
         </Tabs.List>
-        <Tabs.Content value="settings">
-          <Settings app={app} onDone={apps.reload} />
-        </Tabs.Content>
-        <Tabs.Content value="versions">
-          <Versions app={app} onDone={apps.reload} />
-        </Tabs.Content>
-        <Tabs.Content value="keys">
-          <Keys app={app} />
-        </Tabs.Content>
+        {own && (
+          <>
+            <Tabs.Content value="members"><Members app={code} /></Tabs.Content>
+            <Tabs.Content value="roles"><Roles app={code} /></Tabs.Content>
+            <Tabs.Content value="permissions"><Permissions scope={code} /></Tabs.Content>
+          </>
+        )}
+        {app && (
+          <>
+            <Tabs.Content value="settings"><Settings app={app} onDone={apps.reload} /></Tabs.Content>
+            <Tabs.Content value="versions"><Versions app={app} onDone={apps.reload} /></Tabs.Content>
+            <Tabs.Content value="keys"><Keys app={app} /></Tabs.Content>
+          </>
+        )}
       </Tabs.Root>
     </>
   )
@@ -418,7 +470,7 @@ function Keys({ app }: { app: AppAdmin }) {
   )
 }
 
-function SecretDialog({ secret, onClose }: { secret: string; onClose(): void }) {
+export function SecretDialog({ secret, onClose }: { secret: string; onClose(): void }) {
   const { t } = useHub()
   const [copied, setCopied] = useState(false)
   return (

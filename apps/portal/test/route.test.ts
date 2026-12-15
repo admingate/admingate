@@ -36,8 +36,15 @@ test('pages the user lacks are denied; super admins and unknown pages pass', () 
 
 test('admin sections follow admingate permissions', () => {
   expect(adminSections(profile(['admingate/roles:read'])).map((s) => s.key)).toEqual(['roles', 'permissions'])
-  expect(adminSections(profile([], true)).length).toBe(5)
+  expect(adminSections(profile([], true)).length).toBe(6)
   expect(adminSections(profile(['orders/x:y']))).toEqual([])
+})
+
+test('the super admin of a system passes its checks and sees only its management', () => {
+  const p = { ...profile([]), super_apps: [{ code: 'orders', name: 'Orders' }] }
+  expect(adminSections(p).map((s) => s.key)).toEqual(['apps'])
+  expect(resolveApp(app, 'hidden', p)).toEqual({})
+  expect(resolveApp({ ...app, code: 'billing' }, 'hidden', p)).toEqual({ denied: true })
 })
 
 test('splitPath', () => {

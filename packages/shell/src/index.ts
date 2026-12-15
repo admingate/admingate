@@ -2,7 +2,7 @@ import { PROTOCOL, type AppContext, type AppDefinition, type DefinedApp } from '
 
 export * from './types'
 export { createSession, HubError, fail, type Session, type SessionOptions } from './session'
-export { createContext, can, navigate } from './context'
+export { createContext, can, isSuperOf, navigate } from './context'
 
 const CODE = /^[a-z][a-z0-9-]{1,31}$/
 const RESERVED = new Set(['admingate', 'api', 'apps', 'assets', 'login'])

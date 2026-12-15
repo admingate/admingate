@@ -238,12 +238,18 @@ export function FormDialog(props: {
   )
 }
 
-export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
+/** An empty title (inside a tab) leaves the note and the buttons. */
+export function PageHeader({ title, note, children }: { title: string; note?: string; children?: ReactNode }) {
   return (
     <Stack direction="row" align="center" justify="space-between" mb="4" gap="3" wrap="wrap">
-      <Text as="h1" textStyle="xl" fontWeight="semibold">
-        {title}
-      </Text>
+      <Box flex="1" minW="200px">
+        {title && (
+          <Text as="h1" textStyle="xl" fontWeight="semibold">
+            {title}
+          </Text>
+        )}
+        {note && <Text textStyle="sm" color="fg.muted">{note}</Text>}
+      </Box>
       <Stack direction="row" gap="2">
         {children}
       </Stack>

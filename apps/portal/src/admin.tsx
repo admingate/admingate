@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Admins } from './admins'
 import { AppDetail, Apps } from './apps'
 import { Empty, ErrorBox, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, redirect, TableBox, Check, useHub, useLoad } from './hub'
-import { Roles, type Permission } from './roles'
+import { RegisterKeys } from './register-keys'
+import { Roles, scopeBase, type Permission } from './roles'
 import { ADMIN_SECTIONS, adminSections } from './route'
 
 export function AdminArea({ section, sub }: { section: string; sub: string }) {
@@ -23,23 +24,26 @@ export function AdminArea({ section, sub }: { section: string; sub: string }) {
   if (section === 'admins') return <Admins />
   if (section === 'roles') return <Roles />
   if (section === 'apps') return sub ? <AppDetail code={sub} /> : <Apps />
+  if (section === 'register-keys') return <RegisterKeys />
   if (section === 'permissions') return <Permissions />
   return <Audit />
 }
 
-function Permissions() {
+/** Every permission, or with `scope` those of one system (for its super admins). */
+export function Permissions({ scope }: { scope?: string }) {
   const { api, t, can } = useHub()
-  const list = useLoad(() => api<{ items: Permission[] }>('/v1/admin/permissions'))
+  const base = scopeBase(scope)
+  const list = useLoad(() => api<{ items: Permission[] }>(`${base}/permissions`), [base])
   const [app, setApp] = useState('')
   const [unusedOnly, setUnusedOnly] = useState(false)
   const [target, setTarget] = useState<Permission | null>(null)
   const appCodes = useMemo(() => [...new Set(list.data?.items.map((p) => p.app_code))], [list.data])
   const filtered = list.data && { items: list.data.items.filter((p) => (!app || p.app_code === app) && (!unusedOnly || p.unused)) }
-  const del = can('admingate/permissions:write')
+  const del = !!scope || can('admingate/permissions:write')
   return (
     <>
-      <PageHeader title={t('admin.permissions')}>
-        <NativeSelect.Root size="sm" w="180px">
+      <PageHeader title={scope ? '' : t('admin.permissions')} note={t('perm.note')}>
+        {!scope && <NativeSelect.Root size="sm" w="180px">
           <NativeSelect.Field value={app} onChange={(e) => setApp(e.target.value)} aria-label={t('perm.app')}>
             <option value="">{t('perm.allApps')}</option>
             {appCodes.map((c) => (
@@ -47,7 +51,7 @@ function Permissions() {
             ))}
           </NativeSelect.Field>
           <NativeSelect.Indicator />
-        </NativeSelect.Root>
+        </NativeSelect.Root>}
         <Box alignSelf="center">
           <Check checked={unusedOnly} onChange={setUnusedOnly}>{t('perm.unusedOnly')}</Check>
         </Box>
@@ -100,7 +104,7 @@ function Permissions() {
           submit={t('delete')}
           onClose={() => setTarget(null)}
           onSubmit={async () => {
-            await api(`/v1/admin/permissions?code=${encodeURIComponent(target.code)}`, 'DELETE')
+            await api(`${base}/permissions?code=${encodeURIComponent(target.code)}`, 'DELETE')
             notify(t('deleted'))
             list.reload()
           }}

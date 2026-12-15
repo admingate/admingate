@@ -12,17 +12,22 @@ export interface Permission {
   unused: boolean
 }
 
-export function Roles() {
+/** API prefix of roles and permissions: those of one system, or the top-level ones. */
+export const scopeBase = (app?: string) => (app ? `/v1/admin/apps/${app}` : '/v1/admin')
+
+/** Top-level roles, or with `app` the roles of one system (for its super admins). */
+export function Roles({ app }: { app?: string }) {
   const { api, t, can, locale } = useHub()
-  const list = useLoad(() => api<{ items: Role[] }>('/v1/admin/roles'))
+  const base = scopeBase(app)
+  const list = useLoad(() => api<{ items: Role[] }>(`${base}/roles`), [base])
   const [dlg, setDlg] = useState<{ kind: 'edit' | 'delete'; role?: Role } | null>(null)
-  const write = can('admingate/roles:write')
+  const write = !!app || can('admingate/roles:write')
   return (
     <>
-      <PageHeader title={t('admin.roles')}>
+      <PageHeader title={app ? '' : t('admin.roles')} note={t(app ? 'roles.appNote' : 'roles.topNote')}>
         {write && <Button size="sm" onClick={() => setDlg({ kind: 'edit' })}>{t('roles.new')}</Button>}
       </PageHeader>
-      <ListView load={list}>
+      <ListView load={list} empty={t('roles.none')}>
         {(items) => (
           <TableBox>
             <Table.Root size="sm" interactive>
@@ -57,7 +62,7 @@ export function Roles() {
           </TableBox>
         )}
       </ListView>
-      {dlg?.kind === 'edit' && <RoleDialog role={dlg.role} onClose={() => setDlg(null)} onDone={list.reload} />}
+      {dlg?.kind === 'edit' && <RoleDialog app={app} role={dlg.role} onClose={() => setDlg(null)} onDone={list.reload} />}
       {dlg?.kind === 'delete' && (
         <FormDialog
           title={t('roles.delete')}
@@ -65,7 +70,7 @@ export function Roles() {
           submit={t('delete')}
           onClose={() => setDlg(null)}
           onSubmit={async () => {
-            await api(`/v1/admin/roles/${dlg.role!.id}`, 'DELETE')
+            await api(`${base}/roles/${dlg.role!.id}`, 'DELETE')
             notify(t('deleted'))
             list.reload()
           }}
@@ -77,15 +82,15 @@ export function Roles() {
   )
 }
 
-function RoleDialog({ role, onClose, onDone }: { role?: Role; onClose(): void; onDone(): void }) {
+function RoleDialog({ app, role, onClose, onDone }: { app?: string; role?: Role; onClose(): void; onDone(): void }) {
   const { api, t } = useHub()
   const [name, setName] = useState(role?.name ?? '')
   const [description, setDescription] = useState(role?.description ?? '')
   const [perms, setPerms] = useState(() => new Set(role?.permissions))
   const save = async () => {
     const body = { name, description, permissions: [...perms].sort() }
-    if (role) await api(`/v1/admin/roles/${role.id}`, 'PATCH', body)
-    else await api('/v1/admin/roles', 'POST', body)
+    if (role) await api(`${scopeBase(app)}/roles/${role.id}`, 'PATCH', body)
+    else await api(`${scopeBase(app)}/roles`, 'POST', body)
     notify(t('saved'))
     onDone()
   }
@@ -103,16 +108,16 @@ function RoleDialog({ role, onClose, onDone }: { role?: Role; onClose(): void; o
         <Text textStyle="sm" fontWeight="medium">
           {t('admin.permissions')} ({perms.size})
         </Text>
-        <PermissionPicker value={perms} onChange={setPerms} />
+        <PermissionPicker app={app} value={perms} onChange={setPerms} />
       </Stack>
     </FormDialog>
   )
 }
 
 /** Checkbox list of every permission, grouped by app, with a filter; unused permissions are flagged. */
-function PermissionPicker({ value, onChange }: { value: Set<string>; onChange(v: Set<string>): void }) {
+function PermissionPicker({ app, value, onChange }: { app?: string; value: Set<string>; onChange(v: Set<string>): void }) {
   const { api, t } = useHub()
-  const all = useLoad(() => api<{ items: Permission[] }>('/v1/admin/permissions'))
+  const all = useLoad(() => api<{ items: Permission[] }>(`${scopeBase(app)}/permissions`))
   const [q, setQ] = useState('')
   const groups = useMemo(() => {
     const m = new Map<string, Permission[]>()
@@ -133,14 +138,14 @@ function PermissionPicker({ value, onChange }: { value: Set<string>; onChange(v:
       <Input size="sm" placeholder={t('filter')} value={q} onChange={(e) => setQ(e.target.value)} />
       <Box borderWidth="1px" borderRadius="md" maxH="320px" overflowY="auto">
         {groups.length === 0 && <Empty title={t('empty')} />}
-        {groups.map(([app, items]) => {
+        {groups.map(([code, items]) => {
           const codes = items.map((p) => p.code)
           const n = codes.filter((c) => value.has(c)).length
           return (
-            <Box key={app} borderBottomWidth="1px" _last={{ borderBottomWidth: 0 }}>
+            <Box key={code} borderBottomWidth="1px" _last={{ borderBottomWidth: 0 }}>
               <HStack px="3" py="2" bg="bg.muted" justify="space-between" position="sticky" top="0" zIndex="1">
                 <Check checked={n === codes.length || (n > 0 && 'indeterminate')} onChange={(on) => set(codes, on)}>
-                  <Text as="span" fontWeight="semibold">{app}</Text>
+                  <Text as="span" fontWeight="semibold">{code}</Text>
                 </Check>
                 <Text textStyle="xs" color="fg.muted">{n} / {codes.length}</Text>
               </HStack>

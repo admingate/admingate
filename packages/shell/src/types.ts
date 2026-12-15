@@ -73,7 +73,10 @@ export interface Profile {
   username: string
   name: string
   is_super: boolean
-  roles: { id: number; name: string }[]
+  /** Systems this admin is a super admin of: every permission there, including ones added later. */
+  super_apps?: { code: string; name: string }[]
+  /** app_code is '' for a top-level role. */
+  roles: { id: number; app_code?: string; name: string }[]
   /** Full codes, e.g. 'orders/refund:approve'. */
   permissions: string[]
 }

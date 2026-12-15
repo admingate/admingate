@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of the try-out stack (deploy/docker-compose.yml) on a fresh docker compose project:
-# both example sub-apps (React, plain JS) published into one portal, the Go SDK backend and the
+# orders registers itself with a registration key and is governed by its own super admin, billing is
+# created in the portal; both example sub-apps published into one portal, the Go SDK backend and the
 # nginx forward-auth gateway (examples/nginx) checked for allow/deny, publish + rollback via the CLI,
 # and a server container recreated mid-run without restarting the web nginx.
 #
@@ -77,17 +78,21 @@ PASSWORD=$(compose exec -T server /admingate-server init-admin --username e2e-ad
 [ -n "$PASSWORD" ] || die "init-admin printed no password"
 must 200 POST "$WEB/api/v1/auth/login" "" "{\"username\":\"e2e-admin\",\"password\":\"$PASSWORD\"}"
 ADMIN=$(field access_token)
-for app in orders billing; do
-  must 201 POST "$WEB/api/v1/admin/apps" "$ADMIN" "{\"code\":\"$app\",\"name\":\"$app\"}"
-done
+must 201 POST "$WEB/api/v1/admin/apps" "$ADMIN" '{"code":"billing","name":"Billing"}'
 key() { must 201 POST "$WEB/api/v1/admin/apps/$1/keys" "$ADMIN" "{\"kind\":\"$2\",\"name\":\"e2e\"}"; field secret; }
-ORDERS_SVC=$(key orders service)
-ORDERS_PUB=$(key orders publish)
 BILLING_SVC=$(key billing service)
-BILLING_PUB=$(key billing publish)
+BILLING_AUTH=ADMINGATE_PUBLISH_KEY=$(key billing publish)
+# orders is not created here: its registration key does that on the first push.
+must 201 POST "$WEB/api/v1/admin/admins" "$ADMIN" '{"username":"orders-lead","name":"Orders Lead","password":"lead-password-1"}'
+must 201 POST "$WEB/api/v1/admin/register-keys" "$ADMIN" "{\"name\":\"orders-team\",\"owner_id\":$(field id)}"
+ORDERS_AUTH=ADMINGATE_REGISTER_KEY=$(field secret)
 
 echo "== admingate push"
-ADMINGATE_SERVICE_KEY=$ORDERS_SVC "$CLI" push --file "$ROOT/examples/orders-backend-go/admingate.yaml" --server "$INTERNAL"
+for _ in 1 2; do # every deploy runs the same command; the second keeps the service key
+  env "$ORDERS_AUTH" "$CLI" push --file "$ROOT/examples/orders-backend-go/admingate.yaml" --server "$INTERNAL" --service-key-file "$WORK/orders.key" | tee "$WORK/push.log"
+done
+check "second push keeps the service key" 1 "$(grep -c '^Service key: kept' "$WORK/push.log")"
+ORDERS_SVC=$(cat "$WORK/orders.key")
 ADMINGATE_SERVICE_KEY=$BILLING_SVC "$CLI" push --file "$ROOT/examples/billing-vanilla/admingate.yaml" --server "$INTERNAL"
 
 # The examples' `local` environment points at the default ports and deploy/data/apps; this
@@ -106,14 +111,14 @@ EOF
 }
 config orders orders-react "$SDK"
 config billing billing-vanilla ""
-publish() { # app publish-key -> version
-  ADMINGATE_PUBLISH_KEY=$2 "$CLI" publish --env local --config "$WORK/$1.config.ts" > "$WORK/publish.log" 2>&1 \
+publish() { # app KEY_VARIABLE=key -> version
+  env "$2" "$CLI" publish --env local --config "$WORK/$1.config.ts" > "$WORK/publish.log" 2>&1 \
     || { cat "$WORK/publish.log"; die "publish $1 failed"; }
   sed -n "s/^Published $1 //p" "$WORK/publish.log"
 }
 echo "== admingate publish"
-V1=$(publish orders "$ORDERS_PUB")
-publish billing "$BILLING_PUB" >/dev/null
+V1=$(publish orders "$ORDERS_AUTH")
+publish billing "$BILLING_AUTH" >/dev/null
 echo "orders $V1, billing published"
 
 echo "== example backends (Go SDK on :$ORDERS_API_PORT, nginx gateway on :$ORDERS_GATEWAY_PORT)"
@@ -159,10 +164,21 @@ for app in orders billing; do
   check "$app entry serves JavaScript" "200 js" "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$WEB$entry" | sed 's/ .*javascript.*/ js/')"
 done
 
-echo "== viewer with only orders/order:view"
-must 201 POST "$WEB/api/v1/admin/roles" "$ADMIN" '{"name":"orders-viewer","permissions":["orders/order:view"]}'
+echo "== orders is governed by its own super admin"
+must 200 POST "$WEB/api/v1/auth/login" "" '{"username":"orders-lead","password":"lead-password-1"}'
+LEAD=$(field access_token)
+must 201 POST "$WEB/api/v1/admin/admins" "$ADMIN" '{"username":"viewer","name":"Viewer","password":"viewer-password-1"}'
+VIEWER_ID=$(field id)
+check "lead creates an orders role" 201 "$(req POST "$WEB/api/v1/admin/apps/orders/roles" "$LEAD" '{"name":"viewer","permissions":["orders/order:view"]}')"
 ROLE=$(field id)
-must 201 POST "$WEB/api/v1/admin/admins" "$ADMIN" "{\"username\":\"viewer\",\"name\":\"Viewer\",\"password\":\"viewer-password-1\",\"role_ids\":[$ROLE]}"
+check "lead grants it" 200 "$(req PUT "$WEB/api/v1/admin/apps/orders/members/$VIEWER_ID" "$LEAD" "{\"role_ids\":[$ROLE]}")"
+check "lead passes every orders check without a role" 200 "$(req GET "$SDK/admin/orders" "$LEAD")"
+check "lead cannot touch billing" 403 "$(req GET "$WEB/api/v1/admin/apps/billing/members" "$LEAD")"
+check "lead cannot use the top level" 403 "$(req GET "$WEB/api/v1/admin/admins" "$LEAD")"
+check "lead cannot issue keys" 403 "$(req POST "$WEB/api/v1/admin/apps/orders/keys" "$LEAD" '{"kind":"publish","name":"x"}')"
+check "lead cannot appoint super admins" 403 "$(req PUT "$WEB/api/v1/admin/apps/orders/super-admins/$VIEWER_ID" "$LEAD")"
+
+echo "== viewer with only orders/order:view"
 must 200 POST "$WEB/api/v1/auth/login" "" '{"username":"viewer","password":"viewer-password-1"}'
 VIEWER=$(field access_token)
 check "viewer GET /v1/apps" 200 "$(req GET "$WEB/api/v1/apps" "$VIEWER")"
@@ -183,11 +199,11 @@ done
 
 echo "== second version, rollback"
 sleep 1 # CLI versions outside git are second-resolution timestamps
-V2=$(publish orders "$ORDERS_PUB")
+V2=$(publish orders "$ORDERS_AUTH")
 check "second version differs" yes "$([ -n "$V2" ] && [ "$V2" != "$V1" ] && echo yes || echo no)"
-current() { ADMINGATE_PUBLISH_KEY=$ORDERS_PUB "$CLI" versions --env local --config "$WORK/orders.config.ts" | awk '$2 == "*" { print $1 }'; }
+current() { env "$ORDERS_AUTH" "$CLI" versions --env local --config "$WORK/orders.config.ts" | awk '$2 == "*" { print $1 }'; }
 check "versions: $V2 current after publish" "$V2" "$(current)"
-ADMINGATE_PUBLISH_KEY=$ORDERS_PUB "$CLI" rollback --env local --config "$WORK/orders.config.ts" "$V1"
+env "$ORDERS_AUTH" "$CLI" rollback --env local --config "$WORK/orders.config.ts" "$V1"
 check "versions: $V1 current after rollback" "$V1" "$(current)"
 req GET "$WEB/api/v1/apps" "$VIEWER" >/dev/null
 check "portal serves the rolled-back entry" 1 "$(grep -c "\"entry\":\"/apps/orders/$V1/" "$WORK/body")"

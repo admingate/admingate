@@ -145,7 +145,8 @@ func pickOwner(p *principal, owner *int64) (int64, error) {
 type registerKey struct {
 	ID         int64      `json:"id"`
 	Name       string     `json:"name"`
-	OwnerID    int64      `json:"owner_id"`
+	OwnerID    int64      `json:"owner_id"` // super admin of the systems it registers
+	Owner      string     `json:"owner"`    // its username
 	KeyPrefix  string     `json:"key_prefix"`
 	Apps       []string   `json:"apps"`
 	CreatedBy  string     `json:"created_by"`
@@ -154,7 +155,7 @@ type registerKey struct {
 	RevokedAt  *time.Time `json:"revoked_at"`
 }
 
-const registerKeyCols = `id, name, owner_id, key_prefix, array(select code from apps where register_key_id = register_keys.id order by 1),
+const registerKeyCols = `id, name, owner_id, (select username from admins where id = owner_id), key_prefix, array(select code from apps where register_key_id = register_keys.id order by 1),
 	created_by, created_at, last_used_at, revoked_at`
 
 const registerKeyPrefix = "agr_"

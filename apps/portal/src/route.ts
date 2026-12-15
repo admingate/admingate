@@ -27,10 +27,13 @@ export const ADMIN_SECTIONS = [
   { key: 'admins', perm: 'admingate/admins:read', icon: 'users' },
   { key: 'roles', perm: 'admingate/roles:read', icon: 'shield' },
   { key: 'apps', perm: 'admingate/apps:read', icon: 'box' },
-  { key: 'permissions', perm: 'admingate/roles:read', icon: 'key' },
+  { key: 'register-keys', perm: 'admingate/apps:read', icon: 'key' },
+  { key: 'permissions', perm: 'admingate/roles:read', icon: 'list' },
   { key: 'audit', perm: 'admingate/audit:read', icon: 'clock' },
 ] as const
-export const adminSections = (profile: Profile | null) => ADMIN_SECTIONS.filter((s) => can(profile, 'admingate', s.perm))
+/** The super admin of a system manages it under 'apps', without any AdminGate permission. */
+export const adminSections = (profile: Profile | null) =>
+  ADMIN_SECTIONS.filter((s) => can(profile, 'admingate', s.perm) || (s.key === 'apps' && !!profile?.super_apps?.length))
 
 /** Splits '/orders/list/12' into ['orders', 'list/12']. */
 export function splitPath(path: string): [string, string] {
