@@ -1,0 +1,12 @@
+{
+  "name": "admingate",
+  "version": "0.1.0",
+  "description": "AdminGate CLI: publish sub-apps and push backend declaration files",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "git+https://github.com/admingate/admingate.git", "directory": "packages/admingate" },
+  "type": "module",
+  "bin": { "admingate": "cli.js" },
+  "files": ["cli.js", "SHA256SUMS"],
+  "scripts": { "test": "bun test" },
+  "engines": { "node": ">=20" }
+}

@@ -59,6 +59,13 @@
         "vite": "^7.3.8",
       },
     },
+    "packages/admingate": {
+      "name": "admingate",
+      "version": "0.1.0",
+      "bin": {
+        "admingate": "cli.js",
+      },
+    },
     "packages/chakra-theme": {
       "name": "@admingate/chakra-theme",
       "version": "0.1.0",
@@ -71,21 +78,6 @@
       },
       "peerDependencies": {
         "@chakra-ui/react": "^3.38.0",
-      },
-    },
-    "packages/cli": {
-      "name": "admingate",
-      "version": "0.1.0",
-      "bin": {
-        "admingate": "admingate.js",
-      },
-      "optionalDependencies": {
-        "@admingate/cli-darwin-arm64": "0.1.0",
-        "@admingate/cli-darwin-x64": "0.1.0",
-        "@admingate/cli-linux-arm64": "0.1.0",
-        "@admingate/cli-linux-x64": "0.1.0",
-        "@admingate/cli-windows-arm64": "0.1.0",
-        "@admingate/cli-windows-x64": "0.1.0",
       },
     },
     "packages/create-admingate": {
@@ -541,7 +533,7 @@
 
     "@zag-js/utils": ["@zag-js/utils@1.47.0", "", {}, "sha512-vD4JoPJkFBGA2C5/HcfKrhkxqjFlJrfQj0wSoypvYghP1nJYaa6PNJs0zo3EeI4/NJ0EuJSnUg0zsCo+Dhm4iQ=="],
 
-    "admingate": ["admingate@workspace:packages/cli"],
+    "admingate": ["admingate@workspace:packages/admingate"],
 
     "babel-plugin-macros": ["babel-plugin-macros@3.1.0", "", { "dependencies": { "@babel/runtime": "^7.12.5", "cosmiconfig": "^7.0.0", "resolve": "^1.19.0" } }, "sha512-Cg7TFGpIr01vOQNODXOOaGz2NpCU5gl8x1qJFbb6hbZxR7XrcE2vtbAsTAbJ7/xwJtUuJEw8K8Zr/AE0LHlesg=="],
 
