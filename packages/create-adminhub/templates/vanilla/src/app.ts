@@ -1,3 +1,5 @@
+// SAMPLE PAGE — replace it: an "Invoices" table over in-memory data (src/data.ts). Keep the defineApp /
+// mount / unmount shape, render your own page, and update `pages` in adminhub.config.ts.
 import { defineApp } from '@adminhub/shell'
 import config from '../adminhub.config'
 import './app.css'

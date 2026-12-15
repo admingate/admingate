@@ -1,3 +1,6 @@
+// SAMPLE PAGE — replace it. It talks to the example orders backend (examples/orders-backend-go in the
+// AdminHub repo; `docker compose --profile example up` in deploy/) and shows the patterns a list page needs.
+// Rename it, point it at your own API, and update `pages` in adminhub.config.ts and the routes in App.tsx.
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { Alert, Badge, Button, Center, HStack, Heading, Input, Spinner, Stack, Table, Text } from '@chakra-ui/react'

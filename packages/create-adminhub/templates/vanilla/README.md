@@ -24,6 +24,12 @@ bun run dev
 
 `mount(el, ctx)` may render anything into `el`; `unmount(el)` must remove it and stop listeners.
 
+## Sample page
+
+The "Invoices" page (`src/app.ts`, data in `src/data.ts`, permissions `invoice:view` / `invoice:export`) is a
+sample, whatever app code you chose. Replace the rendering in `mount` and the in-memory data with calls to
+your backend (`ctx.request('/admin/...')`), and update `pages` in `adminhub.config.ts`.
+
 ## Publish
 
 ```sh

@@ -1,3 +1,6 @@
+// SAMPLE PAGE — replace it. It talks to the example orders backend (examples/orders-backend-go in the
+// AdminHub repo; `docker compose --profile example up` in deploy/) and shows the patterns a form page needs.
+// Rename it, point it at your own API, and update `pages` in adminhub.config.ts and the routes in App.tsx.
 import { useState, type FormEvent } from 'react'
 import { Alert, Button, Field, Heading, Input, Stack, Text } from '@chakra-ui/react'
 import { useShell } from '@adminhub/shell-react'

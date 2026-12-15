@@ -23,8 +23,8 @@ const dir = args.positionals[0]
 if (!dir) fail('usage: bun create adminhub <dir> [--template react|vanilla] [--code <app code>] [--name <display name>]')
 
 const code = args.values.code ?? basename(resolve(dir)).toLowerCase()
-if (!/^[a-z][a-z0-9-]{1,31}$/.test(code) || ['adminhub', 'api', 'apps', 'assets'].includes(code))
-  fail(`invalid app code "${code}": use 2-32 chars of a-z, 0-9, "-", starting with a letter (not adminhub/api/apps/assets); pass --code`)
+if (!/^[a-z][a-z0-9-]{1,31}$/.test(code) || ['adminhub', 'api', 'apps', 'assets', 'login'].includes(code))
+  fail(`invalid app code "${code}": use 2-32 chars of a-z, 0-9, "-", starting with a letter (not adminhub/api/apps/assets/login); pass --code`)
 const name = args.values.name ?? code[0].toUpperCase() + code.slice(1)
 
 const tpl = args.values.template

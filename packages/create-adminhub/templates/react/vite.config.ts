@@ -9,6 +9,9 @@ export default defineConfig({
   plugins: [react()], // Fast Refresh in `bun run dev`
   build: {
     manifest: true,
+    // Sub-apps bundle their own framework by design (shared dependencies are a 1.x optimization), so
+    // Vite's default 500 kB chunk warning is noise here.
+    chunkSizeWarningLimit: 1024,
     rollupOptions: {
       input: 'src/app.ts',
       preserveEntrySignatures: 'exports-only',

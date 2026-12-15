@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { Box, ChakraProvider, Spinner } from '@chakra-ui/react'
-import { system } from '@adminhub/chakra-theme'
+import { system } from './theme'
 import { useShell } from '@adminhub/shell-react'
 import './app.css'
 
