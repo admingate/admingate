@@ -3,7 +3,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -30,9 +29,8 @@ const usage = `usage:
   admingate version
 
 keys (environment variables):
-  ADMINGATE_REGISTER_KEY  registration key, for publish and push; a new system is created on first use
-  ADMINGATE_PUBLISH_KEY   publish key of one system; publish asks for a login if neither is set
-  ADMINGATE_SERVICE_KEY   service key of one system, for push`
+  ADMINGATE_PUBLISH_KEY  publish key of the app, for CI; without it publish asks for a login
+  ADMINGATE_SERVICE_KEY  service key of the app, for push without --service-key-file`
 
 var (
 	appCodeRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
@@ -64,11 +62,11 @@ func run(args []string) error {
 	case "push":
 		file := fs.String("file", "admingate.yaml", "declaration file")
 		server := fs.String("server", os.Getenv("ADMINGATE_URL"), "AdminGate internal URL (default $ADMINGATE_URL)")
-		keyFile := fs.String("service-key-file", "", "with a registration key: write a new service key here unless the file already has one")
+		keyFile := fs.String("service-key-file", "", "file with the app's service key; if it is missing or empty, a key is created in it and the app asks to join")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
-		return push(*file, *server, cmp.Or(os.Getenv("ADMINGATE_REGISTER_KEY"), os.Getenv("ADMINGATE_SERVICE_KEY")), *keyFile)
+		return push(*file, *server, os.Getenv("ADMINGATE_SERVICE_KEY"), *keyFile)
 	case "publish", "rollback", "versions":
 		envName := fs.String("env", "", "environment from admingate.config.ts (required)")
 		cfgFile := fs.String("config", "admingate.config.ts", "config file")

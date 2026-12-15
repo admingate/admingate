@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -170,15 +169,15 @@ func versions(c *config, env environment) error {
 	return w.Flush()
 }
 
-// credentials returns the Authorization header: $ADMINGATE_REGISTER_KEY or $ADMINGATE_PUBLISH_KEY, or a fresh access
+// credentials returns the Authorization header: $ADMINGATE_PUBLISH_KEY, or a fresh access
 // token from a username/password typed on the terminal. Nothing is written to disk.
 func credentials(server string) (http.Header, error) {
-	if k := cmp.Or(os.Getenv("ADMINGATE_REGISTER_KEY"), os.Getenv("ADMINGATE_PUBLISH_KEY")); k != "" {
+	if k := os.Getenv("ADMINGATE_PUBLISH_KEY"); k != "" {
 		return http.Header{"Authorization": {"Bearer " + k}}, nil
 	}
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return nil, errors.New("neither ADMINGATE_REGISTER_KEY nor ADMINGATE_PUBLISH_KEY is set and there is no terminal to ask for a username and password")
+		return nil, errors.New("ADMINGATE_PUBLISH_KEY is not set and there is no terminal to ask for a username and password")
 	}
 	defer tty.Close()
 	in := bufio.NewReader(tty)

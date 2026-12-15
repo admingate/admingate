@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -382,46 +384,56 @@ func TestPush(t *testing.T) {
 }
 
 func TestEnvWithoutKeys(t *testing.T) {
-	t.Setenv("ADMINGATE_REGISTER_KEY", "agr_x")
+	t.Setenv("ADMINGATE_SERVICE_KEY", "ags_x")
 	t.Setenv("ADMINGATE_PUBLISH_KEY", "agp_x")
 	t.Setenv("ADMINGATE_URL", "http://x")
 	env := strings.Join(envWithoutKeys(), "\n")
-	if strings.Contains(env, "agr_x") || strings.Contains(env, "agp_x") || !strings.Contains(env, "ADMINGATE_URL=http://x") {
+	if strings.Contains(env, "ags_x") || strings.Contains(env, "agp_x") || !strings.Contains(env, "ADMINGATE_URL=http://x") {
 		t.Fatal("keys must not reach build commands; everything else must")
 	}
 }
 
-func TestPushWithRegisterKey(t *testing.T) {
-	issued := 0
+func TestPushJoins(t *testing.T) {
+	var keys []string
+	approved := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Admingate-Service-Key") != "agr_k" {
-			w.WriteHeader(401)
-		} else if r.Method+" "+r.URL.Path == "POST /internal/v1/apps/orders/service-keys" {
-			issued++
-			w.WriteHeader(201)
-			w.Write([]byte(`{"id":1,"secret":"ags_new"}`))
-		} else {
-			w.Write([]byte(`{"permissions":0,"routes":0,"unused":[]}`))
+		keys = append(keys, r.URL.RawQuery+" "+r.Header.Get("X-Admingate-Service-Key"))
+		if !approved {
+			w.WriteHeader(202)
+			w.Write([]byte(`{"pending":true}`))
+			return
 		}
+		w.Write([]byte(`{"permissions":0,"routes":0,"unused":[]}`))
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\nname: Orders\n", "service.key": ""}) // empty and world-readable
+	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\nname: Orders\n", "service.key": "", "other": "ags_half"}) // empty and world-readable
 	file, keyFile := filepath.Join(dir, "admingate.yaml"), filepath.Join(dir, "service.key")
-	for range 2 { // the second deploy keeps the key
-		if err := push(file, srv.URL, "agr_k", keyFile); err != nil {
+	for range 3 { // asked, asked again, approved: always the same command and key
+		if err := push(file, srv.URL, "", keyFile); err != nil {
 			t.Fatal(err)
 		}
+		approved = len(keys) >= 2
 	}
 	b, _ := os.ReadFile(keyFile)
 	st, err := os.Stat(keyFile)
-	if err != nil || string(b) != "ags_new" || st.Mode().Perm() != 0o600 || issued != 1 {
-		t.Fatalf("key %q, issued %d, %v %v", b, issued, st, err)
+	if err != nil || !regexp.MustCompile(`^ags_[A-Za-z0-9_-]{43}$`).Match(b) || runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+		t.Fatalf("key file: %v %v", st, err)
 	}
-	if err := push(file, srv.URL, "agr_k", filepath.Join(dir, "missing", "k")); err == nil || issued != 1 {
-		t.Fatalf("an unwritable file must fail before a key is issued: %v, issued %d", err, issued)
+	if want := "register=1 " + string(b); len(keys) != 3 || keys[0] != want || keys[1] != want || keys[2] != want {
+		t.Fatalf("%d requests with differing keys", len(keys))
 	}
-	if err := push(file, srv.URL, "ags_k", keyFile); err == nil || !strings.Contains(err.Error(), "ADMINGATE_REGISTER_KEY") {
+	// Nothing is sent if the key cannot be stored or the file holds something else.
+	for _, f := range []string{filepath.Join(dir, "missing", "k"), filepath.Join(dir, "other")} {
+		if err := push(file, srv.URL, "ags_env", f); err == nil || len(keys) != 3 {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	// A key from the environment never asks to join: a typo must fail.
+	if err := push(file, srv.URL, "ags_env", ""); err != nil || keys[3] != " ags_env" {
+		t.Fatal(err, keys[3])
+	}
+	if err := push(file, srv.URL, "", ""); err == nil || !strings.Contains(err.Error(), "--service-key-file") {
 		t.Fatal(err)
 	}
 }
