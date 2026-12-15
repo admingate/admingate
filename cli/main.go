@@ -30,7 +30,7 @@ const usage = `usage:
 var (
 	appCodeRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 	versionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
-	reserved  = map[string]bool{"adminhub": true, "api": true, "apps": true, "assets": true}
+	reserved  = map[string]bool{"adminhub": true, "api": true, "apps": true, "assets": true, "login": true}
 )
 
 func main() {
@@ -181,7 +181,7 @@ func loadConfig(file string) (*config, error) {
 		return nil, fmt.Errorf("%s: default export is not a plain object: %w", file, err)
 	}
 	if !appCodeRe.MatchString(c.App.Code) || reserved[c.App.Code] {
-		return nil, fmt.Errorf("%s: app.code %q must match %s and not be adminhub/api/apps/assets", file, c.App.Code, appCodeRe)
+		return nil, fmt.Errorf("%s: app.code %q must match %s and not be adminhub/api/apps/assets/login", file, c.App.Code, appCodeRe)
 	}
 	if c.App.Name == "" {
 		return nil, fmt.Errorf("%s: app.name is required", file)

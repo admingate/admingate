@@ -119,14 +119,21 @@ type sshUploader struct{ host, root string }
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// errSSHExists is the remote script's exit code when the version directory already exists.
+const errSSHExists = 17
+
 func (s sshUploader) put(src, dst string) error {
 	t := path.Join(s.root, dst)
-	script := fmt.Sprintf("set -e; if [ -e %[1]s ]; then echo %[2]s >&2; exit 17; fi; mkdir -p %[3]s; mkdir %[1]s; tar -xf - -C %[1]s",
-		shq(t), shq(fmt.Sprintf(errExists, s.host+":"+t)), shq(path.Dir(t)))
+	script := fmt.Sprintf("set -e; if [ -e %[1]s ]; then exit %[2]d; fi; mkdir -p %[3]s; mkdir %[1]s; tar -xf - -C %[1]s",
+		shq(t), errSSHExists, shq(path.Dir(t)))
 	pr, pw := io.Pipe()
 	go func() { pw.CloseWithError(writeTar(pw, src)) }()
 	err := s.ssh(script, pr)
 	pr.Close()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == errSSHExists {
+		return fmt.Errorf(errExists, s.host+":"+t)
+	}
 	return err
 }
 
@@ -134,10 +141,15 @@ func (s sshUploader) remove(dst string) error {
 	return s.ssh("rm -rf -- "+shq(path.Join(s.root, dst)), nil)
 }
 
+// ssh runs script on the host; a failure carries the remote stderr (ssh's own errors included).
 func (s sshUploader) ssh(script string, stdin io.Reader) error {
+	var stderr bytes.Buffer
 	cmd := exec.Command("ssh", "--", s.host, script)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, os.Stderr, os.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, os.Stderr, &stderr
 	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("ssh %s: %w: %s", s.host, err, msg)
+		}
 		return fmt.Errorf("ssh %s: %w", s.host, err)
 	}
 	return nil

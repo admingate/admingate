@@ -149,8 +149,8 @@ func testUploader(t *testing.T, up uploader, root string) {
 	if _, err := os.Stat(filepath.Join(root, "orders/1.0.0-abc/.vite")); !os.IsNotExist(err) {
 		t.Fatal(".vite must not be uploaded")
 	}
-	if err := up.put(src, "orders/1.0.0-abc"); err == nil {
-		t.Fatal("second put must refuse to overwrite")
+	if err := up.put(src, "orders/1.0.0-abc"); err == nil || !strings.Contains(err.Error(), "orders/1.0.0-abc already exists; refusing to overwrite") {
+		t.Fatal("second put must refuse to overwrite with a clear message, got", err)
 	}
 	if err := up.remove("orders/1.0.0-abc"); err != nil {
 		t.Fatal(err)
@@ -168,11 +168,17 @@ func TestDirUpload(t *testing.T) {
 // A fake ssh that runs the remote script locally exercises the whole ssh/tar path.
 func TestSSHUpload(t *testing.T) {
 	bin := t.TempDir()
-	writeFiles(t, bin, map[string]string{"ssh": "#!/bin/sh\n[ \"$1\" = -- ] && [ \"$2\" = static-host ] || exit 255\nexec sh -c \"$3\"\n"})
+	writeFiles(t, bin, map[string]string{"ssh": "#!/bin/sh\n[ \"$2\" = down-host ] && { echo 'ssh: connect to host down-host port 22: Connection refused' >&2; exit 255; }\n" +
+		"[ \"$1\" = -- ] && [ \"$2\" = static-host ] || exit 255\nexec sh -c \"$3\"\n"})
 	os.Chmod(filepath.Join(bin, "ssh"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := filepath.Join(t.TempDir(), "it's apps") // quoting
 	testUploader(t, sshUploader{"static-host", root}, root)
+	// Other failures carry the remote stderr.
+	err := sshUploader{"down-host", root}.put(t.TempDir(), "orders/2")
+	if err == nil || !strings.Contains(err.Error(), "exit status 255: ssh: connect to host down-host port 22: Connection refused") {
+		t.Fatal("ssh failure must show stderr, got", err)
+	}
 }
 
 // fakeS3 is a minimal path-style S3: PUT, DELETE, ListObjectsV2 (with pagination).
@@ -288,6 +294,7 @@ routes:
 		"version: 2\napp: orders\n":                                     "version must be 1",
 		"version: 1\napp: Orders\n":                                     `app "Orders"`,
 		"version: 1\napp: apps\n":                                       `app "apps"`,
+		"version: 1\napp: login\n":                                      `app "login"`,
 		"version: 1\napp: orders\nextra: 1\n":                           "field extra not found",
 		"version: 1\napp: orders\npermissions: [{code: view, name: V}]": "short code",
 		"version: 1\napp: orders\npermissions: [{code: 'a:b', name: A}, {code: 'a:b', name: B}]":              "duplicate code",
@@ -308,6 +315,38 @@ routes:
 		if err != nil && strings.Contains(err.Error(), "registered at") {
 			t.Errorf("error leaks CLI source location: %v", err)
 		}
+	}
+}
+
+func TestDeclarationLines(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "adminhub.yaml")
+	writeFiles(t, dir, map[string]string{"adminhub.yaml": `version: 1
+app: orders
+permissions:
+  - { code: "order:view", name: "View" }
+  - { code: "bad", name: "Bad" }
+routes:
+  - { match: "GET /a/{id}", perm: "order:view" }
+  - { match: "GET /a/{name}", perm: "order:view" }
+`})
+	_, err := readDeclaration(file)
+	if err == nil || !strings.Contains(err.Error(), file+`:5: permissions[1] "bad": code must be`) ||
+		!strings.Contains(err.Error(), file+`:8: routes[1] "GET /a/{name}"`) {
+		t.Fatalf("local errors without line numbers: %v", err)
+	}
+
+	// Errors the server reports by index are printed with the line too.
+	writeFiles(t, dir, map[string]string{"adminhub.yaml": "version: 1\napp: orders\npermissions:\n  - { code: 'order:view', name: V }\nroutes:\n" +
+		"  - { match: 'GET /a', perm: 'order:view' }\n  - { match: 'GET /b', perm: 'order:view' }\n"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(400)
+		w.Write([]byte(`{"error":"bad_request","message":"routes[1] \"GET /b\" conflicts with routes[0] \"GET /a\""}`))
+	}))
+	defer srv.Close()
+	err = push(file, srv.URL, "ahs_k")
+	if err == nil || !strings.HasPrefix(err.Error(), file+`:7: routes[1] "GET /b" conflicts with routes[0] (line 6) "GET /a" (rejected by PUT `) {
+		t.Fatalf("server error not mapped to a line: %v", err)
 	}
 }
 

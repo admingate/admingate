@@ -24,6 +24,9 @@ type declaration struct {
 	App         string      `json:"app"`
 	Permissions []declPerm  `json:"permissions"`
 	Routes      []declRoute `json:"routes"`
+
+	file  string         // path as given, for error locations
+	lines map[string]int // "version", "app", "permissions[i]", "routes[i]" -> line in file
 }
 
 type declPerm struct {
@@ -43,26 +46,73 @@ func readDeclaration(file string) (*declaration, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &declaration{}
+	d := &declaration{file: file}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	if err := dec.Decode(d); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
-	if err := d.validate(); err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	var root yaml.Node
+	yaml.Unmarshal(b, &root) // already decoded above, cannot fail
+	d.lines = lineIndex(&root)
+	if errs := d.validate(); len(errs) > 0 {
+		for i, e := range errs {
+			errs[i] = d.at(e)
+		}
+		return nil, errors.New("invalid declaration:\n  " + strings.Join(errs, "\n  "))
 	}
 	return d, nil
 }
 
-// validate applies the rules of spec §7 and fills defaults (type: api).
-func (d *declaration) validate() error {
+// lineIndex maps the top-level keys and every item of the top-level sequences to their line.
+func lineIndex(root *yaml.Node) map[string]int {
+	m := map[string]int{}
+	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
+		return m
+	}
+	doc := root.Content[0].Content
+	for i := 0; i+1 < len(doc); i += 2 {
+		m[doc[i].Value] = doc[i].Line
+		for j, item := range doc[i+1].Content {
+			if doc[i+1].Kind == yaml.SequenceNode {
+				m[fmt.Sprintf("%s[%d]", doc[i].Value, j)] = item.Line
+			}
+		}
+	}
+	return m
+}
+
+var locRe = regexp.MustCompile(`^(version|app)\b|(permissions|routes)\[\d+\]`)
+
+// at turns a message naming routes[i] / permissions[i] (the server reports indexes, spec §7) into
+// "<file>:<line>: <message>"; further indexes in the message get "(line n)" appended.
+func (d *declaration) at(msg string) string {
+	first := 0
+	msg = locRe.ReplaceAllStringFunc(msg, func(loc string) string {
+		line := d.lines[loc]
+		switch {
+		case line == 0:
+			return loc
+		case first == 0:
+			first = line
+			return loc
+		}
+		return fmt.Sprintf("%s (line %d)", loc, line)
+	})
+	if first == 0 {
+		return d.file + ": " + msg
+	}
+	return fmt.Sprintf("%s:%d: %s", d.file, first, msg)
+}
+
+// validate applies the rules of spec §7 and fills defaults (type: api). It returns one message per problem.
+func (d *declaration) validate() []string {
 	var errs []string
 	if d.Version != 1 {
 		errs = append(errs, fmt.Sprintf("version must be 1, got %d", d.Version))
 	}
 	if !appCodeRe.MatchString(d.App) || reserved[d.App] {
-		errs = append(errs, fmt.Sprintf("app %q must match %s and not be adminhub/api/apps/assets", d.App, appCodeRe))
+		errs = append(errs, fmt.Sprintf("app %q must match %s and not be adminhub/api/apps/assets/login", d.App, appCodeRe))
 	}
 	perms := map[string]bool{}
 	for i := range d.Permissions {
@@ -112,10 +162,7 @@ func (d *declaration) validate() error {
 	if d.Routes == nil {
 		d.Routes = []declRoute{}
 	}
-	if len(errs) > 0 {
-		return errors.New("invalid declaration:\n  " + strings.Join(errs, "\n  "))
-	}
-	return nil
+	return errs
 }
 
 // register adds pattern to mux, turning ServeMux's panics (invalid or conflicting
@@ -147,6 +194,10 @@ func push(file, server, key string) error {
 	}
 	u := strings.TrimRight(server, "/") + "/internal/v1/apps/" + d.App + "/manifest"
 	if err := callJSON("PUT", u, http.Header{"X-Adminhub-Service-Key": {key}}, d, &res); err != nil {
+		var he *httpError
+		if errors.As(err, &he) && he.status == 400 && he.message != "" {
+			return fmt.Errorf("%s (rejected by %s)", d.at(he.message), he.where)
+		}
 		return err
 	}
 	fmt.Printf("Pushed %s: %d permissions, %d routes\n", d.App, res.Permissions, res.Routes)
