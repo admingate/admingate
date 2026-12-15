@@ -1,0 +1,53 @@
+# Local try-out environment. NOT for production: the JWT key below is public.
+# Usage: see README.md "Quick start".
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: adminhub
+      POSTGRES_PASSWORD: adminhub
+      POSTGRES_DB: adminhub
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "adminhub"]
+      interval: 2s
+      retries: 30
+
+  server:
+    build: { context: .., dockerfile: deploy/Dockerfile.server }
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      ADMINHUB_DATABASE_URL: postgres://adminhub:adminhub@db:5432/adminhub?sslmode=disable
+      ADMINHUB_JWT_KEYS: "local:bG9jYWwtb25seS1rZXktZG8tbm90LXVzZS1pbi1wcm9kdWN0aW9uIQ=="
+      ADMINHUB_PORTAL_ORIGINS: http://localhost:8000
+      ADMINHUB_DEV_LOGIN_ORIGINS: http://localhost:5173
+      ADMINHUB_COOKIE_SECURE: "false"
+      ADMINHUB_ENV: development
+      ADMINHUB_TRUST_PROXY: "true"
+    ports: ["127.0.0.1:8081:8081"]   # internal port, for `adminhub push` from this machine
+
+  web:
+    image: nginx:1.27-alpine
+    depends_on: [server]
+    ports: ["8000:80"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../apps/portal/dist:/usr/share/nginx/html:ro
+      - ./data/apps:/srv/apps:ro
+
+  orders-api:
+    image: golang:1.25-alpine
+    profiles: [example]
+    working_dir: /src/examples/orders-backend-go
+    command: ["go", "run", "."]
+    volumes: ["..:/src:ro", "gocache:/root/.cache"]
+    environment:
+      ADMINHUB_URL: http://server:8081
+      ADMINHUB_SERVICE_KEY: ${ORDERS_SERVICE_KEY:?create a service key for "orders" in the portal and put it in deploy/.env}
+      PORTAL_ORIGINS: http://localhost:8000,http://localhost:5173
+      ADDR: ":9000"
+    ports: ["9000:9000"]
+
+volumes:
+  db:
+  gocache:
