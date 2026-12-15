@@ -10,9 +10,10 @@ AdminGate is an open-source solution for a unified admin back office: one portal
 - **No coupling between systems**: each business admin app (sub-app) is its own repository. Its frontend depends only on the shell library; its backend depends only on a declaration file and the HTTP API of the account and permission center.
 - **Any frontend framework**: sub-apps can use React, Vue, Svelte, Angular or plain JS, mixed in the same portal; the portal only defines a manifest plus `mount` / `unmount`.
 - **Any backend language**: a backend can integrate with zero code through a gateway, through an official SDK, or by calling the API directly; the authorization rules are implemented once, in the account and permission center.
-- **Independent accounts and permissions**: login, admins, roles, permission codes and system registration all belong to the account and permission center, which hosts no business API.
-- **Routes and permissions assigned at the top**: a sub-app writes only relative paths and its own short permission codes; which prefix it is mounted under and who may access it are decided by the portal and the account and permission center.
-- **Zero configuration for new systems**: adding a system changes neither the portal code nor the portal's reverse proxy, and needs no CDN. Create a repository, develop, run the publish command.
+- **One login, shared accounts**: login, accounts, sessions and system registration belong to the account and permission center, which hosts no business API.
+- **Every system governs itself**: each system declares its own permissions, defines its own roles and decides who gets them. It has a super admin from the moment it is registered, who runs all of that without the top level; the top-level super admin can step in anywhere and appoints or replaces a system's super admin.
+- **Relative paths and short codes**: a sub-app writes only relative paths and its own short permission codes; the portal adds the route prefix and the permission prefix.
+- **New systems register themselves**: the first deploy with a registration key creates the system, and the portal takes it over. No portal code, reverse proxy or CDN change, and nobody has to create it in the portal first.
 - **Independent local development**: `bun dev` in a sub-app runs only that app, with the same login page and frame as production, against the staging API, with hot reload.
 - **Independent upgrades**: each sub-app bundles its own framework; the portal, the shell library and every sub-app can be upgraded separately, without a joint release.
 
@@ -25,11 +26,11 @@ Items marked "open source" in the table are parts provided by AdminGate; sub-app
 | Name | What it is | Owner |
 | --- | --- | --- |
 | Portal | The single back-office address: login page, app switcher, menus, dynamic sub-app loading, plus admin pages for admins, roles and systems. Written in React + Chakra UI 3; that is only the portal's own implementation and does not constrain the framework a sub-app chooses | Open source |
-| Shell library (`@admingate/shell`) | Framework-agnostic frontend library that sub-apps depend on: manifest definition, login and tokens, request wrapper, permission checks, standalone local run | Open source |
-| Framework adapter (`@admingate/shell-react`) | Generates `mount` / `unmount` and provides React-style hooks and components; 1.0 has React only, Vue and others are added on demand, and other frameworks can integrate without an adapter | Open source |
-| Theme package (`@admingate/chakra-theme`) | The portal's Chakra UI theme; sub-apps using Chakra import it to match the portal's look | Open source |
+| Shell library (`admingate`) | Framework-agnostic frontend library that sub-apps depend on: manifest definition, login and tokens, request wrapper, permission checks, standalone local run | Open source |
+| Framework adapter (`admingate/react`) | Generates `mount` / `unmount` and provides React-style hooks and components; 1.0 has React only, Vue and others are added on demand, and other frameworks can integrate without an adapter | Open source |
+| Theme (`admingate/chakra`) | The portal's Chakra UI theme; sub-apps using Chakra import it to match the portal's look | Open source |
 | Sub-app template (`create-admingate`) | `bun create admingate` generates a sub-app that runs and publishes out of the box, React + Chakra UI 3 by default | Open source |
-| CLI (`admingate`) | A single Go binary: publishing and rolling back sub-apps, pushing business backends' declaration files; also distributed as an npm package so frontend projects can run `bunx admingate` | Open source |
+| CLI (`admingate`) | A single Go binary: publishing and rolling back sub-apps, pushing business backends' declaration files; the `admingate` npm package downloads and verifies it, so frontend projects can run `bunx admingate` | Open source |
 | Account and permission center (`admingate-server`) | A standalone Go service: login and tokens, admins, roles, permission codes, route tables, the system registry and versions, auditing, and the single decision point for every admin request | Open source |
 | Official SDK | Thin library a business backend integrates in code; 1.0 has Go only, and every future language SDK must pass the conformance tests | Open source |
 | Sub-app (app) | The frontend of one business admin, any framework, own repository, own releases, identified by a system code `code`, e.g. `orders` | Adopter |
@@ -59,10 +60,7 @@ admingate/
 ├── cli/                        CLI admingate (Go, single binary)
 ├── sdk/go/                     Go SDK (own go.mod, stdlib only)
 ├── apps/portal/                Portal (React + Chakra UI 3)
-├── packages/shell/             Shell library @admingate/shell (framework-agnostic)
-├── packages/shell-react/       React adapter
-├── packages/chakra-theme/      The portal's Chakra UI theme
-├── packages/cli/               npm wrapper: installs the admingate binary for the platform
+├── packages/admingate/         npm package: shell library, React adapter, Chakra theme, local portal frame, CLI command
 ├── packages/create-admingate/   Sub-app templates: React + Chakra UI (default), plain JS
 ├── api/openapi.yaml            API definition of the account and permission center
 ├── schema/                     Formats of the declaration file and the sub-app manifest
@@ -72,7 +70,7 @@ admingate/
 └── docs/                       Documentation in Chinese and English
 ```
 
-- Frontend packages (shell, adapters, create-admingate) are published to npm; the portal is packaged as static files and an image. The shell library depends on no frontend framework; adapters declare their framework only as a peer dependency.
+- Two npm packages: `admingate` (everything a sub-app needs, split into entry points so an app bundles only what it imports) and `create-admingate` (templates). The portal is packaged as static files and an image, not on npm. The main entry depends on no frontend framework; React and Chakra are optional peer dependencies of their own entries.
 - The account and permission center and the CLI ship binaries for each platform and images. The CLI does not depend on Node, so CI for a backend in any language can use it directly; frontend projects use the same binary through the npm wrapper.
 - The Go SDK is released with its own tag (`sdk/go/vX.Y.Z`); business backends pull only this small module and none of the server's dependencies. SDKs for other languages will live under `sdk/<language>/`.
 
@@ -82,7 +80,7 @@ A sub-app can use any frontend framework: React, Vue, Svelte, Angular, Solid or 
 
 ```ts
 // src/app.ts — the sub-app entry, imported by the portal at runtime
-import { defineApp } from '@admingate/shell'
+import { defineApp } from 'admingate'
 
 export default defineApp({
   code: 'orders',          // system code: route prefix /orders, permission prefix orders/
@@ -109,21 +107,21 @@ When the portal calls `mount` it passes `ctx`; everything a page needs comes fro
 
 ### Framework adapters
 
-An adapter generates `mount` / `unmount` and wraps `ctx` in the idioms of its framework. 1.0 ships the React adapter only; a Vue adapter `@admingate/shell-vue` is planned for 1.x, and the Vue code below shows the intended shape, subject to change at release:
+An adapter generates `mount` / `unmount` and wraps `ctx` in the idioms of its framework. 1.0 ships the React adapter only; a Vue adapter `admingate/vue` is planned for 1.x, and the Vue code below shows the intended shape, subject to change at release:
 
 ```tsx
-// React: @admingate/shell-react, provides useShell(), usePermission(), <Can>
-import { defineApp } from '@admingate/shell'
-import { reactMount } from '@admingate/shell-react'
+// React: admingate/react, provides useShell(), usePermission(), <Can>
+import { defineApp } from 'admingate'
+import { reactMount } from 'admingate/react'
 import App from './App'   // App uses react-router with basename = useShell().basePath
 
 export default defineApp({ code: 'orders', name: 'Orders', pages, ...reactMount(App) })
 ```
 
 ```ts
-// Vue (planned for 1.x): @admingate/shell-vue, provides useShell() and a v-can directive
-import { defineApp } from '@admingate/shell'
-import { vueMount } from '@admingate/shell-vue'
+// Vue (planned for 1.x): admingate/vue, provides useShell() and a v-can directive
+import { defineApp } from 'admingate'
+import { vueMount } from 'admingate/vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 
@@ -139,13 +137,13 @@ Frameworks without an adapter (in 1.0, every framework except React) write `moun
 
 ```ts
 // src/main.ts — entry for local bun dev
-import { runStandalone } from '@admingate/shell/standalone'
+import { runStandalone } from 'admingate/standalone'
 import app from './app'
 
 runStandalone(app)   // starts the same frame as production (login page, menu, top bar) and mounts only this app
 ```
 
-`runStandalone` loads the build output of the portal frame on demand, so the frame you see locally is the same one as in production. The frame runs inside a Shadow DOM and does not interfere with the sub-app's framework or global styles; the shell library itself still has no third-party runtime dependency. The portal owns only the frame; the sub-app picks its own component library for the content area. Sub-apps using Chakra UI import `@admingate/chakra-theme` to match the portal.
+`runStandalone` loads the build output of the portal frame on demand, so the frame you see locally is the same one as in production. The frame runs inside a Shadow DOM and does not interfere with the sub-app's framework or global styles; the shell library itself still has no third-party runtime dependency. The portal owns only the frame; the sub-app picks its own component library for the content area. Sub-apps using Chakra UI import `admingate/chakra` to match the portal.
 
 The manifest only references permission codes, it does not register them; the backend is the source of truth for permission codes, see "Account and permission center".
 
@@ -165,7 +163,7 @@ The default template uses the same stack as the portal: Vite, React 19, Chakra U
 
 - `src/app.ts`: `defineApp` and `reactMount`; the manifest is read from `app` in `admingate.config.ts`.
 - `src/main.tsx`: local entry, calls `runStandalone`.
-- `src/theme.ts`: imports `@admingate/chakra-theme`; `src/App.tsx` wraps the app in a Chakra Provider with it and sets up the router, with basename taken from `basePath`.
+- `src/theme.ts`: imports `admingate/chakra`; `src/App.tsx` wraps the app in a Chakra Provider with it and sets up the router, with basename taken from `basePath`.
 - An example list page: table, pagination, search; fetches data with `ctx.request()` and shows buttons with `<Can>`.
 - An example form page: validation and submit, plus handling of missing permissions.
 - `admingate.config.ts`: the manifest (`code` and `name` filled from the command arguments, pages and permissions) and the staging and production addresses; credentials are read from environment variables.
@@ -226,13 +224,15 @@ Portal name, logo, primary color (CSS variables), default language and the addre
 
 ### Data model
 
-- **Admins**: username, name, password hash, enabled flag.
+- **Admins**: one account per person, shared by all systems: username, name, password hash, enabled flag.
 - **Sessions**: one per login, recording the refresh credential hash, creation and last activity time, expiry, source IP and browser, and whether it is revoked; see "Sessions and tokens".
-- **Roles**: a set of permission codes; an admin can have several roles, and a role can contain permission codes of several systems. Super admins hold every permission.
+- **Roles**: a set of permission codes; an admin can have several. A system's roles contain only its own codes and are managed by that system's super admins. Top-level roles, managed at the top, may span systems.
+- **Super admins**: the top-level one holds every permission everywhere. A system's super admin holds every permission of that system, including ones added later, manages its roles and members, and has no say in other systems, accounts, keys or publishing.
 - **Permission codes**: belong to a system, with a name, a type (menu or API) and a sort order.
 - **Route tables**: each system's "method path → permission code" mapping, taken from the backend's declaration file and used to decide API permissions centrally.
 - **Systems and versions**: the registry and the history of every publish; rollback picks from the version history.
 - **Service keys and publish keys**: issued per system; several can be valid at once for rotation. Service keys let backends and gateways call the internal API; publish keys let CI publish sub-apps. Each can act only on its own system.
+- **Registration keys**: for deploy pipelines. A key creates the systems it deploys on first contact, with the key's owner as their super admin, and can act only on the systems it registered.
 - **Audit log**: every change to the data above, plus logins, publishes, rollbacks and kicked sessions, with actor, time, and before and after values.
 
 Storage: the first version supports PostgreSQL only, with tables in a configurable schema.
@@ -257,10 +257,12 @@ Storage: the first version supports PostgreSQL only, with tables in a configurab
 | `POST /v1/auth/logout` | Shell | Refresh cookie | Revokes the current session |
 | `GET /v1/auth/profile` | Portal, shell | Access token | Current user, roles, permission codes, super admin flag |
 | `POST /v1/auth/password` | Portal | Access token | Changes one's own password and revokes one's other sessions |
-| `GET /v1/apps` | Portal | Access token | Systems in which the current user has at least one permission code |
+| `GET /v1/apps` | Portal | Access token | Systems in which the current user has at least one permission code or is super admin |
 | `/v1/admin/admins`, `/v1/admin/admins/{id}/sessions`, `/v1/admin/roles`, `/v1/admin/permissions`, `/v1/admin/apps` (including `/{code}/versions`, `/{code}/keys`), `/v1/admin/audit` | Portal admin pages | Access token + `admingate/*` permissions | Admins, sessions (kick), roles, permission codes, systems and versions, keys, audit log |
-| `POST /v1/apps/register`, `POST /v1/apps/rollback` | CLI | Publish key, or access token + `admingate/apps:publish` | Register a new sub-app version, roll back |
-| `PUT /internal/v1/apps/{code}/manifest` | CLI (`admingate push`) | Service key | Push the declaration file: permission catalogue and route table |
+| `/v1/admin/apps/{code}/members`, `/roles`, `/permissions` | Portal, a system's own management pages | Access token of a super admin of that system | That system's members, roles and permission codes |
+| `/v1/admin/register-keys` | Portal admin pages | Access token + `admingate/*` permissions | Registration keys |
+| `POST /v1/apps/register`, `POST /v1/apps/rollback` | CLI | Publish or registration key, or access token + `admingate/apps:publish` | Register a new sub-app version, roll back |
+| `PUT /internal/v1/apps/{code}/manifest` | CLI (`admingate push`) | Service or registration key | Push the declaration file: permission catalogue and route table |
 | `/internal/v1/authz` (any method) | Gateways, SDKs, directly integrated backends | Service key | Decides one request by its original method and path: 200 with admin headers if allowed, otherwise 401 or 403 |
 | `POST /internal/v1/introspect` | Backends that need to look up the admin separately | Service key | Validates an access token and returns admin ID, name, permission codes, super admin flag |
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | Load balancers, monitoring | None, internal port only | Liveness, readiness, Prometheus metrics |
@@ -286,7 +288,7 @@ A business backend in any language can integrate in one of three ways. All three
 
 ### Declaration file admingate.yaml
 
-Each backend repository has one declaration file with that system's permission catalogue and route table. On deploy, `admingate push` sends it to the account and permission center with the service key. All three integration modes share this one file.
+Each backend repository has one declaration file with that system's permission catalogue and route table. On deploy, `admingate push` sends it to the account and permission center with the service key or a registration key. All three integration modes share this one file.
 
 ```yaml
 version: 1
@@ -432,6 +434,8 @@ The system has four trust levels; each trusts only the level below it:
 | Cross-site requests against the refresh endpoint | The cookie is SameSite=Strict, and the refresh and logout endpoints also require `Origin` to be the portal's domain |
 | Forged `X-Admingate-*` request headers | The gateway must overwrite these headers and the business backend accepts only gateway traffic; see "Mode 1: gateway forward auth" |
 | Service key leaked | One key can only query its own system's authorization decisions and push its own system's declaration file, and cannot see other systems' permission codes. Several keys can be valid at once for rotation without downtime; the database stores only hashes |
+| Registration key leaked | It can act only on the systems it registered, but for those it can publish code into the portal, so it counts as super-admin level: one key per team, rotate on suspicion. The old secret stops working at once and the systems stay |
+| A system's super admin reaches beyond the system | Its roles can hold only that system's codes; accounts, keys, publishing and system settings stay at the top, because published code runs in the portal and could act as any user |
 | One system accessing another beyond its rights | The `app` parameter of `authz` must match the system the service key belongs to; returned permission codes include only that system's |
 | A backend forgets a declaration and an endpoint is left open | Undeclared routes are always rejected; there is no default allow |
 | Brute-force login | argon2id hashes; rate limits per account and per IP; the account is locked temporarily after consecutive failures |
@@ -482,7 +486,7 @@ export default {
 
 ### Publish authorization
 
-CI uses the system's publish key (generated on the portal's system admin page; it can publish only that one system). Manual publishes and rollbacks use one's own account and need the `admingate/apps:publish` permission. The CLI reads credentials from environment variables; they never go into the repository.
+CI uses the team's registration key (`ADMINGATE_REGISTER_KEY`), which registers the system on its first deploy and works for both the frontend's `publish` and the backend's `push`; with `push --service-key-file` the backend also receives its own service key, so the registration key never reaches a running backend. Where a system should have a narrower credential, use its publish key (generated on the portal's system admin page; it can publish only that one system). Manual publishes and rollbacks use one's own account and need the `admingate/apps:publish` permission. The CLI reads credentials from environment variables; they never go into the repository.
 
 ## Deployment
 
@@ -500,7 +504,7 @@ With a single domain, the portal, sub-apps and the account and permission center
 
 `docker compose up` starts PostgreSQL, `admingate-server` and the portal (the same nginx also serves the sub-app files under `/apps/`); the example Go backend is started on demand with `--profile example`. The super admin is created with the `admingate-server init-admin` command; the password is shown only once, in the command output.
 
-The README's quick start builds on this in a few steps: create the `orders` and `billing` systems in the portal and generate their keys, push the declaration files with `admingate push`, publish the two example sub-apps with `admingate publish --env local`, and start the example backend. After that you can create your own sub-app from the template, add a `local` environment pointing at the try-out environment, and publish it to the same portal.
+The README's quick start builds on this in a few steps: create a registration key in the portal, push the declaration files with `admingate push`, publish the two example sub-apps with `admingate publish --env local`, and start the example backend. After that you can create your own sub-app from the template, add a `local` environment pointing at the try-out environment, and publish it to the same portal.
 
 ### Production deployment
 
@@ -573,7 +577,7 @@ Every capability described in this document is built in full; lightness shows in
 - **Server**: Go standard library `net/http` only, no web framework and no ORM. The only third-party dependencies are the PostgreSQL driver and `golang.org/x/crypto` (argon2id).
 - **Go SDK**: standard library only, so a business backend importing it gains no indirect dependencies.
 - **CLI**: a single Go binary with one extra dependency, a YAML parser, used to turn the declaration file into JSON before pushing, so the server only handles JSON. S3-compatible upload implements only the signed requests it needs, without a full cloud vendor SDK.
-- **Shell**: no third-party runtime dependencies; the React adapter declares React only as a peer dependency.
+- **Shell**: no third-party runtime dependencies; React and Chakra are only optional peer dependencies.
 - **Portal and templates**: only React, Chakra UI 3 and react-router, no other UI or state management library; the first screen loads only the frame, and sub-apps load when used.
 - **No speculative abstractions**: no interface layer where there is a single implementation; configuration exposes only values that really need changing; no extension structures for requirements nobody has raised.
 - **Dependencies need a reason**: any new dependency must come with a note in the PR explaining why the standard library or existing code cannot do the job.
@@ -583,7 +587,7 @@ Every capability described in this document is built in full; lightness shows in
 Go straight to a stable 1.0: the API and the sub-app protocol are fixed once, and only compatible changes follow. The official backend SDK is Go only at first.
 
 1. **1.0 stable (all at once)**
-    - Account and permission center: login, sessions and refresh, admins, roles, permission codes, route tables, system registration and versions, service and publish keys, the `authz` and `introspect` internal endpoints, auditing, health checks and metrics.
+    - Account and permission center: login, sessions and refresh, admins, roles, permission codes, route tables, roles and super admins per system, system registration and versions, service, publish and registration keys, the `authz` and `introspect` internal endpoints, auditing, health checks and metrics.
     - Frontend: the shell (framework-agnostic), the React adapter, the Chakra theme package, the portal (React + Chakra UI 3), sub-app templates (React + Chakra UI 3, plus a plain JS template that proves the protocol does not depend on a framework).
     - Backend: Go SDK, conformance tests (Go only at first), an Nginx gateway forward-auth example (with key points for Traefik and Caddy).
     - CLI: `publish`, `rollback`, `versions`, `push`; upload to an SSH directory, S3-compatible storage or a local directory.

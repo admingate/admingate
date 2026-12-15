@@ -74,9 +74,9 @@ export function RegisterKeys() {
               <Table.Body>
                 {items.map((k) => (
                   <Table.Row key={k.id} opacity={k.revoked_at ? 0.6 : 1}>
-                    <Table.Cell fontWeight="medium">{k.name}</Table.Cell>
-                    <Table.Cell fontFamily="mono" textStyle="xs">{k.key_prefix}…</Table.Cell>
-                    <Table.Cell>{k.owner}</Table.Cell>
+                    <Table.Cell fontWeight="medium" whiteSpace="nowrap">{k.name}</Table.Cell>
+                    <Table.Cell fontFamily="mono" textStyle="xs" whiteSpace="nowrap">{k.key_prefix}…</Table.Cell>
+                    <Table.Cell whiteSpace="nowrap">{k.owner}</Table.Cell>
                     <Table.Cell>
                       <HStack gap="1" wrap="wrap">
                         {k.apps.length ? k.apps.map((a) => <Badge key={a} colorPalette="gray" variant="outline" fontFamily="mono">{a}</Badge>) : '—'}

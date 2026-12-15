@@ -53,7 +53,7 @@ type Admin struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username"` // empty when read by FromHeaders
 	Name     string `json:"name"`
-	IsSuper  bool   `json:"is_super"`
+	IsSuper  bool   `json:"is_super"` // super admin of this app, or a top-level one
 	// Permissions are SHORT codes of this app ("refund:approve"). Empty for super admins.
 	Permissions []string `json:"permissions"`
 }

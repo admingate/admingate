@@ -5,8 +5,8 @@
 [English](README.md) · [文档索引](docs/README.md) · [设计说明](docs/zh/design.md) · [实现规格](docs/zh/spec.md) · [安全说明](SECURITY.md)
 
 - **微前端，不绑框架**：子应用就是一个导出 `defineApp({ code, name, pages, mount, unmount })` 的 ES 模块，React、Vue、Svelte、原生 JS 都行；每个子应用自带框架，可以各自升级。
-- **账号权限集中管理**：管理员、角色、权限码、会话、审计日志都在一个很小的 Go 服务里；每个管理请求都在这里统一判断，未登记的接口一律拒绝。
-- **新增系统零配置**：`admingate publish` 上传构建产物并注册，门户自动出现新系统；不用重新部署门户、不改反向代理、不需要 CDN。
+- **一次登录，每个系统自己管权限**：账号和会话共用。每个系统声明自己的权限码、定义自己的角色、有自己的超级管理员；顶层超级管理员统管全部。每个管理请求都由一个很小的 Go 服务统一判断，未登记的接口一律拒绝。
+- **新系统自动注册**：用注册密钥首次部署时自动创建系统，由门户接管；不用重新部署门户、不改反向代理、不需要 CDN。
 - **本地开发和线上一致**：`bun dev` 把单个子应用跑在真实的门户外框里，用测试环境的账号登录。
 - **轻量**：服务端只依赖 PostgreSQL 驱动和 `x/crypto`；Go SDK 和壳库没有任何第三方依赖。
 
@@ -14,13 +14,11 @@
 
 | 部件 | 作用 |
 | --- | --- |
-| `server/`（`admingate-server`） | 管理员、角色、权限码、路由表、系统注册与版本、审计；`/internal/v1/authz` 判断每个管理请求 |
-| `apps/portal/`（`@admingate/portal`） | 门户（React + Chakra UI 3）：登录、系统切换、菜单、加载子应用、管理页 |
-| `packages/shell/`（`@admingate/shell`） | 子应用依赖的壳库，与框架无关：`defineApp`、token、`ctx.request()`、`ctx.can()` |
-| `packages/shell-react/` | React 适配：`reactMount`、`useShell`、`usePermission`、`<Can>` |
-| `packages/chakra-theme/` | 门户的 Chakra UI 主题，子应用引入后外观一致 |
-| `packages/create-admingate/` | `bun create admingate`：React + Chakra（默认）或原生 JS 模板 |
-| `cli/`（命令行 `admingate`，npm 包同名，Go 二进制） | `publish`、`rollback`、`versions`、`push` |
+| `server/`（`admingate-server`） | 账号、各系统和顶层的角色、权限码、路由表、系统注册与版本、审计；`/internal/v1/authz` 判断每个管理请求 |
+| `apps/portal/` | 门户（React + Chakra UI 3），以静态文件和镜像发布：登录、系统切换、菜单、加载子应用、管理页 |
+| `packages/admingate/`（npm 包 `admingate`） | 子应用只需要装这一个包：`defineApp` 和 `ctx`（与框架无关）、`admingate/react`（hooks、`<Can>`）、`admingate/chakra`（门户主题）、`admingate/standalone`（在门户外框里本地开发），以及命令行 |
+| `packages/create-admingate/`（npm 包 `create-admingate`） | `bun create admingate`：React + Chakra（默认）或原生 JS 模板 |
+| `cli/`（命令行 `admingate`，Go 二进制；`bunx admingate` 会自动下载并校验） | `publish`、`rollback`、`versions`、`push` |
 | `sdk/go/` | 业务后端用的 Go 中间件（只用标准库） |
 | `conformance/` | 与语言无关的 SDK 一致性测试 |
 | `examples/` | React 和原生 JS 子应用、Go 后端、nginx 网关示例 |
@@ -39,26 +37,29 @@ docker compose -f deploy/docker-compose.yml exec server /admingate-server init-a
 
 发布两个示例系统：
 
-1. 在门户「管理 → 系统 → 新建系统」创建 `orders` 和 `billing`，并分别创建一把**服务密钥**和一把**发布密钥**（只显示一次）。
-2. 推送权限码和路由表（正常情况下由后端部署时执行）：
+1. 在门户「管理 → 注册密钥 → 新建密钥」创建一把（只显示一次）。实际使用时由每个团队的 CI 各持一把。
    ```bash
+   export ADMINGATE_REGISTER_KEY=<这把密钥>
    go build -o bin/admingate ./cli
-   ADMINGATE_SERVICE_KEY=<orders 服务密钥> ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081
-   ADMINGATE_SERVICE_KEY=<billing 服务密钥> ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081
+   ```
+2. 推送权限码和路由表（正常情况下由后端部署时执行）。这一步会自动创建两个系统，由你担任超级管理员，并给订单后端领一把服务密钥：
+   ```bash
+   ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081 --service-key-file bin/orders.key
+   ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081
    ```
 3. 发布前端（构建、上传到 `deploy/data/apps/`、注册）：
    ```bash
-   cd examples/orders-react && ADMINGATE_PUBLISH_KEY=<orders 发布密钥> ../../bin/admingate publish --env local
-   cd ../billing-vanilla && ADMINGATE_PUBLISH_KEY=<billing 发布密钥> ../../bin/admingate publish --env local
+   (cd examples/orders-react && ../../bin/admingate publish --env local)
+   (cd examples/billing-vanilla && ../../bin/admingate publish --env local)
    ```
 4. 启动受 Go SDK 保护的示例订单后端：
    ```bash
-   echo "ORDERS_SERVICE_KEY=<orders 服务密钥>" > deploy/.env
+   echo "ORDERS_SERVICE_KEY=$(cat bin/orders.key)" > deploy/.env
    docker compose -f deploy/docker-compose.yml --profile example up -d orders-api
    ```
    第一次启动要先编译 Go 后端，等 `docker compose -f deploy/docker-compose.yml logs orders-api` 里出现 `orders backend on :9000` 再刷新。
 
-刷新门户，系统切换器里就有 **Orders** 和 **Billing**。再建一个只有 `orders/order:view` 的角色和一个使用该角色的管理员，可以看到菜单、按钮和接口都按权限受限。
+刷新门户，系统切换器里就有 **Orders** 和 **Billing**。在「管理 → 管理员」再建一个账号，然后进入 Orders 的「成员与角色」，建一个只有“View orders”的角色并分给他，可以看到菜单、按钮和接口都按权限受限。
 
 ## 开发子应用
 
@@ -71,7 +72,7 @@ bunx admingate publish --env staging
 
 页面里通过 `useShell()`（或 `mount` 收到的 `ctx`）拿到 `basePath`、`user`、`can('refund:approve')`、带登录 token 的 `request('/admin/orders')` 和 `navigate()`。
 
-想在本地快速体验环境里试，就照 `examples/orders-react/admingate.config.ts` 加一个 `local` 环境（`server: 'http://localhost:8000/api'`，`upload: { type: 'dir', dir: '<admingate 仓库目录>/deploy/data/apps' }`），再执行 `bunx admingate publish --env local`。没有设置 `ADMINGATE_PUBLISH_KEY` 时，命令行会要求用有 `admingate/apps:publish` 权限的管理员账号登录，首次发布时自动创建该系统。
+想在本地快速体验环境里试，就照 `examples/orders-react/admingate.config.ts` 加一个 `local` 环境（`server: 'http://localhost:8000/api'`，`upload: { type: 'dir', dir: '<admingate 仓库目录>/deploy/data/apps' }`），再执行 `bunx admingate publish --env local`。环境变量里没有密钥时，命令行会要求用有 `admingate/apps:publish` 权限的管理员账号登录；这样创建的系统由该管理员担任超级管理员。
 
 ## 保护业务后端
 
@@ -88,7 +89,7 @@ routes:
   - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
 ```
 
-部署时用 `admingate push` 推送，然后在 Go 后端里挂 SDK 中间件：
+部署时用 `admingate push` 推送；用注册密钥时，加 `--service-key-file` 还会在首次部署时给后端领一把它自己的服务密钥。然后在 Go 后端里挂 SDK 中间件：
 
 ```go
 hub := admingate.New(admingate.Config{BaseURL: os.Getenv("ADMINGATE_URL"), AppCode: "orders",
@@ -100,10 +101,10 @@ mux.Handle("/admin/", hub.Middleware(adminHandler))
 
 ## 安全模型
 
-- **子应用之间没有 JS 沙箱**：子应用和门户在同一个页面、同一个 JS 环境里运行，能读到用户的访问 token。子应用是受信任的代码，发布子应用等同于修改门户；用发布密钥和 `admingate/apps:publish` 权限把关。
+- **子应用之间没有 JS 沙箱**：子应用和门户在同一个页面、同一个 JS 环境里运行，能读到用户的访问 token。子应用是受信任的代码，发布子应用等同于修改门户；用注册密钥、发布密钥和 `admingate/apps:publish` 权限把关。系统超级管理员不能发布，也不能发密钥，所以管一个系统的权限不等于能控制门户。
 - **默认安全**：`admingate.yaml` 里没登记的路由一律拒绝；AdminGate 不可用时 SDK 和网关一律拒绝；访问 token 只放内存，续期凭证是 `HttpOnly`、`SameSite=Strict` 的 cookie；密码用 argon2id，登录限流并在连续失败后锁定；密钥只存哈希、只显示一次；撤销在 30 秒内到达所有系统。
 - **网关模式的前提**：业务后端只能经网关访问（或在代码里用 SDK 保护）。网关必须用 AdminGate 返回的值覆盖所有 `X-Admingate-*` 请求头，不能透传客户端自带的同名头。
-- **三个权限等同超级管理员**：`admingate/apps:write`、`admingate/keys:write`、`admingate/apps:publish` 的持有人能在门户里运行 JS，或把用户的 token 引到别的服务器。只授予完全可信的人。
+- **三个权限等同超级管理员**：`admingate/apps:write`、`admingate/keys:write`、`admingate/apps:publish` 的持有人能在门户里运行 JS，或把用户的 token 引到别的服务器。只授予完全可信的人；持有注册密钥也是同一级别。
 
 详细说明和漏洞报告方式见 [SECURITY.md](SECURITY.md)。
 

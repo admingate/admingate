@@ -15,7 +15,13 @@ First release. Frozen contracts: the `/v1` API, the `admingate.yaml` declaration
   refresh credential in an `HttpOnly`, `SameSite=Strict` cookie with reuse detection,
   absolute and idle expiry, `Origin` checks, dev-login mode for local sub-app development
   (refused in production).
-- Admins, roles, permission codes and delegation limits for non-super admins; app registry
+- Every app governs itself: its own roles (only its own codes), its own members and at least
+  one super admin from the moment it is created, who holds every permission of the app,
+  including later ones, and nothing outside it. Top-level super admins appoint them;
+  top-level roles may span apps.
+- Registration keys: a deploy pipeline registers a new app on its first `push` or `publish`;
+  a key only ever acts on the apps it registered; rotate and revoke.
+- Accounts, permission codes and delegation limits for non-super admins; app registry
   with versions, rollback and version retention; service and publish keys (hashed, shown
   once); audit log; admin session listing and kick.
 - `/internal/v1/authz` (nginx and Traefik/Caddy header conventions, deny-by-default route
@@ -26,20 +32,23 @@ First release. Frozen contracts: the `/v1` API, the `admingate.yaml` declaration
 
 ### Frontend
 
-- `@admingate/shell`: framework-agnostic `defineApp`, `ctx` (`request` with refresh-and-retry,
-  `can`, `navigate`, events), `runStandalone` for local development inside the real portal frame.
-- `@admingate/shell-react`: `reactMount`, `useShell`, `usePermission`, `<Can>`.
-- `@admingate/chakra-theme`: the portal's Chakra UI 3 theme.
-- `@admingate/portal`: login, app switcher, menus, sub-app loading with per-app error and
-  no-permission views, admin pages (admins, roles, apps, versions, keys, permissions, audit),
+- npm `admingate`, the one package a sub-app installs (it replaces the `@admingate/*` packages
+  of 1.0.0-rc.1): framework-agnostic `defineApp` and `ctx` (`request` with refresh-and-retry,
+  `can`, `navigate`, events); `admingate/react`: `reactMount`, `useShell`, `usePermission`,
+  `<Can>`; `admingate/chakra`: the portal's Chakra UI 3 theme; `admingate/standalone`:
+  `runStandalone` for local development inside the real portal frame.
+- Portal (static files and image): login, app switcher, menus, sub-app loading with per-app error and
+  no-permission views, admin pages (admins, top-level roles, apps with members, roles, permissions, versions and
+  keys, registration keys, audit),
   account page; Shadow DOM frame; English and Chinese UI; runtime `config.json` branding.
 - `create-admingate`: React + Chakra UI 3 and plain JS templates.
 
 ### Tooling and backends
 
 - `admingate` CLI: `publish`, `rollback`, `versions`, `push`; upload to an SSH directory,
-  S3-compatible storage (SigV4) or a local directory; distributed as a Go binary and the
-  `admingate` npm package.
+  S3-compatible storage (SigV4) or a local directory; distributed as a Go binary;
+  `bunx admingate` downloads it once and checks it against the SHA-256 table in the npm package.
+  `push --service-key-file` hands a backend its service key on the first deploy.
 - Go SDK (`sdk/go`, stdlib only): `Middleware`, `FromHeaders`, `FromContext`, `Can`,
   `Introspect`; passes the language-neutral `conformance/` suite.
 - `api/openapi.yaml`, JSON Schemas for the declaration file and the sub-app manifest.

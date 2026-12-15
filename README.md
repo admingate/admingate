@@ -9,11 +9,11 @@ language. Users get one address, one login, and the menus they are allowed to se
 - **Micro-frontends without lock-in.** A sub-app is any ES module exporting
   `defineApp({ code, name, pages, mount, unmount })`. React, Vue, Svelte or plain JS —
   each app brings its own framework, so apps upgrade independently.
-- **Central accounts and permissions.** Admins, roles, permission codes, sessions and an
-  audit log in one small Go service. Every admin request is decided there, once, with
-  deny-by-default routing.
-- **Zero configuration for new apps.** `admingate publish` uploads a build and registers it;
-  the portal picks it up. No portal redeploy, no reverse-proxy change, no CDN.
+- **One login, every app governs itself.** Accounts and sessions are shared. Each app declares
+  its own permissions, defines its own roles and has its own super admin; the top-level super
+  admin oversees them all. One small Go service decides every admin request, deny by default.
+- **New apps register themselves.** The first deploy with a registration key creates the app
+  and the portal takes it over. No portal redeploy, no reverse-proxy change, no CDN.
 - **Local development that looks like production.** `bun dev` runs one app inside the
   real portal frame, logged in against your staging server.
 - **Light.** The server depends on PostgreSQL's driver and `x/crypto` only; the Go SDK and
@@ -23,13 +23,11 @@ language. Users get one address, one login, and the menus they are allowed to se
 
 | Part | What it is |
 | --- | --- |
-| `server/` — `admingate-server` | Accounts, roles, permission codes, route tables, app registry and versions, audit; `/internal/v1/authz` decides every admin request |
-| `apps/portal/` — `@admingate/portal` | The portal (React + Chakra UI 3): login, app switcher, menus, sub-app loading, admin pages |
-| `packages/shell/` — `@admingate/shell` | Framework-agnostic library for sub-apps: `defineApp`, tokens, `ctx.request()`, `ctx.can()` |
-| `packages/shell-react/` | React adapter: `reactMount`, `useShell`, `usePermission`, `<Can>` |
-| `packages/chakra-theme/` | The portal's Chakra UI theme for sub-apps that want the same look |
-| `packages/create-admingate/` | `bun create admingate` — React + Chakra (default) or plain JS template |
-| `cli/` — `admingate` CLI (npm `admingate`, Go binary) | `publish`, `rollback`, `versions`, `push` |
+| `server/` — `admingate-server` | Accounts, per-app and top-level roles, permission codes, route tables, app registry and versions, audit; `/internal/v1/authz` decides every admin request |
+| `apps/portal/` | The portal (React + Chakra UI 3), shipped as static files and an image: login, app switcher, menus, sub-app loading, admin pages |
+| `packages/admingate/` — npm `admingate` | The one package a sub-app installs: `defineApp` and `ctx` (framework-agnostic), `admingate/react` (hooks, `<Can>`), `admingate/chakra` (the portal's theme), `admingate/standalone` (local development in the portal frame), and the CLI |
+| `packages/create-admingate/` — npm `create-admingate` | `bun create admingate` — React + Chakra (default) or plain JS template |
+| `cli/` — `admingate` CLI (Go binary; `bunx admingate` downloads and verifies it) | `publish`, `rollback`, `versions`, `push` |
 | `sdk/go/` | Go middleware for business backends (stdlib only) |
 | `conformance/` | Language-neutral test suite every SDK must pass |
 | `examples/` | React and plain-JS sub-apps, a Go backend, an nginx gateway |
@@ -48,30 +46,34 @@ Open <http://localhost:8000> and sign in with the printed password.
 
 Publish the two example apps:
 
-1. In the portal, **Admin → Apps → New app**: create `orders` and `billing`. For each,
-   create a **service key** and a **publish key** (shown once).
-2. Declare their permissions and routes (normally done when a backend deploys):
+1. In the portal, **Admin → Registration keys → New key** (shown once). In a real setup each
+   team's CI holds one.
    ```bash
+   export ADMINGATE_REGISTER_KEY=<the key>
    go build -o bin/admingate ./cli
-   ADMINGATE_SERVICE_KEY=<orders service key> ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081
-   ADMINGATE_SERVICE_KEY=<billing service key> ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081
+   ```
+2. Push their permissions and routes (normally done when a backend deploys). This creates both
+   apps, with you as their super admin, and fetches a service key for the orders backend:
+   ```bash
+   ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081 --service-key-file bin/orders.key
+   ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081
    ```
 3. Publish the frontends (each one builds, uploads to `deploy/data/apps/` and registers):
    ```bash
-   cd examples/orders-react && ADMINGATE_PUBLISH_KEY=<orders publish key> ../../bin/admingate publish --env local
-   cd ../billing-vanilla && ADMINGATE_PUBLISH_KEY=<billing publish key> ../../bin/admingate publish --env local
+   (cd examples/orders-react && ../../bin/admingate publish --env local)
+   (cd examples/billing-vanilla && ../../bin/admingate publish --env local)
    ```
 4. Start the example orders backend (protected by the Go SDK):
    ```bash
-   echo "ORDERS_SERVICE_KEY=<orders service key>" > deploy/.env
+   echo "ORDERS_SERVICE_KEY=$(cat bin/orders.key)" > deploy/.env
    docker compose -f deploy/docker-compose.yml --profile example up -d orders-api
    ```
    The first start compiles the Go backend; wait until `docker compose -f deploy/docker-compose.yml logs orders-api`
    shows `orders backend on :9000`.
 
-Reload the portal: **Orders** and **Billing** appear in the app switcher. Create a role with
-only `orders/order:view` and an admin with that role to see menus, buttons and API calls
-being restricted.
+Reload the portal: **Orders** and **Billing** appear in the app switcher. Create another admin
+under **Admin → Admins**, then open Orders → **Members and roles**: add a role with only
+"View orders" and give it to that admin to see menus, buttons and API calls being restricted.
 
 ## Writing a sub-app
 
@@ -84,8 +86,8 @@ bunx admingate publish --env staging
 
 ```ts
 // src/app.ts
-import { defineApp } from '@admingate/shell'
-import { reactMount } from '@admingate/shell-react'
+import { defineApp } from 'admingate'
+import { reactMount } from 'admingate/react'
 import config from '../admingate.config'
 import App from './App.tsx'
 
@@ -98,8 +100,9 @@ Inside the app, `useShell()` (or the `ctx` passed to `mount`) gives `basePath`, 
 To try it on the quick-start stack, add a `local` environment like the one in
 `examples/orders-react/admingate.config.ts` (`server: 'http://localhost:8000/api'` and
 `upload: { type: 'dir', dir: '<admingate checkout>/deploy/data/apps' }`) and run
-`bunx admingate publish --env local`. Without `ADMINGATE_PUBLISH_KEY` the CLI asks for an
-admin login with the `admingate/apps:publish` permission and creates the app on first publish.
+`bunx admingate publish --env local`. Without a key in the environment the CLI asks for an
+admin login with the `admingate/apps:publish` permission; that admin becomes the super admin
+of an app created this way.
 
 ## Protecting a backend
 
@@ -116,7 +119,8 @@ routes:
   - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
 ```
 
-Push it on deploy with `admingate push`, then either put the Go SDK in front of your handlers
+Push it on deploy with `admingate push`; with a registration key, `--service-key-file` also
+hands the backend its own service key on the first deploy. Then either put the Go SDK in front of your handlers
 
 ```go
 hub := admingate.New(admingate.Config{BaseURL: os.Getenv("ADMINGATE_URL"), AppCode: "orders",
@@ -131,8 +135,9 @@ call the same HTTP endpoint; `conformance/` describes the expected behaviour.
 
 - **No JavaScript sandbox between sub-apps.** Sub-apps run in the portal's page and
   JavaScript realm and can read the user's access token. Sub-apps are trusted code:
-  publishing one is equivalent to changing the portal. Control it with publish keys and
-  the `admingate/apps:publish` permission.
+  publishing one is equivalent to changing the portal. Control it with registration and
+  publish keys and the `admingate/apps:publish` permission. An app's super admin cannot
+  publish or issue keys, so running an app's permissions never amounts to running the portal.
 - **Safe defaults.** Routes not declared in `admingate.yaml` are rejected; the SDK and
   gateways fail closed when AdminGate is unreachable; access tokens live only in memory and
   the refresh credential is an `HttpOnly`, `SameSite=Strict` cookie; passwords are
@@ -144,7 +149,7 @@ call the same HTTP endpoint; `conformance/` describes the expected behaviour.
 - **Three permissions are super-admin level.** `admingate/apps:write`,
   `admingate/keys:write` and `admingate/apps:publish` let their holder run JavaScript in the
   portal or redirect users' tokens to another server. Grant them only to fully trusted
-  people.
+  people. The same goes for holding a registration key.
 
 Details and the vulnerability reporting process: [SECURITY.md](SECURITY.md).
 

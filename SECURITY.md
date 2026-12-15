@@ -16,8 +16,8 @@ Read this before deploying.
 
 - **Every sub-app runs with the portal's full privileges.** Sub-apps share one page and
   one JavaScript realm with the portal and can read the user's access token. Publishing
-  a sub-app is equivalent to changing the portal's code; control it with publish keys
-  and the `admingate/apps:publish` permission. 1.0 has no JavaScript sandbox.
+  a sub-app is equivalent to changing the portal's code; control it with registration
+  and publish keys and the `admingate/apps:publish` permission. 1.0 has no JavaScript sandbox.
 - **Three permissions are effectively super-admin level.** `admingate/apps:write`,
   `admingate/keys:write` and `admingate/apps:publish` let their holder run JavaScript in
   the portal origin (a published sub-app) or point an app's `api_base` at a server that
@@ -25,6 +25,16 @@ Read this before deploying.
   `api_base` is deliberately not checked against an allow-list: anyone who can set it can
   already publish JavaScript into the portal, so an allow-list would add nothing. The
   protection is restricting these three permissions.
+- **A registration key is super-admin level too.** It can act only on the apps it registered
+  (and register new ones), but for those it can publish JavaScript into the portal. Keep it in
+  the deploy pipeline's secret store, one per team, never in a running backend: use
+  `admingate push --service-key-file` to give the backend its own service key. If one leaks,
+  rotate it (the old secret stops working at once) and check the audit log and version lists
+  of its apps.
+- **An app's super admin is confined to the app.** They hold all of its permissions and manage
+  its roles and members. They cannot publish, issue keys, change `api_base`, touch accounts or
+  appoint super admins, because each of those would reach every user of the portal. They do
+  see the list of accounts (username, name, status) in order to grant access.
 - **Delegation is bounded.** A non-super admin can only create or edit roles, assign
   roles, and modify, disable, reset or kick admins within the permissions they hold
   themselves, and cannot change their own roles, `enabled` or `is_super`. Super admins
@@ -42,8 +52,10 @@ Read this before deploying.
   explicitly in the auth snippet.
 - **Internal port.** `/internal/*` and `/metrics` listen on a separate port that must not
   be reachable from the internet.
-- **Secrets.** Passwords are argon2id hashes; refresh credentials, service keys and
-  publish keys are stored as SHA-256 hashes and shown once.
+- **Secrets.** Passwords are argon2id hashes; refresh credentials, service, publish
+  and registration keys are stored as SHA-256 hashes and shown once.
+- **CLI download.** `bunx admingate` downloads the Go binary of its own version from the GitHub
+  release and runs it only if its SHA-256 matches the table inside the npm package.
 - **Revocation latency.** Revocation (logout, disabled account, password change, kicked
   session, role or permission change) reaches every system within 30 seconds, in gateway
   mode and SDK mode alike: the server caches a token's validation result for up to 20 s,

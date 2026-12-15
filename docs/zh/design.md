@@ -10,9 +10,10 @@ AdminGate是一套开源的统一管理后台方案：一个门户地址、一�
 - **系统互不依赖**：每个业务后台（子应用）是独立仓库。前端只依赖壳库；后端只依赖一份声明文件和账号权限中心的 HTTP 接口。
 - **前端不限框架**：子应用用 React、Vue、Svelte、Angular 或原生 JS 都可以，同一个门户里可以混用；门户只约定清单和 `mount` / `unmount`。
 - **后端不限语言**：后端可以经网关零代码接入，也可以用官方 SDK 或直接调接口；校验规则只在账号权限中心实现一次。
-- **账号权限独立**：登录、管理员、角色、权限码、系统注册都由账号权限中心负责，它不承载任何业务接口。
-- **顶层分配路由和权限**：子应用只写相对路径和本系统的权限短码；挂在哪个前缀、谁能访问，由门户和账号权限中心决定。
-- **新增系统零配置**：接入新系统不改门户代码、不改门户的反向代理、不需要 CDN。建仓库、开发、执行发布命令即可。
+- **一次登录，账号共用**：登录、账号、会话、系统注册由账号权限中心负责，它不承载任何业务接口。
+- **每个系统自己管权限**：每个系统声明自己的权限码、定义自己的角色、决定给谁授权。系统从注册那一刻起就有一个超级管理员，上面这些都由他负责，不用找顶层；顶层超级管理员可以介入任何系统，并任命或撤换各系统的超级管理员。
+- **相对路径和短码**：子应用只写相对路径和本系统的权限短码，路由前缀和权限前缀由门户补上。
+- **新系统自动注册**：用注册密钥首次部署时自动创建系统，由门户接管。不改门户代码、不改反向代理、不需要 CDN，也不用先有人去门户里新建。
 - **本地独立开发**：子应用 `bun dev` 只运行自己，自带和线上相同的登录页与外框，连测试环境接口，热更新正常。
 - **各自升级**：子应用自带框架，门户、壳库、各子应用都可以单独升级，不需要一起发布。
 
@@ -25,11 +26,11 @@ AdminGate是一套开源的统一管理后台方案：一个门户地址、一�
 | 名称 | 是什么 | 归属 |
 | --- | --- | --- |
 | 门户（portal） | 唯一的后台地址：登录页、系统切换器、菜单、动态加载子应用，以及管理员、角色、系统的管理页。用 React + Chakra UI 3 编写，这只是门户自己的实现，不影响子应用选什么框架 | 开源 |
-| 壳库（`@admingate/shell`） | 子应用依赖的前端库，与框架无关：清单定义、登录与 token、请求封装、权限判断、本地独立运行 | 开源 |
-| 框架适配包（`@admingate/shell-react`） | 生成 `mount` / `unmount`，提供 React 习惯的 hooks 和组件；1.0 只有 React，Vue 等按需增加，其他框架不用适配包也能接入 | 开源 |
-| 主题包（`@admingate/chakra-theme`） | 门户的 Chakra UI 主题；用 Chakra 的子应用引入后，外观和门户保持一致 | 开源 |
+| 壳库（`admingate`） | 子应用依赖的前端库，与框架无关：清单定义、登录与 token、请求封装、权限判断、本地独立运行 | 开源 |
+| 框架适配（`admingate/react`） | 生成 `mount` / `unmount`，提供 React 习惯的 hooks 和组件；1.0 只有 React，Vue 等按需增加，其他框架不用适配包也能接入 | 开源 |
+| 主题（`admingate/chakra`） | 门户的 Chakra UI 主题；用 Chakra 的子应用引入后，外观和门户保持一致 | 开源 |
 | 子应用模板（`create-admingate`） | `bun create admingate` 生成一个能直接运行、发布的子应用，默认是 React + Chakra UI 3 | 开源 |
-| 命令行工具（`admingate`） | 单个 Go 二进制：子应用的发布与回滚、业务后端声明文件的推送；也通过 npm 包分发，前端项目可以 `bunx admingate` | 开源 |
+| 命令行工具（`admingate`） | 单个 Go 二进制：子应用的发布与回滚、业务后端声明文件的推送；npm 包 `admingate` 会下载并校验它，前端项目可以 `bunx admingate` | 开源 |
 | 账号权限中心（`admingate-server`） | 独立的 Go 服务：登录与 token、管理员、角色、权限码、路由表、系统注册表与版本、审计，并统一判断每个管理请求 | 开源 |
 | 官方 SDK | 业务后端在代码里接入的薄库；1.0 只有 Go，以后各语言的 SDK 都须通过一致性测试 | 开源 |
 | 子应用（app） | 一个业务后台的前端，任意框架，独立仓库、独立发布，用系统代号 `code` 标识，如 `orders` | 使用方 |
@@ -59,10 +60,7 @@ admingate/
 ├── cli/                        命令行工具 admingate（Go，单个二进制）
 ├── sdk/go/                     Go SDK（独立 go.mod，只依赖标准库）
 ├── apps/portal/                门户（React + Chakra UI 3）
-├── packages/shell/             壳库 @admingate/shell（与框架无关）
-├── packages/shell-react/       React 适配包
-├── packages/chakra-theme/      门户的 Chakra UI 主题
-├── packages/cli/               npm 包装：安装对应平台的 admingate 二进制
+├── packages/admingate/         npm 包：壳库、React 适配、Chakra 主题、本地门户外框、命令行入口
 ├── packages/create-admingate/   子应用模板：React + Chakra UI（默认）、原生 JS
 ├── api/openapi.yaml            账号权限中心的接口定义
 ├── schema/                     声明文件、子应用清单的格式定义
@@ -72,7 +70,7 @@ admingate/
 └── docs/                       中英文文档
 ```
 
-- 前端包（shell、各适配包、create-admingate）发布到 npm；门户打包成静态文件和镜像。壳库不依赖任何前端框架，适配包只把对应框架声明为 peer 依赖。
+- npm 上只有两个包：`admingate`（子应用需要的全部内容，按入口拆开，用到什么才打包什么）和 `create-admingate`（模板）。门户打包成静态文件和镜像，不发 npm。主入口不依赖任何前端框架；React 和 Chakra 只是各自入口的可选 peer 依赖。
 - 账号权限中心和命令行工具发布各平台二进制和镜像。命令行工具不依赖 Node，任何语言后端的 CI 都能直接用；前端项目通过 npm 包装使用同一个二进制。
 - Go SDK 用单独的 tag 发版（`sdk/go/vX.Y.Z`），业务后端只拉这个小模块，不会带进 server 的依赖。其他语言的 SDK 以后放在 `sdk/<语言>/` 下。
 
@@ -82,7 +80,7 @@ admingate/
 
 ```ts
 // src/app.ts —— 子应用入口，门户在运行时 import 它
-import { defineApp } from '@admingate/shell'
+import { defineApp } from 'admingate'
 
 export default defineApp({
   code: 'orders',          // 系统代号：路由前缀 /orders，权限前缀 orders/
@@ -109,21 +107,21 @@ export default defineApp({
 
 ### 框架适配包
 
-适配包生成 `mount` / `unmount`，并把 `ctx` 包装成各框架习惯的写法。1.0 只提供 React 适配包；Vue 适配包 `@admingate/shell-vue` 计划在 1.x 提供，下面的 Vue 写法是预期形态，以发布时为准：
+适配包生成 `mount` / `unmount`，并把 `ctx` 包装成各框架习惯的写法。1.0 只提供 React 适配包；Vue 适配 `admingate/vue` 计划在 1.x 提供，下面的 Vue 写法是预期形态，以发布时为准：
 
 ```tsx
-// React：@admingate/shell-react，提供 useShell()、usePermission()、<Can>
-import { defineApp } from '@admingate/shell'
-import { reactMount } from '@admingate/shell-react'
+// React：admingate/react，提供 useShell()、usePermission()、<Can>
+import { defineApp } from 'admingate'
+import { reactMount } from 'admingate/react'
 import App from './App'   // App 里用 react-router，basename 取 useShell().basePath
 
 export default defineApp({ code: 'orders', name: '订单系统', pages, ...reactMount(App) })
 ```
 
 ```ts
-// Vue（1.x 计划）：@admingate/shell-vue，提供 useShell()、v-can 指令
-import { defineApp } from '@admingate/shell'
-import { vueMount } from '@admingate/shell-vue'
+// Vue（1.x 计划）：admingate/vue，提供 useShell()、v-can 指令
+import { defineApp } from 'admingate'
+import { vueMount } from 'admingate/vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 
@@ -139,13 +137,13 @@ export default defineApp({
 
 ```ts
 // src/main.ts —— 本地 bun dev 的入口
-import { runStandalone } from '@admingate/shell/standalone'
+import { runStandalone } from 'admingate/standalone'
 import app from './app'
 
 runStandalone(app)   // 启动和线上相同的外框（登录页、菜单、顶栏），只挂载本应用
 ```
 
-`runStandalone` 按需加载门户外框的构建产物，所以本地和线上看到的外框是同一份。外框运行在 Shadow DOM 里，和子应用用的框架、全局样式互不影响；壳库本身仍然没有第三方运行时依赖。门户只负责外框，内容区用什么组件库由子应用自选；用 Chakra UI 的子应用引入 `@admingate/chakra-theme`，即可和门户保持一致。
+`runStandalone` 按需加载门户外框的构建产物，所以本地和线上看到的外框是同一份。外框运行在 Shadow DOM 里，和子应用用的框架、全局样式互不影响；壳库本身仍然没有第三方运行时依赖。门户只负责外框，内容区用什么组件库由子应用自选；用 Chakra UI 的子应用引入 `admingate/chakra`，即可和门户保持一致。
 
 清单只引用权限码，不登记权限码；权限码以业务后端为准，见「账号权限中心」。
 
@@ -165,7 +163,7 @@ bun create admingate orders
 
 - `src/app.ts`：`defineApp` 和 `reactMount`，清单从 `admingate.config.ts` 的 `app` 读取。
 - `src/main.tsx`：本地入口，调用 `runStandalone`。
-- `src/theme.ts`：引入 `@admingate/chakra-theme`；`src/App.tsx` 用它包 Chakra Provider 并设置路由，basename 取 `basePath`。
+- `src/theme.ts`：引入 `admingate/chakra`；`src/App.tsx` 用它包 Chakra Provider 并设置路由，basename 取 `basePath`。
 - 一个示例列表页：表格、分页、搜索，用 `ctx.request()` 请求数据，用 `<Can>` 控制按钮显示。
 - 一个示例表单页：带校验和提交，以及无权限时的处理。
 - `admingate.config.ts`：清单（`code`、`name` 按命令参数填好，页面和权限）以及测试、正式环境的地址；凭据从环境变量读取。
@@ -226,13 +224,15 @@ bun create admingate orders
 
 ### 数据模型
 
-- **管理员**：账号、名称、密码哈希、启用状态。
+- **管理员**：每人一个账号，所有系统共用：用户名、名称、密码哈希、启用状态。
 - **会话**：每次登录一条，记录续期凭证哈希、创建与最后活跃时间、过期时间、来源 IP 和浏览器、是否作废，见「会话与 token」。
-- **角色**：一组权限码；一个管理员可以有多个角色，一个角色可以包含多个系统的权限码。超级管理员拥有全部权限。
+- **角色**：一组权限码，一个管理员可以有多个。系统的角色只包含本系统的权限码，由本系统超级管理员管理；顶层角色在顶层管理，可以跨系统。
+- **超级管理员**：顶层超级管理员拥有所有系统的全部权限。系统超级管理员拥有本系统全部权限（以后新增的也自动包含），管理本系统的角色和成员，管不了其他系统、账号、密钥和发布。
 - **权限码**：归属某个系统，带名称、类型（菜单或接口）、排序。
 - **路由表**：每个系统的「方法 路径 → 权限码」，来自业务后端的声明文件，用于统一判断接口权限。
 - **系统与版本**：注册表和每次发布的历史，回滚从版本历史里选。
 - **服务密钥与发布密钥**：按系统发放，可以同时有多把以便轮换。服务密钥供业务后端和网关调用内部接口；发布密钥供 CI 发布子应用。都只能操作所属系统。
+- **注册密钥**：给部署流水线用。首次部署时自动创建系统，密钥归属人成为该系统超级管理员；只能操作由它注册的系统。
 - **审计日志**：以上数据的每次变更，以及登录、发布、回滚、踢下线，记录操作人、时间和前后值。
 
 存储：第一版只支持 PostgreSQL，表放在可配置的 schema 下。
@@ -257,10 +257,12 @@ bun create admingate orders
 | `POST /v1/auth/logout` | 壳库 | 续期 cookie | 作废当前会话 |
 | `GET /v1/auth/profile` | 门户、壳库 | 访问 token | 当前用户、角色、权限码、是否超管 |
 | `POST /v1/auth/password` | 门户 | 访问 token | 修改自己的密码，并作废自己的其他会话 |
-| `GET /v1/apps` | 门户 | 访问 token | 当前用户至少有一个权限码的系统 |
+| `GET /v1/apps` | 门户 | 访问 token | 当前用户至少有一个权限码、或担任超级管理员的系统 |
 | `/v1/admin/admins`、`/v1/admin/admins/{id}/sessions`、`/v1/admin/roles`、`/v1/admin/permissions`、`/v1/admin/apps`（含 `/{code}/versions`、`/{code}/keys`）、`/v1/admin/audit` | 门户管理页 | 访问 token + `admingate/*` 权限 | 管理员、会话（踢下线）、角色、权限码、系统与版本、密钥、审计日志 |
-| `POST /v1/apps/register`、`POST /v1/apps/rollback` | 命令行工具 | 发布密钥，或访问 token + `admingate/apps:publish` | 注册子应用新版本、回滚 |
-| `PUT /internal/v1/apps/{code}/manifest` | 命令行工具（`admingate push`） | 服务密钥 | 推送声明文件：权限码目录和路由表 |
+| `/v1/admin/apps/{code}/members`、`/roles`、`/permissions` | 门户里各系统自己的管理页 | 该系统超级管理员的访问 token | 本系统的成员、角色、权限码 |
+| `/v1/admin/register-keys` | 门户管理页 | 访问 token + `admingate/*` 权限 | 注册密钥 |
+| `POST /v1/apps/register`、`POST /v1/apps/rollback` | 命令行工具 | 发布密钥或注册密钥，或访问 token + `admingate/apps:publish` | 注册子应用新版本、回滚 |
+| `PUT /internal/v1/apps/{code}/manifest` | 命令行工具（`admingate push`） | 服务密钥或注册密钥 | 推送声明文件：权限码目录和路由表 |
 | `/internal/v1/authz`（任意方法） | 网关、SDK、直接接入的后端 | 服务密钥 | 按原始方法和路径判断一次请求：通过返回 200 和管理员信息头，否则 401 或 403 |
 | `POST /internal/v1/introspect` | 需要单独查管理员信息的后端 | 服务密钥 | 校验访问 token，返回管理员 ID、名称、权限码、是否超管 |
 | `GET /healthz`、`GET /readyz`、`GET /metrics` | 负载均衡、监控 | 无，仅内网端口 | 存活、就绪、Prometheus 指标 |
@@ -286,7 +288,7 @@ bun create admingate orders
 
 ### 声明文件 admingate.yaml
 
-每个业务后端仓库放一份声明文件，写本系统的权限码目录和路由表。部署时执行 `admingate push`，用服务密钥推送给账号权限中心。三种接入方式共用这一份。
+每个业务后端仓库放一份声明文件，写本系统的权限码目录和路由表。部署时执行 `admingate push`，用服务密钥或注册密钥推送给账号权限中心。三种接入方式共用这一份。
 
 ```yaml
 version: 1
@@ -432,6 +434,8 @@ if !admingate.Can(ctx, "refund:approve") { /* 细粒度判断 */ }
 | 续期接口被跨站请求利用 | cookie 用 SameSite=Strict，续期和退出接口同时校验 `Origin` 必须是门户域名 |
 | 伪造 `X-Admingate-*` 请求头 | 网关必须覆盖这些头，业务后端只接受网关流量，见「方式一：网关转发鉴权」 |
 | 服务密钥泄露 | 一把密钥只能查询本系统的鉴权结果、推送本系统的声明文件，拿不到其他系统的权限码。支持多把同时有效，轮换不停机；库里只存哈希 |
+| 注册密钥泄露 | 只能操作由它注册的系统，但能向门户发布这些系统的代码，所以等同超级管理员级别：每个团队一把，怀疑泄露就换发，旧密钥立即失效，系统不受影响 |
+| 系统超级管理员越出本系统 | 他的角色只能包含本系统的权限码；账号、密钥、发布、系统设置都留在顶层，因为发布的代码运行在门户里，能以任何用户的身份操作 |
 | 一个系统越权访问另一个系统 | `authz` 的 `app` 参数必须和服务密钥所属系统一致；返回的权限码只包含本系统的 |
 | 业务后端漏写声明，接口裸奔 | 未登记的路由一律拒绝，不存在默认放行 |
 | 暴力登录 | argon2id 哈希；按账号和 IP 限流；连续失败临时锁定账号 |
@@ -482,7 +486,7 @@ export default {
 
 ### 发布鉴权
 
-CI 里用本系统的发布密钥（在门户的系统管理页生成，只能发布这一个系统）；人工发布和回滚用自己的账号，需要 `admingate/apps:publish` 权限。命令行工具从环境变量读取凭据，不写进仓库。
+CI 里用团队的注册密钥（`ADMINGATE_REGISTER_KEY`）：首次部署时注册系统，前端 `publish` 和后端 `push` 都用它；`push --service-key-file` 还会给后端领一把它自己的服务密钥，所以注册密钥不会进入运行中的后端。某个系统需要权限更小的凭据时，用它的发布密钥（在门户的系统管理页生成，只能发布这一个系统）。人工发布和回滚用自己的账号，需要 `admingate/apps:publish` 权限。命令行工具从环境变量读取凭据，不写进仓库。
 
 ## 部署形态
 
@@ -500,7 +504,7 @@ CI 里用本系统的发布密钥（在门户的系统管理页生成，只能�
 
 `docker compose up` 启动 PostgreSQL、`admingate-server` 和门户（同一个 nginx 还托管 `/apps/` 下的子应用文件）；示例 Go 业务后端用 `--profile example` 按需启动。超级管理员由 `admingate-server init-admin` 命令创建，密码只在命令输出里显示一次。
 
-README 的快速上手据此分几步：在门户里创建 `orders`、`billing` 两个系统并生成密钥，用 `admingate push` 推送声明文件，用 `admingate publish --env local` 发布两个示例子应用，再启动示例后端。之后可以用模板新建自己的子应用，加一个指向体验环境的 `local` 环境，发布到同一个门户。
+README 的快速上手据此分几步：在门户里创建一把注册密钥，用 `admingate push` 推送声明文件，用 `admingate publish --env local` 发布两个示例子应用，再启动示例后端。之后可以用模板新建自己的子应用，加一个指向体验环境的 `local` 环境，发布到同一个门户。
 
 ### 生产部署
 
@@ -573,7 +577,7 @@ README 的快速上手据此分几步：在门户里创建 `orders`、`billing` 
 - **服务端**：只用 Go 标准库的 `net/http`，不引入 Web 框架和 ORM。第三方依赖只有 PostgreSQL 驱动和 `golang.org/x/crypto`（argon2id）。
 - **Go SDK**：只依赖标准库，业务后端引入后不会多出任何间接依赖。
 - **命令行工具**：单个 Go 二进制，只额外依赖一个 YAML 解析库，负责把声明文件转成 JSON 再推送，所以服务端只需要处理 JSON。S3 兼容上传只实现需要用到的签名请求，不引入整套云厂商 SDK。
-- **壳库**：没有第三方运行时依赖；React 适配包只把 React 声明为 peer 依赖。
+- **壳库**：没有第三方运行时依赖；React、Chakra 只是可选的 peer 依赖。
 - **门户和模板**：只用 React、Chakra UI 3、react-router 三样，不再引入其他 UI 库或状态管理库；首屏只加载外框，子应用用到时才加载。
 - **不做投机抽象**：只有一种实现的地方不加接口层；配置项只开放确实需要修改的值；不为还没提的需求预留扩展结构。
 - **依赖要说明理由**：新增任何依赖，都要在 PR 里写明为什么标准库或现有代码做不到。
@@ -583,7 +587,7 @@ README 的快速上手据此分几步：在门户里创建 `orders`、`billing` 
 直接做到 1.0 稳定版：接口和接入协议一次定型，之后只做兼容改动。后端官方 SDK 先只有 Go。
 
 1. **1.0 稳定版（一次到位）**
-    - 账号权限中心：登录、会话与续期、管理员、角色、权限码、路由表、系统注册与版本、服务密钥与发布密钥、`authz` 与 `introspect` 内部接口、审计、健康检查与指标。
+    - 账号权限中心：登录、会话与续期、管理员、角色、权限码、路由表、各系统自己的角色和超级管理员、系统注册与版本、服务密钥、发布密钥与注册密钥、`authz` 与 `introspect` 内部接口、审计、健康检查与指标。
     - 前端：壳库（与框架无关）、React 适配包、Chakra 主题包、门户（React + Chakra UI 3）、子应用模板（React + Chakra UI 3，另有原生 JS 模板，用来证明接入协议不依赖框架）。
     - 后端：Go SDK、一致性测试（先只跑 Go）、Nginx 网关转发鉴权示例（附 Traefik、Caddy 配置要点）。
     - 命令行工具：`publish`、`rollback`、`versions`、`push`；上传支持 SSH 目录、S3 兼容存储和本机目录。

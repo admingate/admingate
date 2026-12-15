@@ -31,6 +31,17 @@ components:
       type: http
       scheme: bearer
       description: App publish key `agp_...`, only valid for its own app.
+    registerKey:
+      type: http
+      scheme: bearer
+      description: |
+        Registration key `agr_...` (§2.2): registers new apps and acts on the apps it registered; any other app → 403.
+        Unknown or revoked → 401.
+    registerKeyInternal:
+      type: apiKey
+      in: header
+      name: X-Admingate-Service-Key
+      description: The same registration key on the internal port. Never accepted by authz/introspect.
     refreshCookie:
       type: apiKey
       in: cookie
@@ -113,19 +124,29 @@ components:
           description: Only for DEV_LOGIN_ORIGINS, when a new refresh credential was issued.
     Profile:
       type: object
-      required: [id, username, name, is_super, roles, permissions]
+      required: [id, username, name, is_super, super_apps, roles, permissions]
       properties:
         id: { type: integer }
         username: { type: string }
         name: { type: string }
-        is_super: { type: boolean }
+        is_super: { type: boolean, description: Top-level super admin }
+        super_apps:
+          type: array
+          description: Apps this admin is super admin of (§2.1)
+          items:
+            type: object
+            required: [code, name]
+            properties:
+              code: { type: string }
+              name: { type: string }
         roles:
           type: array
           items:
             type: object
-            required: [id, name]
+            required: [id, app_code, name]
             properties:
               id: { type: integer }
+              app_code: { type: string, description: Empty for a top-level role }
               name: { type: string }
         permissions:
           type: array
@@ -205,14 +226,16 @@ components:
         revoked_at: { type: [string, "null"], format: date-time }
     AdminInfo:
       type: object
-      required: [id, username, name, enabled, is_super, role_ids, locked_until, created_at, updated_at]
+      required: [id, username, name, enabled, is_super, role_ids, super_apps, app_roles, locked_until, created_at, updated_at]
       properties:
         id: { type: integer }
         username: { type: string }
         name: { type: string }
         enabled: { type: boolean }
         is_super: { type: boolean }
-        role_ids: { type: array, items: { type: integer } }
+        role_ids: { type: array, items: { type: integer }, description: Top-level roles }
+        super_apps: { type: array, items: { type: string }, description: Codes of the apps this admin is super admin of }
+        app_roles: { type: array, items: { type: string }, description: "Roles held within apps, as `<app>/<role name>`" }
         locked_until: { type: [string, "null"], format: date-time }
         created_at: { $ref: "#/components/schemas/Time" }
         updated_at: { $ref: "#/components/schemas/Time" }
@@ -228,14 +251,56 @@ components:
         user_agent: { type: string }
     Role:
       type: object
-      required: [id, name, description, permissions, created_at, updated_at]
+      required: [id, app_code, name, description, permissions, created_at, updated_at]
       properties:
         id: { type: integer }
+        app_code: { type: string, description: The app this role belongs to; empty for a top-level role }
         name: { type: string }
         description: { type: string }
         permissions: { type: array, items: { $ref: "#/components/schemas/FullCode" } }
         created_at: { $ref: "#/components/schemas/Time" }
         updated_at: { $ref: "#/components/schemas/Time" }
+    Member:
+      type: object
+      description: An account and its access to one app.
+      required: [id, username, name, enabled, is_super, is_app_super, role_ids, via_top]
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        is_super: { type: boolean, description: Top-level super admin }
+        is_app_super: { type: boolean, description: Super admin of this app }
+        role_ids: { type: array, items: { type: integer }, description: Roles of this app }
+        via_top: { type: boolean, description: A top-level role also grants permissions of this app }
+    RegisterKey:
+      type: object
+      required: [id, name, owner_id, owner, key_prefix, apps, created_by, created_at, last_used_at, revoked_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        owner_id: { type: integer, description: Super admin of the apps this key registers }
+        owner: { type: string, description: Username of the owner }
+        key_prefix: { type: string, description: First 12 characters of the secret }
+        apps: { type: array, items: { type: string }, description: Codes of the apps it registered }
+        created_by: { type: string }
+        created_at: { $ref: "#/components/schemas/Time" }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+    RegisterKeySecret:
+      allOf:
+        - $ref: "#/components/schemas/RegisterKey"
+        - type: object
+          required: [secret]
+          properties:
+            secret: { type: string, description: "agr_..., returned only here" }
+    KeySecret:
+      allOf:
+        - $ref: "#/components/schemas/Key"
+        - type: object
+          required: [secret]
+          properties:
+            secret: { type: string, description: "ags_... or agp_..., returned only here" }
     RoleInput:
       type: object
       properties:
@@ -244,7 +309,7 @@ components:
         permissions:
           type: array
           items: { $ref: "#/components/schemas/FullCode" }
-          description: Must all exist in the permissions table, else 400.
+          description: Must all exist in the permissions table and, for a role of an app, belong to that app; else 400.
     Permission:
       type: object
       required: [code, app_code, name, type, sort, unused]
@@ -277,6 +342,7 @@ components:
       properties:
         version: { type: integer, const: 1 }
         app: { $ref: "#/components/schemas/AppCode" }
+        name: { type: string, description: Display name when a registration key creates the app; ignored afterwards }
         permissions:
           type: array
           items:
@@ -308,7 +374,7 @@ components:
             id: { type: integer }
             name: { type: string }
             username: { type: string }
-            is_super: { type: boolean }
+            is_super: { type: boolean, description: Super admin of this app or top-level }
             permissions: { type: array, items: { $ref: "#/components/schemas/ShortCode" } }
 
 paths:
@@ -431,9 +497,9 @@ paths:
   /v1/apps/register:
     post:
       tags: [apps]
-      summary: Register a new version (creates the app if missing, JWT only) and prune old versions
-      security: [{ publishKey: [] }, { jwt: [] }]
-      description: JWT requires `admingate/apps:publish`. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
+      summary: Register a new version (creates the app if missing; JWT or registration key) and prune old versions
+      security: [{ publishKey: [] }, { registerKey: [] }, { jwt: [] }]
+      description: JWT requires `admingate/apps:publish`. The caller, or the owner of the registration key, becomes super admin of an app created here. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
       requestBody:
         required: true
         content:
@@ -458,7 +524,7 @@ paths:
     post:
       tags: [apps]
       summary: Make an existing version current
-      security: [{ publishKey: [] }, { jwt: [] }]
+      security: [{ publishKey: [] }, { registerKey: [] }, { jwt: [] }]
       description: JWT requires `admingate/apps:publish`.
       requestBody:
         required: true
@@ -512,6 +578,7 @@ paths:
                 name: { type: string }
                 sort: { type: integer }
                 api_base: { type: string }
+                owner_id: { type: integer, description: Super admin of the app. Default the caller; someone else only by a top-level super admin }
       responses:
         "201":
           description: Created
@@ -547,8 +614,8 @@ paths:
   /v1/admin/apps/{code}/versions:
     get:
       tags: [admin]
-      summary: Versions, newest first (JWT with admingate/apps:read, or this app's publish key)
-      security: [{ jwt: [] }, { publishKey: [] }]
+      summary: Versions, newest first (JWT with admingate/apps:read, this app's publish key, or the registration key that registered it)
+      security: [{ jwt: [] }, { publishKey: [] }, { registerKey: [] }]
       parameters: [{ $ref: "#/components/parameters/AppCode" }]
       responses:
         "200":
@@ -596,13 +663,7 @@ paths:
           description: Created
           content:
             application/json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/Key"
-                  - type: object
-                    required: [secret]
-                    properties:
-                      secret: { type: string, description: "ags_... or agp_..." }
+              schema: { $ref: "#/components/schemas/KeySecret" }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /v1/admin/apps/{code}/keys/{id}:
@@ -613,6 +674,209 @@ paths:
       parameters: [{ $ref: "#/components/parameters/AppCode" }, { $ref: "#/components/parameters/ID" }]
       responses:
         "204": { $ref: "#/components/responses/NoContent" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/apps/{code}/members:
+    get:
+      tags: [admin]
+      summary: Every account with its access to this app (super admin of the app)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }]
+      responses:
+        "200":
+          description: Members
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Member" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/apps/{code}/members/{id}:
+    put:
+      tags: [admin]
+      summary: Replace the account's roles in this app (super admin of the app)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }, { $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [role_ids], properties: { role_ids: { type: array, items: { type: integer }, description: Roles of this app } } }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/apps/{code}/super-admins/{id}:
+    put:
+      tags: [admin]
+      summary: Appoint a super admin of this app (top-level super admin only; idempotent)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }, { $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: Appointed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      summary: Remove a super admin of this app (top-level super admin only; idempotent)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }, { $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/apps/{code}/roles:
+    get:
+      tags: [admin]
+      summary: Roles of this app (super admin of the app)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }]
+      responses:
+        "200":
+          description: Roles
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Role" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin]
+      summary: Create a role of this app (super admin of the app)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { allOf: [{ $ref: "#/components/schemas/RoleInput" }, { required: [name] }] }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Role" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/apps/{code}/roles/{id}:
+    patch:
+      tags: [admin]
+      summary: Update a role of this app (super admin of the app)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }, { $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoleInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Role" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      summary: Delete a role of this app (super admin of the app)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }, { $ref: "#/components/parameters/ID" }]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/apps/{code}/permissions:
+    get:
+      tags: [admin]
+      summary: Permissions of this app (super admin of the app)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }]
+      responses:
+        "200":
+          description: Permissions
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Permission" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      summary: Delete an unused permission of this app and remove it from roles (super admin of the app)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }, { name: code, in: query, required: true, schema: { $ref: "#/components/schemas/FullCode" } }]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/register-keys:
+    get:
+      tags: [admin]
+      summary: Registration keys without secrets (requires admingate/apps:read)
+      security: [{ jwt: [] }]
+      responses:
+        "200":
+          description: Keys
+          content:
+            application/json:
+              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/RegisterKey" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin]
+      summary: Create a registration key; the secret is returned only here (requires admingate/keys:write)
+      security: [{ jwt: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string }, owner_id: { type: integer, description: Default the caller; someone else only by a top-level super admin } } }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegisterKeySecret" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/register-keys/{id}/rotate:
+    post:
+      tags: [admin]
+      summary: Replace the secret and keep the apps; the old secret stops working at once (requires admingate/keys:write)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: Rotated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegisterKeySecret" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/register-keys/{id}:
+    delete:
+      tags: [admin]
+      summary: Revoke a registration key (requires admingate/keys:write)
+      security: [{ jwt: [] }]
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/admin/admins:
@@ -730,7 +994,7 @@ paths:
   /v1/admin/roles:
     get:
       tags: [admin]
-      summary: List roles (requires admingate/roles:read)
+      summary: List top-level roles (requires admingate/roles:read)
       security: [{ jwt: [] }]
       responses:
         "200":
@@ -743,7 +1007,7 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/Role" } }
     post:
       tags: [admin]
-      summary: Create a role (requires admingate/roles:write)
+      summary: Create a top-level role (requires admingate/roles:write)
       description: A non-super admin may only include permissions they hold themselves (else 403).
       security: [{ jwt: [] }]
       requestBody:
@@ -765,7 +1029,7 @@ paths:
   /v1/admin/roles/{id}:
     patch:
       tags: [admin]
-      summary: Update a role; permissions replace the whole set (requires admingate/roles:write)
+      summary: Update a top-level role; permissions replace the whole set (requires admingate/roles:write)
       description: For a non-super admin both the current and the new permission set must be ⊆ their own (else 403).
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
@@ -783,7 +1047,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
     delete:
       tags: [admin]
-      summary: Delete a role (requires admingate/roles:write)
+      summary: Delete a top-level role (requires admingate/roles:write)
       description: A non-super admin may only delete roles whose permissions ⊆ their own (else 403).
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
@@ -918,7 +1182,8 @@ paths:
     put:
       tags: [internal]
       summary: Push the declaration; upserts permissions, marks absent ones unused, replaces routes (one transaction)
-      security: [{ serviceKey: [] }]
+      security: [{ serviceKey: [] }, { registerKeyInternal: [] }]
+      description: With a registration key the app is created if missing, and 401/403 apply instead of 500 (§2.2).
       parameters: [{ $ref: "#/components/parameters/AppCode" }]
       requestBody:
         required: true
@@ -938,7 +1203,24 @@ paths:
                   routes: { type: integer }
                   unused: { type: array, items: { $ref: "#/components/schemas/FullCode" } }
         "400": { description: "Invalid declaration; message names the entry, e.g. routes[3] \"GET /a/{x}\" conflicts with routes[1] ...", $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+  /internal/v1/apps/{code}/service-keys:
+    post:
+      tags: [internal]
+      summary: Issue a service key for an app the calling registration key registered
+      security: [{ registerKeyInternal: [] }]
+      parameters: [{ $ref: "#/components/parameters/AppCode" }]
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeySecret" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /healthz:
     get:
       tags: [internal]
