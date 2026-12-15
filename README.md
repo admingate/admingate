@@ -1,0 +1,133 @@
+# AdminHub
+
+**One admin portal for many independently built back-office apps.** Each admin frontend
+lives in its own repository and deploys on its own; each backend deploys on its own, in any
+language. Users get one address, one login, and the menus they are allowed to see.
+
+[中文说明](README.zh-CN.md) · [Design](docs/zh/design.md) · [Spec](docs/spec.md) · [Security](SECURITY.md)
+
+- **Micro-frontends without lock-in.** A sub-app is any ES module exporting
+  `defineApp({ code, name, pages, mount, unmount })`. React, Vue, Svelte or plain JS —
+  each app brings its own framework, so apps upgrade independently.
+- **Central accounts and permissions.** Admins, roles, permission codes, sessions and an
+  audit log in one small Go service. Every admin request is decided there, once, with
+  deny-by-default routing.
+- **Zero configuration for new apps.** `adminhub publish` uploads a build and registers it;
+  the portal picks it up. No portal redeploy, no reverse-proxy change, no CDN.
+- **Local development that looks like production.** `bun dev` runs one app inside the
+  real portal frame, logged in against your staging server.
+- **Light.** The server depends on PostgreSQL's driver and `x/crypto` only; the Go SDK and
+  the shell library have no dependencies.
+
+## Parts
+
+| Part | What it is |
+| --- | --- |
+| `server/` — `adminhub-server` | Accounts, roles, permission codes, route tables, app registry and versions, audit; `/internal/v1/authz` decides every admin request |
+| `apps/portal/` — `@adminhub/portal` | The portal (React + Chakra UI 3): login, app switcher, menus, sub-app loading, admin pages |
+| `packages/shell/` — `@adminhub/shell` | Framework-agnostic library for sub-apps: `defineApp`, tokens, `ctx.request()`, `ctx.can()` |
+| `packages/shell-react/` | React adapter: `reactMount`, `useShell`, `usePermission`, `<Can>` |
+| `packages/chakra-theme/` | The portal's Chakra UI theme for sub-apps that want the same look |
+| `packages/create-adminhub/` | `bun create adminhub` — React + Chakra (default) or plain JS template |
+| `cli/` — `adminhub` (`@adminhub/cli`) | `publish`, `rollback`, `versions`, `push` |
+| `sdk/go/` | Go middleware for business backends (stdlib only) |
+| `conformance/` | Language-neutral test suite every SDK must pass |
+| `examples/` | React and plain-JS sub-apps, a Go backend, an nginx gateway |
+
+## Quick start (local, Docker)
+
+Requires Docker, [bun](https://bun.sh) and Go 1.24+.
+
+```bash
+bun install && bun run build                         # packages, portal, examples
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml exec server /adminhub-server init-admin --username admin
+```
+
+Open <http://localhost:8000> and sign in with the printed password.
+
+Publish the two example apps:
+
+1. In the portal, **Admin → Apps → New app**: create `orders` and `billing`. For each,
+   create a **service key** and a **publish key** (shown once).
+2. Declare their permissions and routes (normally done when a backend deploys):
+   ```bash
+   go build -o bin/adminhub ./cli
+   ADMINHUB_SERVICE_KEY=<orders service key> ./bin/adminhub push --file examples/orders-backend-go/adminhub.yaml --server http://localhost:8081
+   ADMINHUB_SERVICE_KEY=<billing service key> ./bin/adminhub push --file examples/billing-vanilla/adminhub.yaml --server http://localhost:8081
+   ```
+3. Publish the frontends (each one builds, uploads to `deploy/data/apps/` and registers):
+   ```bash
+   cd examples/orders-react && ADMINHUB_PUBLISH_KEY=<orders publish key> ../../bin/adminhub publish --env local
+   cd ../billing-vanilla && ADMINHUB_PUBLISH_KEY=<billing publish key> ../../bin/adminhub publish --env local
+   ```
+4. Start the example orders backend (protected by the Go SDK):
+   ```bash
+   echo "ORDERS_SERVICE_KEY=<orders service key>" > deploy/.env
+   docker compose -f deploy/docker-compose.yml --profile example up -d orders-api
+   ```
+
+Reload the portal: **Orders** and **Billing** appear in the app switcher. Create a role with
+only `orders/order:view` and an admin with that role to see menus, buttons and API calls
+being restricted.
+
+## Writing a sub-app
+
+```bash
+bun create adminhub my-app --code inventory --name "Inventory"
+cd my-app && bun install
+bun dev            # runs inside the portal frame against VITE_ADMINHUB_SERVER
+bunx adminhub publish --env staging
+```
+
+```ts
+// src/app.ts
+import { defineApp } from '@adminhub/shell'
+import { reactMount } from '@adminhub/shell-react'
+import config from '../adminhub.config'
+import App from './App.tsx'
+
+export default defineApp({ ...config.app, ...reactMount(App) })
+```
+
+Inside the app, `useShell()` (or the `ctx` passed to `mount`) gives `basePath`, `user`,
+`can('refund:approve')`, `request('/admin/orders')` with the user's token, and `navigate()`.
+
+## Protecting a backend
+
+Declare permissions and routes in `adminhub.yaml` (undeclared routes are rejected):
+
+```yaml
+version: 1
+app: orders
+permissions:
+  - { code: "order:view", name: "View orders" }
+  - { code: "refund:approve", name: "Approve refunds" }
+routes:
+  - { match: "GET /admin/orders", perm: "order:view" }
+  - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
+```
+
+Push it on deploy with `adminhub push`, then either put the Go SDK in front of your handlers
+
+```go
+hub := adminhub.New(adminhub.Config{BaseURL: os.Getenv("ADMINHUB_URL"), AppCode: "orders",
+    ServiceKey: os.Getenv("ADMINHUB_SERVICE_KEY")})
+mux.Handle("/admin/", hub.Middleware(adminHandler))
+```
+
+or let your gateway call `/internal/v1/authz` (see `examples/nginx/`). Any other language can
+call the same HTTP endpoint; `conformance/` describes the expected behaviour.
+
+## Production
+
+- Run `adminhub-server` (binary or `deploy/Dockerfile.server`) with at least two instances
+  against PostgreSQL. Configuration is environment variables only — see `docs/spec.md` §4.
+- Serve the portal build (`apps/portal/dist/site`), `/apps/` (sub-app files) and `/api/`
+  (the server's public port) from one domain; `deploy/nginx.conf` is a complete example.
+- Keep the internal port (`/internal/*`, `/metrics`) off the internet.
+- Read [SECURITY.md](SECURITY.md) first.
+
+## License
+
+Apache-2.0
