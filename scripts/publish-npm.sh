@@ -1,33 +1,50 @@
 #!/usr/bin/env bash
-# Publishes every npm package of the repo at the version already set by scripts/set-version.ts.
-# Order: platform binaries first, so `admingate` never points at a missing package.
-# A package whose version is already on the registry is skipped, so a failed run can be repeated.
+# Publishes admingate and create-admingate at the version already set by scripts/set-version.ts.
+# admingate goes first: the create-admingate templates depend on it. A package whose version is
+# already on the registry is skipped, so a failed run can be repeated.
 #
-# Packs with bun (which turns "workspace:*" into real versions) and publishes the tarball with npm:
-# in GitHub Actions npm uses trusted publishing (OIDC, needs `id-token: write`, provenance is
-# automatic); on a workstation run `bunx npm@11 login` first; npm asks for 2FA in the browser.
+# The admingate package carries the SHA-256 of the six CLI binaries of its own version. They are taken
+# from the SHA256SUMS of that release; without a complete table for exactly this version nothing is published.
 #
-# Usage: scripts/publish-npm.sh            (needs packages/cli/platforms/ from build-platforms.ts)
+# Packs with bun and publishes the tarball with npm: in GitHub Actions npm uses trusted publishing
+# (OIDC, needs `id-token: write`, provenance is automatic); on a workstation run `bunx npm@11 login`
+# first; npm asks for 2FA in the browser.
+#
+# Usage: scripts/publish-npm.sh [SHA256SUMS]   (after bun run build)
+#   Without the argument, SHA256SUMS is downloaded from the GitHub release v<version>.
 set -euo pipefail
+sums=${1:+$(realpath "$1")}
 cd "$(dirname "$0")/.."
 npm=(bunx npm@11)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
+die() { echo "publish-npm: $*" >&2; exit 1; }
+field() { bun -p "require('./packages/$1/package.json').$2"; }
 
-dirs=(packages/cli/platforms/* packages/cli packages/shell packages/shell-react
-      packages/chakra-theme apps/portal packages/create-admingate)
-[ -d packages/cli/platforms ] || { echo "packages/cli/platforms missing: run bun packages/cli/build-platforms.ts" >&2; exit 1; }
+version=$(field admingate version)
+[ "$(field create-admingate version)" = "$version" ] || die "package versions differ: run bun scripts/set-version.ts <version>"
 
-for dir in "${dirs[@]}"; do
-  name=$(bun -e "console.log(require('./$dir/package.json').name)")
-  version=$(bun -e "console.log(require('./$dir/package.json').version)")
-  tag=latest; [[ $version == *-* ]] && tag=next
+if [ -z "$sums" ]; then
+  sums=$out/SHA256SUMS
+  url=https://github.com/admingate/admingate/releases/download/v$version/SHA256SUMS
+  curl -fsSL "$url" -o "$sums" || die "cannot download $url: publish the GitHub release first, or pass a SHA256SUMS file"
+fi
+table=packages/admingate/SHA256SUMS
+rm -f "$table"
+for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64.exe windows_arm64.exe; do
+  asset=admingate_${version}_$target
+  grep -E "^[0-9a-f]{64} [ *]${asset//./\\.}\$" "$sums" >> "$out/table" || die "no checksum for $asset in $sums"
+done
+[ -f packages/admingate/dist/index.js ] && [ -f packages/admingate/dist/portal.js ] || die "packages/admingate/dist is incomplete: run bun run build"
+mv "$out/table" "$table"
+
+tag=latest; [[ $version == *-* ]] && tag=next
+for name in admingate create-admingate; do
   if [ "$("${npm[@]}" view "$name@$version" version 2>/dev/null)" = "$version" ]; then
     echo "skip $name@$version (already published)"
     continue
   fi
-  rm -f "$out"/*.tgz
-  (cd "$dir" && bun pm pack --destination "$out" --quiet >/dev/null)
+  (cd "packages/$name" && bun pm pack --destination "$out" --quiet >/dev/null)
   echo "publish $name@$version --tag $tag"
-  "${npm[@]}" publish "$out"/*.tgz --access public --tag "$tag"
+  "${npm[@]}" publish "$out/$name-$version.tgz" --access public --tag "$tag"
 done
