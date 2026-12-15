@@ -354,10 +354,25 @@ func TestDelegation(t *testing.T) {
 	expect(t, patch(weakID, map[string]any{"enabled": false}), 200, "")
 
 	// Never on yourself: role_ids, enabled, is_super, password (use /v1/auth/password).
-	for _, body := range []map[string]any{{"role_ids": []int64{}}, {"enabled": true}, {"is_super": false}, {"password": "another-password"}} {
+	for _, body := range []map[string]any{{"role_ids": []int64{}}, {"enabled": false}, {"is_super": true}, {"password": "another-password"}} {
 		expect(t, patch(mgrID, body), 403, "forbidden")
 	}
 	expect(t, patch(mgrID, map[string]any{"name": "Manager"}), 200, "")
+	// Unchanged values are not changes (the portal form sends every field).
+	var mgrRoles []int64
+	e.s.db.QueryRow(context.Background(), "select array(select role_id from admin_roles where admin_id = $1)", mgrID).Scan(&mgrRoles)
+	expect(t, patch(mgrID, map[string]any{"name": "Mgr", "role_ids": mgrRoles, "enabled": true, "is_super": false}), 200, "")
+	expect(t, patch(weakID, map[string]any{"name": "Weak", "is_super": false}), 200, "")
+	expect(t, patch(mgrID, map[string]any{"name": "Mgr", "role_ids": append(mgrRoles, small), "enabled": true}), 403, "forbidden")
+	expect(t, patch(mgrID, map[string]any{"name": "Mgr", "role_ids": mgrRoles, "enabled": false}), 403, "forbidden")
+
+	// Deleting a role follows the same rule as updating it.
+	expect(t, call(mgr, "DELETE", fmt.Sprintf("/v1/admin/roles/%d", big), nil), 403, "forbidden")
+	if r := call(root, "GET", "/v1/admin/roles", nil); !strings.Contains(r.raw, `"big"`) {
+		t.Fatal("forbidden delete must not remove the role")
+	}
+	tmp := id(role(mgr, "tmp", "adminhub/apps:read"))
+	expect(t, call(mgr, "DELETE", fmt.Sprintf("/v1/admin/roles/%d", tmp), nil), 204, "")
 
 	// Super admins are unrestricted.
 	expect(t, call(root, "PATCH", fmt.Sprintf("/v1/admin/admins/%d", strongID), map[string]any{"role_ids": []int64{big}, "enabled": false}), 200, "")
