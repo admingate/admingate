@@ -182,8 +182,8 @@ func register(mux *http.ServeMux, pattern string) (err error) {
 }
 
 // push sends the declaration, authenticated by key or, if keyFile is given, by the service key in that
-// file. A file without one gets a fresh key: the app then asks to join and waits until a top-level
-// super admin approves it in the portal. The same command serves the first and every later deploy.
+// file. A file without one gets a fresh key, with which the first push registers the app. The same
+// command serves the first and every later deploy.
 func push(file, server, key, keyFile string) error {
 	d, err := readDeclaration(file)
 	if err != nil {
@@ -205,7 +205,8 @@ func push(file, server, key, keyFile string) error {
 	var res struct {
 		Permissions, Routes int
 		Unused              []string
-		Pending             bool
+		Registered          bool
+		SuperAdmin          string `json:"super_admin"`
 	}
 	if err := callJSON("PUT", u, http.Header{"X-Admingate-Service-Key": {key}}, d, &res); err != nil {
 		var he *httpError
@@ -214,10 +215,11 @@ func push(file, server, key, keyFile string) error {
 		}
 		return err
 	}
-	if res.Pending {
-		fmt.Printf("%s asked to join and waits for approval: in the portal, Admin > Apps, a top-level super admin\n"+
-			"approves the request with key %s... Until then its backend refuses every admin request.\n", d.App, key[:12])
-		return nil
+	if res.Registered {
+		fmt.Printf("Registered %s in the portal\n", d.App)
+	}
+	if res.SuperAdmin != "" {
+		fmt.Printf("Its super admin is the new account %s: set its password in the portal, Admin > Admins\n", res.SuperAdmin)
 	}
 	fmt.Printf("Pushed %s: %d permissions, %d routes\n", d.App, res.Permissions, res.Routes)
 	if len(res.Unused) > 0 {
@@ -241,12 +243,16 @@ func serviceKeyFrom(file string) (string, error) {
 	secret := make([]byte, 32)
 	rand.Read(secret)
 	key := "ags_" + base64.RawURLEncoding.EncodeToString(secret)
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE, 0o600)
+	flags := os.O_WRONLY
+	if errors.Is(err, os.ErrNotExist) {
+		flags |= os.O_CREATE | os.O_EXCL // two first pushes at once must not both write a key
+	}
+	f, err := os.OpenFile(file, flags, 0o600)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	if err := os.Chmod(file, 0o600); err != nil { // an empty file created beforehand may be readable by others
+	if err := f.Chmod(0o600); err != nil { // an empty file created beforehand may be readable by others
 		return "", err
 	}
 	if _, err := f.WriteString(key); err != nil {

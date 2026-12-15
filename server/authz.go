@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -248,13 +247,13 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 
 type declPerm struct {
 	Code, Name, Type string
-	Sort             int
+	Sort             int32
 }
 
 type manifest struct {
 	Version     int
 	App         string
-	Name        string // display name, used when the system joins
+	Name        string // display name, used when the system registers
 	Permissions []declPerm
 	Routes      []struct{ Match, Perm string }
 }
@@ -270,6 +269,10 @@ func (m *manifest) parse(app string) ([]route, error) {
 	if m.App != app {
 		return nil, bad("app %q does not match %q", m.App, app)
 	}
+	nul := func(s string) bool { return strings.ContainsRune(s, 0) } // PostgreSQL cannot store it
+	if len(m.Name) > 200 || nul(m.Name) {
+		return nil, bad("name is too long or contains a NUL character")
+	}
 	declared := map[string]bool{}
 	for i := range m.Permissions {
 		p := &m.Permissions[i]
@@ -281,6 +284,8 @@ func (m *manifest) parse(app string) ([]route, error) {
 			return nil, bad("permissions[%d]: duplicate code %q", i, p.Code)
 		case p.Type != "" && p.Type != "api" && p.Type != "menu":
 			return nil, bad("permissions[%d]: type must be api or menu", i)
+		case nul(p.Name):
+			return nil, bad("permissions[%d]: name contains a NUL character", i)
 		}
 		declared[full] = true
 		p.Code, p.Name, p.Type = full, firstNonEmpty(p.Name, p.Code), firstNonEmpty(p.Type, "api")
@@ -295,7 +300,7 @@ func (m *manifest) parse(app string) ([]route, error) {
 			perm = fullCode(app, perm)
 		}
 		switch {
-		case !okMethod || !strings.HasPrefix(path, "/"):
+		case !okMethod || !strings.HasPrefix(path, "/") || nul(path):
 			return nil, bad("routes[%d]: match %q must be \"<METHOD> /path\" with METHOD in GET HEAD POST PUT PATCH DELETE ANY", i, rt.Match)
 		case perm != "public" && !declared[perm]:
 			return nil, bad("routes[%d]: perm %q is not declared", i, rt.Perm)
@@ -309,40 +314,53 @@ func (m *manifest) parse(app string) ([]route, error) {
 }
 
 // handleManifest takes a system's declaration. With ?register=1 a key nobody knows yet is not an
-// error but a request to join: it waits for a top-level super admin (§2.2).
+// error if the system has none: it registers the system (§2.2).
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	app, ctx := r.PathValue("code"), r.Context()
 	raw := r.Header.Get("X-Admingate-Service-Key")
 	key, ok, err := s.serviceKey(ctx, raw)
-	if err == nil && !ok { // maybe approved a moment ago: "unknown" is cached for 30 s
+	if err == nil && !ok { // maybe created a moment ago: "unknown" is cached for 30 s
 		s.svcKeys.del(sha256hex(raw))
 		key, ok, err = s.serviceKey(ctx, raw)
 	}
-	join := !ok && r.URL.Query().Get("register") == "1" && newKeyRe.MatchString(raw)
-	if err == nil && !join && (!ok || key.App != app) {
+	isNew := !ok && r.URL.Query().Get("register") == "1" && newKeyRe.MatchString(raw)
+	if err == nil && !isNew && (!ok || key.App != app) {
 		err = errf(500, "invalid_service_key", "invalid service key")
 	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	if isNew { // anyone on the internal network gets here: bound the work they can cause
+		if !validAppCode(app) {
+			writeErr(w, 400, "invalid_app_code", "invalid app code")
+			return
+		}
+		if !s.limiter.allow("register", 30) {
+			writeErr(w, 429, "rate_limited", "too many registrations, try again in a minute")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+	}
 	var m manifest
 	if !decode(w, r, &m) {
 		return
 	}
-	declared, _ := json.Marshal(m) // before parse rewrites the codes
 	routes, err := m.parse(app)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	if join {
-		s.requestToJoin(w, r, app, raw, m.Name, declared)
-		return
-	}
 	who := actor{"key", strconv.FormatInt(key.ID, 10), "key:" + key.Name, s.clientIP(r)}
 	var unused []string
+	var admin string
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		if isNew {
+			who = actor{"key", "", "registration", who.IP}
+			if admin, err = s.register(ctx, tx, who, app, m.Name, raw); err != nil {
+				return err
+			}
+		}
 		unused, err = applyManifest(ctx, tx, who, app, m, routes)
 		return err
 	})
@@ -350,8 +368,12 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if isNew {
+		s.svcKeys.del(sha256hex(raw))
+	}
 	s.routes.del(app)
-	writeJSON(w, 200, map[string]any{"permissions": len(m.Permissions), "routes": len(routes), "unused": unused})
+	writeJSON(w, 200, map[string]any{"permissions": len(m.Permissions), "routes": len(routes), "unused": unused,
+		"registered": isNew, "super_admin": admin})
 }
 
 // applyManifest makes a parsed declaration the system's current one and returns the permissions it no longer lists.

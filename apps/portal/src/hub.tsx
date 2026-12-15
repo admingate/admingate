@@ -21,20 +21,6 @@ export interface App {
   sort: number
 }
 
-/** A backend that asked to join on deploy (§2.2). */
-export interface Join {
-  id: number
-  app_code: string
-  name: string
-  key_prefix: string
-  app_exists: boolean
-  permissions: string[]
-  routes: string[]
-  public: string[]
-  ip: string
-  updated_at: string
-}
-
 export interface Hub {
   session: Session
   config: PortalConfig
@@ -49,9 +35,6 @@ export interface Hub {
   /** JSON call against the AdminGate server; throws HubError. */
   api<R = unknown>(path: string, method?: string, body?: unknown): Promise<R>
   reloadApps(): void
-  /** Waiting for approval; always empty for anyone but top-level super admins. */
-  joins: Join[]
-  reloadJoins(): void
 }
 
 export const HubContext = createContext<Hub>(null!)

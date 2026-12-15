@@ -48,27 +48,28 @@ Names used below:
 
 Accounts and login are shared; permissions are not administered centrally. Two levels:
 
-- **App super admin** (`app_admins`): passes every check of that app, including codes declared later, and nothing elsewhere. Every app gets one when it is created: the admin who creates it (or the `owner_id` a top-level super admin names), or the one named when a join request is approved (§2.2). Only a top-level super admin appoints or removes them, at any time.
+- **App super admin** (`app_admins`): passes every check of that app, including codes declared later, and nothing elsewhere. Every app gets one when it is created: a new account `<code>-admin` (§2.2), however the app is created. Only a top-level super admin appoints or removes them, at any time.
 - **App roles** (`roles.app_code` = the app): contain only codes of that app; created, changed and granted by the app's super admins through `/v1/admin/apps/{code}/…`. Names are unique per app.
 - **Top-level roles** (`roles.app_code` = `''`): may contain codes of any app and of AdminGate; managed through `/v1/admin/roles` and an admin's `role_ids`. An admin's effective permissions are the union of both kinds; changing one kind never touches the other.
 - An app super admin sees every account (id, username, name, enabled) because access is granted to existing accounts, but cannot create, change, disable or kick accounts, and cannot manage keys, versions or app settings: each of those would reach beyond the app (see the previous bullet).
 - `is_super` in authz, introspect, `ctx.user.isSuper` and the SDK means "super admin of this app": true for its app super admins and for top-level super admins.
 - The delegation rules above count app super admins as holding every code of their app; a non-super admin cannot modify or kick an admin who is super admin of an app they are not super admin of.
 
-### 2.2 Joining
+### 2.2 Registering
 
-A backend joins by itself when it is deployed, and a top-level super admin approves it once. No key is handed out.
+The portal is the only entry point, and accounts exist only there: the top level creates them, systems have none of their own and nobody signs up. A system registers itself when its backend is first deployed; nothing has to be prepared.
 
-1. `admingate push --service-key-file <file>` generates a service key, stores it in the file and sends it with the declaration to `PUT /internal/v1/apps/{code}/manifest?register=1`.
-2. The server does not know the key, so it stores a join request: the key's hash and first 12 characters, the declaration, the caller's IP. It answers **202** `{"pending":true}`. A pending request has no effect at all: no app, no permissions, no routes, and the key is refused everywhere like any unknown key.
-3. A top-level super admin sees the request in the portal, compares the key prefix with the one the deployment printed, and approves it. One transaction creates the app with its name and super admin (`owner_id`, default the approver), activates the key and applies the stored declaration. Nothing has to be deployed again. Rejecting deletes the request; the next deploy asks again.
+`admingate push --service-key-file <file>` generates a service key, stores it in the file and sends it with the declaration to `PUT /internal/v1/apps/{code}/manifest?register=1`. If the app has no service key yet, one transaction
 
-Rules:
+- creates the app, named by the declaration's `name` (unless it exists already, created in the portal or by publishing its frontend),
+- creates the account `<code>-admin` and makes it the app's super admin (with a random suffix if that username is taken). Nobody knows its password; the top level sets one in the portal and hands the account over,
+- makes the key the app's service key and applies the declaration.
 
-- Only `register=1` asks to join; without it an unknown key stays **500** `invalid_service_key`, so a mistyped key fails loudly. The key must be `ags_` + 43 base64url characters.
-- If the app already exists (its frontend was published first, or the key file was lost), approving adds the key to the app and applies the declaration; its super admins and its other keys stay as they are. The portal says so before approving.
-- The same key asking again updates its request; a key belongs to one app; a key that was revoked, or that belongs to another app, cannot ask again.
-- Requests come from callers without a credential, so at most 100 wait at a time (then 429 `rate_limited`), and creating one writes no audit entry. Approving and rejecting are audited.
+Later deploys run the same command and just push. Rules:
+
+- Once an app has a service key, even a revoked one, registering with another key fails with **500** `invalid_service_key`. Further keys are created in the portal.
+- Only `register=1` registers; without it an unknown key fails, so a mistyped key is noticed. The key must be `ags_` + 43 base64url characters.
+- The internal port is the trust boundary: whoever reaches it can register an unused code. They gain nothing beyond that code, and cannot publish anything into the portal. Registering is limited to 30 per minute and 128 KiB per declaration, and is audited.
 
 ## 3. Tokens and sessions
 
@@ -122,8 +123,6 @@ apps(code text pk, name text, entry text null, styles jsonb default '[]', versio
      published_by text, published_at timestamptz, created_at, updated_at)
 app_admins(app_code → apps on delete cascade, admin_id → admins on delete cascade, created_at,
            pk(app_code, admin_id)) /* super admins of one app */
-registrations(id bigserial pk, app_code text, name text, key_hash text unique, key_prefix text,
-              manifest jsonb, ip text, created_at, updated_at) /* join requests waiting for approval, §2.2 */
 app_versions(id bigserial pk, app_code → apps on delete cascade, version text, name text, entry text, styles jsonb,
              protocol int, api_base text, pages jsonb, published_by text, created_at, unique(app_code, version))
 permissions(code text pk /* full */, app_code text, name text, type text /* 'menu'|'api' */, sort int,
@@ -137,9 +136,9 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
           actor_name text, action text, target_type text, target_id text, before jsonb, after jsonb, ip text)
 ```
 
-Keys: `ags_` + 32 random bytes base64url for service keys, `agp_` + … for publish keys. Keys created in the portal are shown once; a backend that joins generates its own (§2.2). Both are stored as sha256 hex.
+Keys: `ags_` + 32 random bytes base64url for service keys, `agp_` + … for publish keys. Keys created in the portal are shown once; a backend that registers generates its own (§2.2). Both are stored as sha256 hex.
 
-Audit actions (at least): `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_changed`, `session.revoked`, `admin.created`, `admin.updated`, `role.created`, `role.updated`, `role.deleted`, `permission.deleted`, `app.created`, `app.updated`, `app.published`, `app.rolled_back`, `app.manifest_pushed`, `app.member_updated`, `app.super_granted`, `app.super_revoked`, `key.created`, `key.revoked`, `registration.approved`, `registration.rejected`. `before`/`after` never contain password hashes or keys.
+Audit actions (at least): `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_changed`, `session.revoked`, `admin.created`, `admin.updated`, `role.created`, `role.updated`, `role.deleted`, `permission.deleted`, `app.created`, `app.updated`, `app.published`, `app.rolled_back`, `app.manifest_pushed`, `app.member_updated`, `app.super_granted`, `app.super_revoked`, `key.created`, `key.revoked`. `before`/`after` never contain password hashes or keys.
 
 ## 6. HTTP API
 
@@ -158,10 +157,10 @@ All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code
 | `POST /v1/auth/password` | JWT | `{old_password,new_password}` → 204; revokes the admin's other sessions |
 | `GET /v1/apps` | JWT | → `{"items":[App]}`: enabled, published apps where the user has ≥1 permission of that app or is its super admin (super: all). Sorted by `sort, code`. |
 | `GET /v1/admin/apps` | `apps:read` | → all apps incl. disabled/unpublished, `AppAdmin` |
-| `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?,owner_id?}` → `AppAdmin` 201. `owner_id`: super admin of the new app, default the caller; naming someone else takes a top-level super admin |
+| `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?}` → `AppAdmin` 201. Also creates its super admin `<code>-admin` (§2.2) |
 | `PATCH /v1/admin/apps/{code}` | `apps:write` | `{name?,sort?,enabled?,api_base?}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/versions` | `apps:read`, or publish key of `code` | → `{"items":[AppVersion]}` newest first (`admingate versions` uses it with `ADMINGATE_PUBLISH_KEY`) |
-| `POST /v1/apps/register` | publish key of `code`, or JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`. Creates the app if missing (JWT only: the caller becomes its super admin). 409 if that version already exists. 400 `unsupported_protocol` unless `protocol` = 1. |
+| `POST /v1/apps/register` | publish key of `code`, or JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`. Creates the app if missing (JWT only) with its super admin `<code>-admin` (§2.2). 409 if that version already exists. 400 `unsupported_protocol` unless `protocol` = 1. |
 | `POST /v1/apps/rollback` | publish key of `code`, or JWT + `apps:publish` | `{code,version}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/keys` | `apps:read` | → `{"items":[Key]}` (no secrets) |
 | `POST /v1/admin/apps/{code}/keys` | `keys:write` | `{kind:"service"|"publish",name}` → `Key` + `"secret":"ags_..."` 201 |
@@ -171,9 +170,6 @@ All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code
 | `PUT`, `DELETE /v1/admin/apps/{code}/super-admins/{id}` | top-level super admin | appoint / remove → `Member`; idempotent |
 | `GET`, `POST /v1/admin/apps/{code}/roles`, `PATCH`, `DELETE …/roles/{id}` | super admin of `code` | like `/v1/admin/roles` below, for the roles of this app; a code of another app → 400 |
 | `GET`, `DELETE /v1/admin/apps/{code}/permissions` | super admin of `code` | like `/v1/admin/permissions` below, for this app; `DELETE` → 409 `permission_in_use` while a top-level role still contains it |
-| `GET /v1/admin/registrations` | top-level super admin | → `{"items":[Registration]}`: join requests waiting for approval (§2.2) |
-| `POST /v1/admin/registrations/{id}/approve` | top-level super admin | `{owner_id?}` (default: the caller; ignored if the app exists) → `AppAdmin` |
-| `DELETE /v1/admin/registrations/{id}` | top-level super admin | reject → 204 |
 | `GET /v1/admin/admins` | `admins:read` | → `{"items":[AdminInfo]}` |
 | `POST /v1/admin/admins` | `admins:write` | `{username,name,password,role_ids?,is_super?}` → `AdminInfo` 201 |
 | `PATCH /v1/admin/admins/{id}` | `admins:write` | `{name?,enabled?,role_ids?,password?,is_super?}` → `AdminInfo`. Disabling or resetting password revokes all sessions of that admin. |
@@ -203,7 +199,6 @@ Session     {id, created_at, last_active_at, expires_at, ip, user_agent}
 Role        {id, app_code, name, description, permissions:[fullcode], created_at, updated_at}
 Permission  {code, app_code, name, type, sort, unused}
 Member      {id, username, name, enabled, is_super, is_app_super, role_ids:[id], via_top}   // role_ids: roles of this app; via_top: a top-level role also grants codes of it
-Registration {id, app_code, name, key_prefix, app_exists, permissions:[code], routes:[match], public:[match], ip, created_at, updated_at}   // codes and routes as declared; public: routes anyone may call
 AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, target_id, before, after, ip}
 ```
 
@@ -217,12 +212,12 @@ Version retention: after register, keep the newest `ADMINGATE_VERSION_KEEP` vers
 | --- | --- | --- |
 | any `/internal/v1/authz?app=<code>` | `X-Admingate-Service-Key: ags_...` | see §6.3 |
 | `POST /internal/v1/introspect` | service key | `{token}` → `{active:false}` or `{active:true, admin_id, username, name, is_super, permissions:[SHORT codes of the key's app]}` |
-| `PUT /internal/v1/apps/{code}/manifest` | service key of `{code}` | body = declaration as JSON (§7) → `{"permissions":n,"routes":n,"unused":["fullcode",...]}`; with `?register=1` and an unknown key → 202 `{"pending":true}` (§2.2) |
+| `PUT /internal/v1/apps/{code}/manifest` | service key of `{code}` | body = declaration as JSON (§7) → `{"permissions":n,"routes":n,"unused":["fullcode",...]}`; also `"registered":bool` and `"super_admin":"<username>"` (if this call created the account). `?register=1` registers an app without a service key (§2.2) |
 | `GET /healthz` | none | 200 `ok` (process alive) |
 | `GET /readyz` | none | 200 if DB ping < 1 s, else 503 |
 | `GET /metrics` | none | Prometheus text format |
 
-A service key that is missing, unknown, revoked, or belongs to another app than `app` / `{code}` → **500** `{"error":"invalid_service_key"}` (a configuration error; must never look like a user 401/403 to a gateway). The same goes for a key still waiting for approval.
+A service key that is missing, unknown, revoked, or belongs to another app than `app` / `{code}` → **500** `{"error":"invalid_service_key"}` (a configuration error; must never look like a user 401/403 to a gateway).
 
 ### 6.3 authz decision (implemented once, in the server)
 
@@ -255,7 +250,7 @@ Body of every authz response: `{"allow":bool,"error"?:code,"admin"?:{id,name,use
 ```yaml
 version: 1
 app: orders
-name: Orders              # optional; display name when the app joins (§2.2)
+name: Orders              # optional; display name when the app registers (§2.2)
 permissions:
   - { code: "order:view",     name: "View orders" }              # type defaults to api
   - { code: "refund:approve", name: "Approve refunds", type: api, sort: 20 }
@@ -294,7 +289,7 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 - React + Chakra UI 3, rendered inside a Shadow DOM (`#admingate` host). Chakra config: `cssVarsRoot: ":host"`, preflight scoped to the shadow root, emotion cache `container` = shadow root, portals/toasts rendered inside the shadow root.
 - The sub-app container is a light-DOM child of the host, projected through a `<slot>`; sub-app styles stay in the light DOM.
 - Runtime config `GET /config.json`: `{ "title": "AdminGate", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }` — all optional. `primaryColor` is also exposed to sub-apps as the CSS variable `--admingate-primary` on `document.documentElement`.
-- Reserved routes (never app codes, §2): `/login`, `/_admin/*` (admins, top-level roles, apps — members, roles, permissions, settings, versions, rollback, keys, join requests —, permissions, audit), `/_account` (change password). Admin pages only show sections the user has permissions for; an app super admin sees their apps with members, roles and permissions.
+- Reserved routes (never app codes, §2): `/login`, `/_admin/*` (admins, top-level roles, apps — members, roles, permissions, settings, versions, rollback, keys —, permissions, audit), `/_account` (change password). Admin pages only show sections the user has permissions for; an app super admin sees their apps with members, roles and permissions.
 - Library build `admingate/portal` exports `start({ container, config, localApp? })` (prebuilt, bundles React/Chakra). `runStandalone(app, opts?)` from `admingate/standalone` (a separate entry, so production builds never reference the portal) does `import('admingate/portal')` and calls `start` with `localApp = app`: the frame shows only that app, uses `opts.server` (default `import.meta.env.VITE_ADMINGATE_SERVER`) and `opts.apiBase` (default `import.meta.env.VITE_API_BASE`), and logs in through the dev-login flow (§3).
 - CSP (set by the web server, see `deploy/nginx.conf`): `script-src https://$host/assets/ https://$host/apps/; object-src 'none'; base-uri 'self'`.
 
@@ -329,7 +324,7 @@ admingate version
   ```
 - publish: GET `<portal>/admingate-portal.json`, abort if protocol 1 unsupported → run build → read Vite manifest → upload `outDir/*` to `<root>/<code>/<version>/` (never overwrite: abort if the target exists) → `POST /v1/apps/register` → delete pruned versions' directories → print the new entry.
 - `server` and `portal` must be `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1`, `::1`, or for any host when the environment sets `insecure: true` (the CLI then prints a one-line warning). Otherwise the CLI aborts before sending credentials.
-- push: `--service-key-file` names the file that holds the app's service key; it takes precedence over `ADMINGATE_SERVICE_KEY`. If the file is missing or empty, push creates it (mode 0600) with a new key before sending anything. Every deploy runs the same command: the first one asks to join (§2.2), prints the key prefix and exits 0; once approved, later ones apply the declaration. The backend reads its key from the same file, so keep the file across deploys.
+- push: `--service-key-file` names the file that holds the app's service key; it takes precedence over `ADMINGATE_SERVICE_KEY`. If the file is missing or empty, push creates it (mode 0600) with a new key before sending anything. Every deploy runs the same command: the first one registers the app (§2.2) and prints the username of its super admin, later ones just push. The backend reads its key from the same file, so keep the file across deploys.
 - The build command and the config file run without the `ADMINGATE_*_KEY` variables.
 - Credentials: `ADMINGATE_PUBLISH_KEY` (publish) and `--service-key-file` or `ADMINGATE_SERVICE_KEY` (push). publish without a key: prompt for username/password on the TTY (echo off via `stty`) and use a fresh access token for this run only. Nothing but the service key file is written to disk.
 - npm distribution: `bunx admingate` is a wrapper in the `admingate` package. Its first run downloads the binary of its own version and platform (darwin/linux/windows × amd64/arm64) from the GitHub release into the user cache directory; every run checks it against the SHA-256 table shipped inside the package and executes nothing that does not match. `ADMINGATE_CLI_BASE_URL` points to a mirror (still checked), `ADMINGATE_CLI_BINARY` to a local binary (no download, no check).

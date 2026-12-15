@@ -262,22 +262,6 @@ components:
         is_app_super: { type: boolean, description: Super admin of this app }
         role_ids: { type: array, items: { type: integer }, description: Roles of this app }
         via_top: { type: boolean, description: A top-level role also grants permissions of this app }
-    Registration:
-      type: object
-      description: A backend that asked to join on deploy and waits for approval (§2.2).
-      required: [id, app_code, name, key_prefix, app_exists, permissions, routes, public, ip, created_at, updated_at]
-      properties:
-        id: { type: integer }
-        app_code: { type: string }
-        name: { type: string }
-        key_prefix: { type: string, description: First 12 characters of its service key; the CLI prints the same }
-        app_exists: { type: boolean, description: Approving adds the key to this app instead of creating it }
-        permissions: { type: array, items: { $ref: "#/components/schemas/ShortCode" } }
-        routes: { type: array, items: { type: string }, description: 'Declared routes, e.g. "GET /admin/orders"' }
-        public: { type: array, items: { type: string }, description: The routes anyone may call }
-        ip: { type: string }
-        created_at: { $ref: "#/components/schemas/Time" }
-        updated_at: { $ref: "#/components/schemas/Time" }
     KeySecret:
       allOf:
         - $ref: "#/components/schemas/Key"
@@ -326,7 +310,7 @@ components:
       properties:
         version: { type: integer, const: 1 }
         app: { $ref: "#/components/schemas/AppCode" }
-        name: { type: string, description: Display name when the app joins; ignored afterwards }
+        name: { type: string, description: Display name when the app registers; ignored afterwards }
         permissions:
           type: array
           items:
@@ -483,7 +467,7 @@ paths:
       tags: [apps]
       summary: Register a new version (creates the app if missing; JWT only) and prune old versions
       security: [{ publishKey: [] }, { jwt: [] }]
-      description: JWT requires `admingate/apps:publish`. The caller becomes super admin of an app created here. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
+      description: JWT requires `admingate/apps:publish`. An app created here gets a new account `<code>-admin` as its super admin. 400 `invalid_app_code`, 400 `unsupported_protocol` unless protocol = 1, 409 if the version exists.
       requestBody:
         required: true
         content:
@@ -548,7 +532,7 @@ paths:
     post:
       tags: [admin]
       summary: Create an app (requires admingate/apps:write)
-      description: 400 `invalid_app_code` for a code not matching the pattern or reserved; 409 `conflict` if it exists.
+      description: Also creates the account `<code>-admin`, its super admin (§2.2). 400 `invalid_app_code` for a code not matching the pattern or reserved; 409 `conflict` if it exists.
       security: [{ jwt: [] }]
       requestBody:
         required: true
@@ -562,7 +546,6 @@ paths:
                 name: { type: string }
                 sort: { type: integer }
                 api_base: { type: string }
-                owner_id: { type: integer, description: Super admin of the app. Default the caller; someone else only by a top-level super admin }
       responses:
         "201":
           description: Created
@@ -808,49 +791,6 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
-
-  /v1/admin/registrations:
-    get:
-      tags: [admin]
-      summary: Backends waiting for approval (top-level super admins only)
-      security: [{ jwt: [] }]
-      responses:
-        "200":
-          description: Join requests
-          content:
-            application/json:
-              schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Registration" } } } }
-        "403": { $ref: "#/components/responses/Error" }
-  /v1/admin/registrations/{id}/approve:
-    post:
-      tags: [admin]
-      summary: Create the app with its super admin, activate the backend's key and apply its declaration (top-level super admins only)
-      security: [{ jwt: [] }]
-      parameters: [{ $ref: "#/components/parameters/ID" }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, properties: { owner_id: { type: integer, description: Super admin of the new app; default the caller; ignored if the app exists } } }
-      responses:
-        "200":
-          description: Approved
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AppAdmin" }
-        "400": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-  /v1/admin/registrations/{id}:
-    delete:
-      tags: [admin]
-      summary: Reject a join request (top-level super admins only)
-      security: [{ jwt: [] }]
-      parameters: [{ $ref: "#/components/parameters/ID" }]
-      responses:
-        "204": { $ref: "#/components/responses/NoContent" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
 
   /v1/admin/admins:
     get:
@@ -1156,7 +1096,7 @@ paths:
       tags: [internal]
       summary: Push the declaration; upserts permissions, marks absent ones unused, replaces routes (one transaction)
       security: [{ serviceKey: [] }]
-      description: With `register=1` an unknown service key asks to join instead of failing (§2.2).
+      description: With `register=1` an unknown service key registers the app if it has none yet (§2.2).
       parameters:
         - $ref: "#/components/parameters/AppCode"
         - { name: register, in: query, schema: { type: string, enum: ["1"] } }
@@ -1172,16 +1112,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [permissions, routes, unused]
+                required: [permissions, routes, unused, registered, super_admin]
                 properties:
                   permissions: { type: integer }
                   routes: { type: integer }
                   unused: { type: array, items: { $ref: "#/components/schemas/FullCode" } }
-        "202":
-          description: Asked to join; waits for approval in the portal
-          content:
-            application/json:
-              schema: { type: object, required: [pending], properties: { pending: { type: boolean, const: true } } }
+                  registered: { type: boolean, description: This call registered the app's service key }
+                  super_admin: { type: string, description: Username of the account created as its super admin; "" if none was }
         "400": { description: "Invalid declaration; message names the entry, e.g. routes[3] \"GET /a/{x}\" conflicts with routes[1] ...", $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }

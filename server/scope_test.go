@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,10 +25,10 @@ func TestAppScope(t *testing.T) {
 	as := func(tok, method, path string, body any) resp { return e.pubCall(method, path, body, bearerHdr(tok)...) }
 	fresh := func(user string) string { e.s.tokens.clear(); tok, _ := e.login(user); return tok }
 
-	// Portal-created systems get a default super admin: the caller, or whoever a top-level super admin names.
-	expect(t, as(root, "POST", "/v1/admin/apps", map[string]any{"code": "orders", "name": "Orders", "owner_id": aliceID}), 201, "")
+	// A new system gets an account of its own as super admin; the top level may appoint others.
+	expect(t, as(root, "POST", "/v1/admin/apps", map[string]any{"code": "orders", "name": "Orders"}), 201, "")
+	expect(t, as(root, "PUT", fmt.Sprintf("/v1/admin/apps/orders/super-admins/%d", aliceID), nil), 200, "")
 	expect(t, as(root, "POST", "/v1/admin/apps", map[string]any{"code": "billing", "name": "Billing"}), 201, "")
-	expect(t, as(root, "POST", "/v1/admin/apps", map[string]any{"code": "nobody", "name": "x", "owner_id": 999}), 400, "bad_request")
 	expect(t, as(root, "POST", "/v1/admin/apps", map[string]any{"code": "orders", "name": "again"}), 409, "conflict")
 	e.exec(`insert into permissions(code, app_code, name, type) values ('orders/refund:approve','orders','x','api'),
 		('orders/order:view','orders','x','api'), ('billing/invoice:view','billing','x','api')`)
@@ -63,8 +64,8 @@ func TestAppScope(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/v1/admin/apps/billing/roles"}, {"GET", "/v1/admin/apps/billing/members"}, {"GET", "/v1/admin/apps/billing/permissions"},
 		{"PUT", fmt.Sprintf("/v1/admin/apps/billing/members/%d", bobID)}, {"GET", "/v1/admin/apps/missing/roles"}, {"GET", "/v1/admin/apps/admingate/roles"},
-		{"GET", "/v1/admin/roles"}, {"GET", "/v1/admin/admins"}, {"GET", "/v1/admin/apps"}, {"GET", "/v1/admin/audit"}, {"GET", "/v1/admin/registrations"},
-		{"PATCH", "/v1/admin/apps/orders"}, {"GET", o + "/keys"}, {"POST", o + "/keys"}, {"GET", o + "/versions"}, {"POST", "/v1/admin/registrations/1/approve"},
+		{"GET", "/v1/admin/roles"}, {"GET", "/v1/admin/admins"}, {"GET", "/v1/admin/apps"}, {"GET", "/v1/admin/audit"},
+		{"PATCH", "/v1/admin/apps/orders"}, {"GET", o + "/keys"}, {"POST", o + "/keys"}, {"GET", o + "/versions"},
 		{"PUT", fmt.Sprintf("%s/super-admins/%d", o, bobID)}, {"DELETE", fmt.Sprintf("%s/super-admins/%d", o, aliceID)},
 	} {
 		expect(t, as(alice, c.method, c.path, map[string]any{"role_ids": []int64{}, "name": "x", "kind": "publish"}), 403, "forbidden")
@@ -156,136 +157,111 @@ func (e *env) serviceKey(app string) string {
 	return k
 }
 
-// TestJoin: a backend asks to join with a key it made itself; nothing works until a top-level super admin approves.
-func TestJoin(t *testing.T) {
+// TestRegister: the first push of a backend creates the system, its key and its super admin's account.
+func TestRegister(t *testing.T) {
 	e := newEnv(t)
-	aliceID := e.admin("alice", false, "admingate/apps:read", "admingate/apps:write", "admingate/keys:write")
 	e.admin("root", true)
 	root, _ := e.login("root")
 	as := func(tok, method, path string, body any) resp { return e.pubCall(method, path, body, bearerHdr(tok)...) }
-	push := func(key, app, query string, perms ...string) resp {
-		return e.call(e.int, "PUT", "/internal/v1/apps/"+app+"/manifest"+query, decl(app, perms...), "X-Admingate-Service-Key", key)
+	const path = "/internal/v1/apps/%s/manifest%s"
+	put := func(key, app string, body any) resp {
+		return e.call(e.int, "PUT", fmt.Sprintf(path, app, "?register=1"), body, "X-Admingate-Service-Key", key)
 	}
-	const join, regs = "?register=1", "/v1/admin/registrations"
+	push := func(key, app string, perms ...string) resp { return put(key, app, decl(app, perms...)) }
 	newKey := func() string { return "ags_" + randToken(32) }
-	pending := func() []any { return as(root, "GET", regs, nil).body["items"].([]any) }
-	id := func(i int) string { return fmt.Sprint(regs, "/", pending()[i].(map[string]any)["id"]) }
 	count := func(sql string) (n int) {
 		if err := e.s.db.QueryRow(t.Context(), sql).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	key := newKey()
 	works := func(k string) int {
 		return e.call(e.int, "POST", "/internal/v1/introspect", map[string]any{"token": "x"}, "X-Admingate-Service-Key", k).code
 	}
+	key := newKey()
 
-	// A wrong key stays an error unless the caller asks to join; weak keys and bad declarations are refused.
-	expect(t, push(key, "orders", "", "a:b"), 500, "invalid_service_key")
+	// Refused without any effect: no register=1 (a mistyped key must fail), weak keys, bad names and declarations.
+	expect(t, e.call(e.int, "PUT", fmt.Sprintf(path, "orders", ""), decl("orders", "a:b"), "X-Admingate-Service-Key", key), 500, "invalid_service_key")
 	for _, k := range []string{"", "ags_short", "agp_" + randToken(32), "x" + key} {
-		expect(t, push(k, "orders", join, "a:b"), 500, "invalid_service_key")
+		expect(t, push(k, "orders", "a:b"), 500, "invalid_service_key")
 	}
-	expect(t, push(key, "login", join, "a:b"), 400, "invalid_app_code")
-	expect(t, push(key, "admingate", join, "a:b"), 400, "invalid_app_code")
-	expect(t, push(key, "orders", join, "BAD"), 400, "bad_request")
-	if len(pending()) != 0 {
-		t.Fatal("stored a refused request")
+	expect(t, push(key, "login", "a:b"), 400, "invalid_app_code")
+	expect(t, push(key, "admingate", "a:b"), 400, "invalid_app_code")
+	expect(t, push(key, "orders", "BAD"), 400, "bad_request")
+	for k, v := range map[string]string{"name": "a\x00b", "Name": strings.Repeat("x", 201), "filler": strings.Repeat("x", 128<<10)} {
+		m := decl("orders", "a:b")
+		delete(m, "name")
+		m[k] = v
+		expect(t, put(key, "orders", m), 400, "bad_request")
+	}
+	if count("select count(*) from apps where code <> 'admingate'")+count("select count(*) from app_keys")+count("select count(*) from admins") != 1 {
+		t.Fatal("a refused registration has effects")
 	}
 
-	// Asking creates nothing; asking again updates the same request.
-	expect(t, push(key, "orders", join, "a:b"), 202, "")
-	expect(t, push(key, "orders", join, "a:b", "c:d"), 202, "")
-	if r := as(root, "GET", regs, nil); len(r.body["items"].([]any)) != 1 || strings.Contains(r.raw, key) || !strings.Contains(r.raw, key[:12]) ||
-		!strings.Contains(r.raw, `"permissions":["a:b","c:d"],"routes":["POST /orders/approve"],"public":[]`) || !strings.Contains(r.raw, `"app_exists":false`) {
-		t.Fatal(r.raw)
-	}
-	if works(key) != 500 || count("select count(*) from apps where code <> 'admingate'")+count("select count(*) from app_keys") != 0 {
-		t.Fatal("a pending request has effects")
-	}
-	expect(t, push(key, "billing", join, "a:b"), 500, "invalid_service_key") // one key, one app
-
-	// Deciding takes a top-level super admin, whatever else someone may do.
-	alice, _ := e.login("alice")
-	expect(t, as(alice, "GET", regs, nil), 403, "forbidden")
-	expect(t, as(alice, "POST", id(0)+"/approve", map[string]any{}), 403, "forbidden")
-	expect(t, as(alice, "DELETE", id(0), nil), 403, "forbidden")
-
-	// Approval: the app exists with its super admin, key and declaration, without another push.
-	expect(t, as(root, "POST", id(0)+"/approve", map[string]any{"owner_id": 999}), 400, "bad_request")
-	first := id(0)
-	r := as(root, "POST", first+"/approve", map[string]any{"owner_id": aliceID})
+	// The first push does it all; later ones are ordinary pushes.
+	r := push(key, "orders", "a:b", "c:d")
 	expect(t, r, 200, "")
-	if r.body["code"] != "orders" || r.body["name"] != "The orders" || len(pending()) != 0 || works(key) != 200 ||
-		count("select count(*) from permissions where app_code = 'orders' and not unused") != 2 || count("select count(*) from routes where app_code = 'orders'") != 1 {
+	if r.body["registered"] != true || r.body["super_admin"] != "orders-admin" || r.body["permissions"] != 2.0 || works(key) != 200 {
 		t.Fatal(r.raw)
 	}
-	e.s.tokens.clear()
-	if r = as(alice, "GET", "/v1/auth/profile", nil); fmt.Sprint(r.body["super_apps"]) != "[map[code:orders name:The orders]]" {
+	r = push(key, "orders", "a:b", "c:d")
+	expect(t, r, 200, "")
+	if r.body["registered"] != false || r.body["super_admin"] != "" || count("select count(*) from app_keys") != 1 {
 		t.Fatal(r.raw)
 	}
-	expect(t, as(root, "POST", first+"/approve", map[string]any{}), 404, "not_found")
-	expect(t, push(key, "orders", join, "a:b"), 200, "") // the same command from now on
-	expect(t, push(key, "orders", "", "a:b"), 200, "")
 
-	// A second backend for an existing app adds a key, not a super admin; rejecting leaves nothing behind.
-	second := newKey()
-	expect(t, push(second, "orders", join, "a:b"), 202, "")
-	if pending()[0].(map[string]any)["app_exists"] != true {
-		t.Fatal("must say that the app exists")
+	// The account is unusable until the top level sets a password; then it governs its system only.
+	expect(t, e.pubCall("POST", "/v1/auth/login", map[string]any{"username": "orders-admin", "password": "orders-admin"}, "Origin", portal), 401, "unauthenticated")
+	var id int64
+	if err := e.s.db.QueryRow(t.Context(), "select id from admins where username = 'orders-admin'").Scan(&id); err != nil {
+		t.Fatal(err)
 	}
-	expect(t, as(root, "DELETE", id(0), nil), 204, "")
-	if works(second) != 500 || len(pending()) != 0 {
-		t.Fatal("rejected key works")
+	expect(t, as(root, "PATCH", fmt.Sprint("/v1/admin/admins/", id), map[string]any{"password": "password-orders-admin"}), 200, "")
+	lead, _ := e.login("orders-admin")
+	if r = as(lead, "GET", "/v1/auth/profile", nil); fmt.Sprint(r.body["super_apps"]) != "[map[code:orders name:The orders]]" || r.body["is_super"] != false {
+		t.Fatal(r.raw)
 	}
-	expect(t, push(second, "orders", join, "a:b"), 202, "")
-	expect(t, as(root, "POST", id(0)+"/approve", map[string]any{}), 200, "")
-	if works(second) != 200 || works(key) != 200 || count("select count(*) from app_admins where app_code = 'orders'") != 1 {
-		t.Fatal("second key")
-	}
+	expect(t, as(lead, "GET", "/v1/admin/apps/orders/members", nil), 200, "")
+	expect(t, as(lead, "POST", "/v1/admin/admins", map[string]any{"username": "x", "password": "password-orders-admin"}), 403, "forbidden") // accounts come from the top level
 
-	// A revoked key cannot come back by asking again.
-	e.exec("update app_keys set revoked_at = now() where key_hash = $1", sha256hex(second))
+	// No second key by registering, not even after the first is revoked; the key cannot register elsewhere either.
+	other := newKey()
+	expect(t, push(other, "orders", "evil:x"), 500, "invalid_service_key")
+	expect(t, push(key, "billing", "a:b"), 500, "invalid_service_key")
+	e.exec("update app_keys set revoked_at = now()")
 	e.s.svcKeys.clear()
-	expect(t, push(second, "orders", join, "a:b"), 500, "invalid_service_key")
+	expect(t, push(other, "orders", "evil:x"), 500, "invalid_service_key")
+	expect(t, push(key, "orders", "evil:x"), 500, "invalid_service_key")
+	expect(t, push(key, "billing", "a:b"), 500, "invalid_service_key")
+	if count("select count(*) from permissions where code like '%evil%'")+count("select count(*) from apps where code = 'billing'") != 0 {
+		t.Fatal("refused push has effects")
+	}
 
-	// Deciding twice at once: one wins.
-	third := newKey()
-	expect(t, push(third, "race", join, "a:b"), 202, "")
-	url := id(0)
+	// A system created in the portal takes the key of its backend's first push. An existing account
+	// that happens to have the default name does not become its super admin.
+	e.admin("billing-admin", false)
+	expect(t, as(root, "POST", "/v1/admin/apps", map[string]any{"code": "billing", "name": "Billing"}), 201, "")
+	r = push(other, "billing", "a:b")
+	expect(t, r, 200, "")
+	if r.body["super_admin"] != "" || works(other) != 200 || count("select count(*) from app_admins where app_code = 'billing'") != 1 ||
+		count("select count(*) from app_admins m join admins a on a.id = m.admin_id where username = 'billing-admin'") != 0 {
+		t.Fatal(r.raw)
+	}
+
+	// Two backends at once: one wins.
+	codes := make([]int, 6)
 	var wg sync.WaitGroup
-	codes := make([]int, 8)
 	for i := range codes {
 		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if i%2 == 0 {
-				codes[i] = as(root, "POST", url+"/approve", map[string]any{}).code
-			} else {
-				codes[i] = push(third, "race", join, "a:b").code
-			}
-		}()
+		go func() { defer wg.Done(); codes[i] = push(newKey(), "race", "a:b").code }()
 	}
 	wg.Wait()
-	approved := 0
-	for i, c := range codes {
-		if i%2 == 0 && c == 200 {
-			approved++
-		} else if c != 200 && c != 202 && c != 404 && !(i%2 == 1 && c == 500) {
-			t.Fatal(codes)
-		}
+	slices.Sort(codes)
+	if fmt.Sprint(codes) != "[200 500 500 500 500 500]" || count("select count(*) from app_keys where app_code = 'race'") != 1 {
+		t.Fatal(codes)
 	}
-	if approved != 1 || len(pending()) != 0 || works(third) != 200 {
-		t.Fatal("not decided exactly once: ", codes)
+	for range 30 {
+		r = push(newKey(), "race", "a:b")
 	}
-
-	// Callers without credentials cannot fill the database; known requests still update.
-	e.exec("insert into registrations(app_code, name, key_hash, key_prefix, manifest, ip) select 'x'||i, 'x', 'h'||i, 'p', '{}', '' from generate_series(1, 99) i")
-	last := newKey()
-	expect(t, push(last, "last", join, "a:b"), 202, "")
-	expect(t, push(newKey(), "over", join, "a:b"), 429, "rate_limited")
-	expect(t, push(last, "last", join, "a:b"), 202, "")
-	if r = as(root, "GET", "/v1/admin/audit?action=registration.approved", nil); len(r.body["items"].([]any)) != 3 {
-		t.Fatal(r.raw)
-	}
+	expect(t, r, 429, "rate_limited")
 }

@@ -24,8 +24,8 @@ their own until a top-level super admin appoints one (Apps → the app → Membe
   one super admin from the moment it is created, who holds every permission of the app,
   including later ones, and nothing outside it. Top-level super admins appoint them;
   top-level roles may span apps.
-- Apps join by themselves: a backend generates its service key on its first deploy and asks to
-  join; a top-level super admin approves it in the portal and names its super admin.
+- Apps register themselves: the first deploy of a backend creates the app, its service key and
+  the account `<code>-admin`, its super admin. Accounts are created at the top level only.
 - Accounts, permission codes and delegation limits for non-super admins; app registry
   with versions, rollback and version retention; service and publish keys (hashed, shown
   once); audit log; admin session listing and kick.
@@ -44,7 +44,7 @@ their own until a top-level super admin appoints one (Apps → the app → Membe
   `runStandalone` for local development inside the real portal frame.
 - Portal (static files and image): login, app switcher, menus, sub-app loading with per-app error and
   no-permission views, admin pages (admins, top-level roles, apps with members, roles, permissions, versions and
-  keys, join requests, audit),
+  keys, audit),
   account page; Shadow DOM frame; English and Chinese UI; runtime `config.json` branding.
 - `create-admingate`: React + Chakra UI 3 and plain JS templates.
 
@@ -53,7 +53,7 @@ their own until a top-level super admin appoints one (Apps → the app → Membe
 - `admingate` CLI: `publish`, `rollback`, `versions`, `push`; upload to an SSH directory,
   S3-compatible storage (SigV4) or a local directory; distributed as a Go binary;
   `bunx admingate` downloads it once and checks it against the SHA-256 table in the npm package.
-  `push --service-key-file` creates the backend's service key on the first deploy and asks to join.
+  `push --service-key-file` creates the backend's service key on the first deploy and registers the app.
 - Go SDK (`sdk/go`, stdlib only): `Middleware`, `FromHeaders`, `FromContext`, `Can`,
   `Introspect`; passes the language-neutral `conformance/` suite.
 - `api/openapi.yaml`, JSON Schemas for the declaration file and the sub-app manifest.

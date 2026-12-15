@@ -12,8 +12,8 @@ language. Users get one address, one login, and the menus they are allowed to se
 - **One login, every app governs itself.** Accounts and sessions are shared. Each app declares
   its own permissions, defines its own roles and has its own super admin; the top-level super
   admin oversees them all. One small Go service decides every admin request, deny by default.
-- **New apps register themselves.** A backend asks to join on its first deploy; you approve
-  it with one click in the portal. No keys to hand out, no portal redeploy, no CDN.
+- **New apps register themselves.** The first deploy of a backend registers the app and
+  creates an account for its super admin. No keys to hand out, no portal redeploy, no CDN.
 - **Local development that looks like production.** `bun dev` runs one app inside the
   real portal frame, logged in against your staging server.
 - **Light.** The server depends on PostgreSQL's driver and `x/crypto` only; the Go SDK and
@@ -46,14 +46,15 @@ Open <http://localhost:8000> and sign in with the printed password.
 
 Publish the two example apps:
 
-1. Push their permissions and routes (normally done when a backend deploys):
+1. Push their permissions and routes (normally done when a backend deploys). This registers both apps:
    ```bash
    go build -o bin/admingate ./cli
    ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081 --service-key-file bin/orders.key
    ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081 --service-key-file bin/billing.key
    ```
-2. In the portal, open **Admin → Apps** and approve both. The key shown there must match the one
-   the command printed. You become their super admin unless you pick someone else.
+2. Each app got its own super admin, `orders-admin` and `billing-admin`. In the portal, under
+   **Admin → Admins**, reset their passwords to hand the accounts over. (You can skip this for now:
+   as top-level super admin you may do everything in every app.)
 3. Publish the frontends (each one builds, uploads to `deploy/data/apps/` and registers; sign in as `admin` when asked):
    ```bash
    (cd examples/orders-react && ../../bin/admingate publish --env local)
@@ -116,7 +117,7 @@ routes:
 ```
 
 Push it on deploy with `admingate push --service-key-file <file>`. The first deploy
-creates the backend's service key in that file and asks to join; approve it under **Admin → Apps**. Then either put the Go SDK in front of your handlers
+creates the backend's service key in that file and registers the app. Then either put the Go SDK in front of your handlers
 
 ```go
 hub := admingate.New(admingate.Config{BaseURL: os.Getenv("ADMINGATE_URL"), AppCode: "orders",

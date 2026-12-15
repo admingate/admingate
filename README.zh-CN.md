@@ -6,7 +6,7 @@
 
 - **微前端，不绑框架**：子应用就是一个导出 `defineApp({ code, name, pages, mount, unmount })` 的 ES 模块，React、Vue、Svelte、原生 JS 都行；每个子应用自带框架，可以各自升级。
 - **一次登录，每个系统自己管权限**：账号和会话共用。每个系统声明自己的权限码、定义自己的角色、有自己的超级管理员；顶层超级管理员统管全部。每个管理请求都由一个很小的 Go 服务统一判断，未登记的接口一律拒绝。
-- **新系统自动注册**：后端首次部署时自动提交注册，在门户里点一次接管即可；不用发密钥、不用重新部署门户、不改反向代理、不需要 CDN。
+- **新系统自动注册**：后端首次部署时自动注册，并创建好该系统的超级管理员账号；不用发密钥、不用重新部署门户、不改反向代理、不需要 CDN。
 - **本地开发和线上一致**：`bun dev` 把单个子应用跑在真实的门户外框里，用测试环境的账号登录。
 - **轻量**：服务端只依赖 PostgreSQL 驱动和 `x/crypto`；Go SDK 和壳库没有任何第三方依赖。
 
@@ -37,13 +37,13 @@ docker compose -f deploy/docker-compose.yml exec server /admingate-server init-a
 
 发布两个示例系统：
 
-1. 推送权限码和路由表（正常情况下由后端部署时执行）：
+1. 推送权限码和路由表（正常情况下由后端部署时执行），两个系统会自动注册：
    ```bash
    go build -o bin/admingate ./cli
    ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081 --service-key-file bin/orders.key
    ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081 --service-key-file bin/billing.key
    ```
-2. 在门户打开「管理 → 应用」，接管这两个系统。页面上的密钥开头要和命令打印的一致。不另选人时，由你担任它们的超级管理员。
+2. 每个系统都有了自己的超级管理员账号：`orders-admin` 和 `billing-admin`。在门户「管理 → 管理员」里给它们重置密码，再交给负责人。（现在可以先跳过：你是顶层超级管理员，所有系统都能管。）
 3. 发布前端（构建、上传到 `deploy/data/apps/`、注册；按提示用 `admin` 登录）：
    ```bash
    (cd examples/orders-react && ../../bin/admingate publish --env local)
@@ -86,7 +86,7 @@ routes:
   - { match: "POST /admin/refunds/{id}/approve", perm: "refund:approve" }
 ```
 
-部署时用 `admingate push --service-key-file <文件>` 推送。首次部署会在这个文件里生成后端的服务密钥并提交注册，到「管理 → 应用」接管即可。然后在 Go 后端里挂 SDK 中间件：
+部署时用 `admingate push --service-key-file <文件>` 推送。首次部署会在这个文件里生成后端的服务密钥，并自动注册系统。然后在 Go 后端里挂 SDK 中间件：
 
 ```go
 hub := admingate.New(admingate.Config{BaseURL: os.Getenv("ADMINGATE_URL"), AppCode: "orders",

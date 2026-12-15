@@ -66,9 +66,6 @@ func (s *Server) publicHandler() http.Handler {
 	mux.HandleFunc("PUT /v1/admin/apps/{code}/members/{id}", s.scoped(s.handleUpdateMember))
 	mux.HandleFunc("PUT /v1/admin/apps/{code}/super-admins/{id}", s.scoped(s.handleAppSuper))
 	mux.HandleFunc("DELETE /v1/admin/apps/{code}/super-admins/{id}", s.scoped(s.handleAppSuper))
-	mux.HandleFunc("GET /v1/admin/registrations", s.topOnly(s.handleListRegistrations))
-	mux.HandleFunc("POST /v1/admin/registrations/{id}/approve", s.topOnly(s.handleApproveRegistration))
-	mux.HandleFunc("DELETE /v1/admin/registrations/{id}", s.topOnly(s.handleRejectRegistration))
 	mux.HandleFunc("GET /v1/admin/admins", s.authed("admingate/admins:read", s.handleListAdmins))
 	mux.HandleFunc("POST /v1/admin/admins", s.authed("admingate/admins:write", s.handleCreateAdmin))
 	mux.HandleFunc("PATCH /v1/admin/admins/{id}", s.authed("admingate/admins:write", s.handleUpdateAdmin))
@@ -95,7 +92,11 @@ func (s *Server) internalHandler() http.Handler {
 	mux.HandleFunc("GET /readyz", s.handleReady)
 	mux.HandleFunc("GET /metrics", s.m.handler)
 	mux.HandleFunc("/", notFound)
-	return s.wrap("internal", mux)
+	h := s.wrap("internal", mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del("X-Forwarded-For") // no trusted proxy in front of this port: callers could claim any address
+		h.ServeHTTP(w, r)
+	})
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) { writeErr(w, 404, "not_found", "not found") }

@@ -62,7 +62,7 @@ func run(args []string) error {
 	case "push":
 		file := fs.String("file", "admingate.yaml", "declaration file")
 		server := fs.String("server", os.Getenv("ADMINGATE_URL"), "AdminGate internal URL (default $ADMINGATE_URL)")
-		keyFile := fs.String("service-key-file", "", "file with the app's service key; if it is missing or empty, a key is created in it and the app asks to join")
+		keyFile := fs.String("service-key-file", "", "file with the app's service key; if it is missing or empty, a key is created in it and the first push registers the app")
 		if err := fs.Parse(args); err != nil {
 			return err
 		}

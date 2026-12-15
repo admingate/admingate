@@ -393,27 +393,20 @@ func TestEnvWithoutKeys(t *testing.T) {
 	}
 }
 
-func TestPushJoins(t *testing.T) {
+func TestPushRegisters(t *testing.T) {
 	var keys []string
-	approved := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		keys = append(keys, r.URL.RawQuery+" "+r.Header.Get("X-Admingate-Service-Key"))
-		if !approved {
-			w.WriteHeader(202)
-			w.Write([]byte(`{"pending":true}`))
-			return
-		}
 		w.Write([]byte(`{"permissions":0,"routes":0,"unused":[]}`))
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\nname: Orders\n", "service.key": "", "other": "ags_half"}) // empty and world-readable
 	file, keyFile := filepath.Join(dir, "admingate.yaml"), filepath.Join(dir, "service.key")
-	for range 3 { // asked, asked again, approved: always the same command and key
+	for range 3 { // always the same command and key
 		if err := push(file, srv.URL, "", keyFile); err != nil {
 			t.Fatal(err)
 		}
-		approved = len(keys) >= 2
 	}
 	b, _ := os.ReadFile(keyFile)
 	st, err := os.Stat(keyFile)
@@ -429,7 +422,7 @@ func TestPushJoins(t *testing.T) {
 			t.Fatalf("%s: %v", f, err)
 		}
 	}
-	// A key from the environment never asks to join: a typo must fail.
+	// A key from the environment never registers: a typo must fail.
 	if err := push(file, srv.URL, "ags_env", ""); err != nil || keys[3] != " ags_env" {
 		t.Fatal(err, keys[3])
 	}

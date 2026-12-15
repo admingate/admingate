@@ -13,7 +13,7 @@ AdminGate is an open-source solution for a unified admin back office: one portal
 - **One login, shared accounts**: login, accounts, sessions and system registration belong to the account and permission center, which hosts no business API.
 - **Every system governs itself**: each system declares its own permissions, defines its own roles and decides who gets them. It has a super admin from the moment it is registered, who runs all of that without the top level; the top-level super admin can step in anywhere and appoints or replaces a system's super admin.
 - **Relative paths and short codes**: a sub-app writes only relative paths and its own short permission codes; the portal adds the route prefix and the permission prefix.
-- **New systems register themselves**: a backend asks to join on its first deploy, and a top-level super admin approves it with one click in the portal. No keys to hand out, and no portal code, reverse proxy or CDN change.
+- **New systems register themselves**: the first deploy of a backend registers the system in the portal and creates an account for its super admin. No keys to hand out, and no portal code, reverse proxy or CDN change.
 - **Independent local development**: `bun dev` in a sub-app runs only that app, with the same login page and frame as production, against the staging API, with hot reload.
 - **Independent upgrades**: each sub-app bundles its own framework; the portal, the shell library and every sub-app can be upgraded separately, without a joint release.
 
@@ -232,7 +232,7 @@ Portal name, logo, primary color (CSS variables), default language and the addre
 - **Route tables**: each system's "method path → permission code" mapping, taken from the backend's declaration file and used to decide API permissions centrally.
 - **Systems and versions**: the registry and the history of every publish; rollback picks from the version history.
 - **Service keys and publish keys**: issued per system; several can be valid at once for rotation. Service keys let backends and gateways call the internal API; publish keys let CI publish sub-apps. Each can act only on its own system.
-- **Joining**: a backend generates its own service key and sends it with its declaration on the first deploy. Nothing works until a top-level super admin approves the request in the portal and names the system's super admin; from then on the key is valid and every later deploy applies directly.
+- **Registering**: on the first deploy a backend generates its own service key and sends it with its declaration. The system is created, the key becomes its service key, and the account `<code>-admin` is created as its super admin. The top level sets that account's password and hands it over. Accounts come only from the top level; systems have none of their own.
 - **Audit log**: every change to the data above, plus logins, publishes, rollbacks and kicked sessions, with actor, time, and before and after values.
 
 Storage: the first version supports PostgreSQL only, with tables in a configurable schema.
@@ -260,9 +260,8 @@ Storage: the first version supports PostgreSQL only, with tables in a configurab
 | `GET /v1/apps` | Portal | Access token | Systems in which the current user has at least one permission code or is super admin |
 | `/v1/admin/admins`, `/v1/admin/admins/{id}/sessions`, `/v1/admin/roles`, `/v1/admin/permissions`, `/v1/admin/apps` (including `/{code}/versions`, `/{code}/keys`), `/v1/admin/audit` | Portal admin pages | Access token + `admingate/*` permissions | Admins, sessions (kick), roles, permission codes, systems and versions, keys, audit log |
 | `/v1/admin/apps/{code}/members`, `/roles`, `/permissions` | Portal, a system's own management pages | Access token of a super admin of that system | That system's members, roles and permission codes |
-| `/v1/admin/registrations` | Portal admin pages | Access token of a top-level super admin | Systems waiting for approval: list, approve, reject |
 | `POST /v1/apps/register`, `POST /v1/apps/rollback` | CLI | Publish key, or access token + `admingate/apps:publish` | Register a new sub-app version, roll back |
-| `PUT /internal/v1/apps/{code}/manifest` | CLI (`admingate push`) | Service key | Push the declaration file: permission catalogue and route table; a new backend asks to join here |
+| `PUT /internal/v1/apps/{code}/manifest` | CLI (`admingate push`) | Service key | Push the declaration file: permission catalogue and route table; the first push registers the system |
 | `/internal/v1/authz` (any method) | Gateways, SDKs, directly integrated backends | Service key | Decides one request by its original method and path: 200 with admin headers if allowed, otherwise 401 or 403 |
 | `POST /internal/v1/introspect` | Backends that need to look up the admin separately | Service key | Validates an access token and returns admin ID, name, permission codes, super admin flag |
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | Load balancers, monitoring | None, internal port only | Liveness, readiness, Prometheus metrics |
@@ -434,7 +433,7 @@ The system has four trust levels; each trusts only the level below it:
 | Cross-site requests against the refresh endpoint | The cookie is SameSite=Strict, and the refresh and logout endpoints also require `Origin` to be the portal's domain |
 | Forged `X-Admingate-*` request headers | The gateway must overwrite these headers and the business backend accepts only gateway traffic; see "Mode 1: gateway forward auth" |
 | Service key leaked | One key can only query its own system's authorization decisions and push its own system's declaration file, and cannot see other systems' permission codes. Several keys can be valid at once for rotation without downtime; the database stores only hashes |
-| Someone else asks to join under a system's name | A request has no effect until it is approved. The portal shows the key prefix, the IP, and the declared permissions and public routes; the deployment prints the same prefix, and only a matching one is approved |
+| A system is registered under someone else's name | Only callers on the internal network can register, and only a code that has no service key yet; the real backend's deploy then fails visibly. The registration grants nothing outside that code and cannot publish into the portal. Revoke the key in the portal and create a new one |
 | A system's super admin reaches beyond the system | Its roles can hold only that system's codes; accounts, keys, publishing and system settings stay at the top, because published code runs in the portal and could act as any user |
 | One system accessing another beyond its rights | The `app` parameter of `authz` must match the system the service key belongs to; returned permission codes include only that system's |
 | A backend forgets a declaration and an endpoint is left open | Undeclared routes are always rejected; there is no default allow |
@@ -504,7 +503,7 @@ With a single domain, the portal, sub-apps and the account and permission center
 
 `docker compose up` starts PostgreSQL, `admingate-server` and the portal (the same nginx also serves the sub-app files under `/apps/`); the example Go backend is started on demand with `--profile example`. The super admin is created with the `admingate-server init-admin` command; the password is shown only once, in the command output.
 
-The README's quick start builds on this in a few steps: push the declaration files with `admingate push`, approve the two systems in the portal, publish the two example sub-apps with `admingate publish --env local`, and start the example backend. After that you can create your own sub-app from the template, add a `local` environment pointing at the try-out environment, and publish it to the same portal.
+The README's quick start builds on this in a few steps: push the declaration files with `admingate push`, which registers the two systems, publish the two example sub-apps with `admingate publish --env local`, and start the example backend. After that you can create your own sub-app from the template, add a `local` environment pointing at the try-out environment, and publish it to the same portal.
 
 ### Production deployment
 
@@ -587,7 +586,7 @@ Every capability described in this document is built in full; lightness shows in
 Go straight to a stable 1.0: the API and the sub-app protocol are fixed once, and only compatible changes follow. The official backend SDK is Go only at first.
 
 1. **1.0 stable (all at once)**
-    - Account and permission center: login, sessions and refresh, admins, roles, permission codes, route tables, roles and super admins per system, system registration, approval and versions, service and publish keys, the `authz` and `introspect` internal endpoints, auditing, health checks and metrics.
+    - Account and permission center: login, sessions and refresh, admins, roles, permission codes, route tables, roles and super admins per system, system registration and versions, service and publish keys, the `authz` and `introspect` internal endpoints, auditing, health checks and metrics.
     - Frontend: the shell (framework-agnostic), the React adapter, the Chakra theme package, the portal (React + Chakra UI 3), sub-app templates (React + Chakra UI 3, plus a plain JS template that proves the protocol does not depend on a framework).
     - Backend: Go SDK, conformance tests (Go only at first), an Nginx gateway forward-auth example (with key points for Traefik and Caddy).
     - CLI: `publish`, `rollback`, `versions`, `push`; upload to an SSH directory, S3-compatible storage or a local directory.

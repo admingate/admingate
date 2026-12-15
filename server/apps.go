@@ -84,7 +84,6 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *prin
 		Code, Name string
 		Sort       int
 		APIBase    string `json:"api_base"`
-		OwnerID    *int64 `json:"owner_id"` // super admin of the system; default: the caller
 	}
 	if !decode(w, r, &req) {
 		return
@@ -97,19 +96,14 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *prin
 		badRequest(w, "name is required")
 		return
 	}
-	owner, err := pickOwner(p, req.OwnerID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
 	ctx := r.Context()
 	var out AppAdmin
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		created, err := insertApp(ctx, tx, p.actor(r, s), req.Code, req.Name, owner)
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		admin, err := s.insertApp(ctx, tx, p.actor(r, s), req.Code, req.Name)
 		if err != nil {
 			return err
 		}
-		if !created {
+		if admin == "" {
 			return errf(409, "conflict", "already exists")
 		}
 		out, err = one[AppAdmin](ctx, tx, "update apps set sort = $2, api_base = $3 where code = $1 returning "+appCols, req.Code, req.Sort, req.APIBase)
@@ -311,7 +305,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	pruned := []string{}
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if who.admin != 0 {
-			if _, err := insertApp(ctx, tx, who.actor, req.Code, req.Name, who.admin); err != nil {
+			if _, err := s.insertApp(ctx, tx, who.actor, req.Code, req.Name); err != nil {
 				return err
 			}
 		}

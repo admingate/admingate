@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=../../schema/admingate.schema.json
 version: 1
 app: orders
+name: Orders
 permissions:
   - { code: "order:view",     name: "View orders" }
   - { code: "refund:approve", name: "Approve refunds", sort: 20 }

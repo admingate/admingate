@@ -3,7 +3,6 @@ import { isSuperOf, navigate } from 'admingate'
 import { useState } from 'react'
 import { Permissions } from './admin'
 import { Members } from './members'
-import { Joins, OwnerField } from './joins'
 import { Roles } from './roles'
 import { Empty, ErrorBox, errorText, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, TableBox, Toggle, useHub, useLoad, type App } from './hub'
 
@@ -79,7 +78,6 @@ function AllApps() {
       <PageHeader title={t('admin.apps')}>
         {can('admingate/apps:write') && <Button size="sm" onClick={() => setCreating(true)}>{t('apps.new')}</Button>}
       </PageHeader>
-      <Joins onApproved={list.reload} />
       <ListView load={list}>
         {(items) => (
           <TableBox>
@@ -133,7 +131,6 @@ function AppStatus({ app }: { app: AppAdmin }) {
 function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string): void }) {
   const { api, t } = useHub()
   const [f, setF] = useState({ code: '', name: '', sort: '0', api_base: '' })
-  const [owner, setOwner] = useState<number>()
   const bad = f.code !== '' && (!CODE.test(f.code) || RESERVED.includes(f.code))
   return (
     <FormDialog
@@ -141,7 +138,7 @@ function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string):
       onClose={onClose}
       onSubmit={async () => {
         if (bad) throw new Error(t('apps.codeInvalid'))
-        await api('/v1/admin/apps', 'POST', { code: f.code, name: f.name, sort: Number(f.sort) || 0, api_base: f.api_base, owner_id: owner })
+        await api('/v1/admin/apps', 'POST', { code: f.code, name: f.name, sort: Number(f.sort) || 0, api_base: f.api_base })
         notify(t('saved'))
         onDone(f.code)
       }}
@@ -153,7 +150,7 @@ function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string):
         <Field.ErrorText>{t('apps.codeInvalid')}</Field.ErrorText>
       </Field.Root>
       <AppFields f={f} setF={(v) => setF({ ...f, ...v })} />
-      <OwnerField value={owner} onChange={setOwner} />
+      <Text textStyle="sm" color="fg.muted">{t('apps.adminHint', { user: `${f.code || 'orders'}-admin` })}</Text>
     </FormDialog>
   )
 }

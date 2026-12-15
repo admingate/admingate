@@ -25,12 +25,10 @@ Read this before deploying.
   `api_base` is deliberately not checked against an allow-list: anyone who can set it can
   already publish JavaScript into the portal, so an allow-list would add nothing. The
   protection is restricting these three permissions.
-- **Joining needs a person.** Any caller that reaches the internal port can ask to join under any
-  name; that stores a request and has no other effect. Before approving, compare the key prefix in the portal with
-  the one the deployment printed, and look at the routes open to anyone. Approving a request for an
-  app that already exists lets that backend change its permissions and routes. A service key can
-  never publish code into the portal. If one leaks, revoke it on the app's Keys tab, delete the
-  backend's key file and deploy again.
+- **The internal port is trusted to register apps.** Any caller that reaches it can register an app
+  code that has no service key yet. That gives them this code's permissions and routes, nothing in
+  other apps, and no way to publish code into the portal. If a code was taken by the wrong backend,
+  the right one fails to deploy with a clear error: revoke the key in the portal and create a new one.
 - **An app's super admin is confined to the app.** They hold all of its permissions and manage
   its roles and members. They cannot publish, issue keys, change `api_base`, touch accounts or
   appoint super admins, because each of those would reach every user of the portal. They do

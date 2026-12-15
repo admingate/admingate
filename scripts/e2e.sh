@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end test of the try-out stack (deploy/docker-compose.yml) on a fresh docker compose project:
-# orders asks to join, is approved and then governed by its own super admin, billing is
+# orders registers itself on its first push and is governed by its own super admin, billing is
 # created in the portal; both example sub-apps published into one portal, the Go SDK backend and the
 # nginx forward-auth gateway (examples/nginx) checked for allow/deny, publish + rollback via the CLI,
 # and a server container recreated mid-run without restarting the web nginx.
@@ -86,21 +86,21 @@ must 201 POST "$WEB/api/v1/admin/apps" "$ADMIN" '{"code":"billing","name":"Billi
 key() { must 201 POST "$WEB/api/v1/admin/apps/$1/keys" "$ADMIN" "{\"kind\":\"$2\",\"name\":\"e2e\"}"; field secret; }
 BILLING_SVC=$(key billing service)
 BILLING_AUTH=ADMINGATE_PUBLISH_KEY=$(key billing publish)
-must 201 POST "$WEB/api/v1/admin/admins" "$ADMIN" '{"username":"orders-lead","name":"Orders Lead","password":"lead-password-1"}'
-LEAD_ID=$(field id)
 
 echo "== admingate push"
 push_orders() { "$CLI" push --file "$ROOT/examples/orders-backend-go/admingate.yaml" --server "$INTERNAL" --service-key-file "$WORK/orders.key" | tee "$WORK/push.log"; }
 orders_authz() { curl -s -o /dev/null -w '%{http_code}' -H "X-Admingate-Service-Key: $ORDERS_SVC" -H 'X-Original-Method: GET' -H 'X-Original-URI: /admin/health' "$INTERNAL/internal/v1/authz?app=orders"; }
 push_orders
 ORDERS_SVC=$(cat "$WORK/orders.key")
-check "orders waits for approval" 1 "$(grep -c "with key ${ORDERS_SVC:0:12}" "$WORK/push.log")"
-check "its key does nothing before that" 500 "$(orders_authz)"
-must 200 GET "$WEB/api/v1/admin/registrations" "$ADMIN"
-must 200 POST "$WEB/api/v1/admin/registrations/$(field id)/approve" "$ADMIN" "{\"owner_id\":$LEAD_ID}"
-check "approval makes key and routes work without another push" 200 "$(orders_authz)"
+check "the first push registers orders" 1 "$(grep -c '^Registered orders' "$WORK/push.log")"
+check "and names its super admin" 1 "$(grep -c 'new account orders-admin' "$WORK/push.log")"
+check "key and routes work at once" 200 "$(orders_authz)"
+check "another key cannot take orders over" 1 "$("$CLI" push --file "$ROOT/examples/orders-backend-go/admingate.yaml" --server "$INTERNAL" --service-key-file "$WORK/other.key" 2>&1 | grep -c 'already registered')"
+must 200 GET "$WEB/api/v1/admin/admins" "$ADMIN"
+LEAD_ID=$(grep -o '"id":[0-9]*,"username":"orders-admin"' "$WORK/body" | grep -o '[0-9][0-9]*' | head -1)
+must 200 PATCH "$WEB/api/v1/admin/admins/$LEAD_ID" "$ADMIN" '{"password":"lead-password-1"}'
 push_orders # every later deploy runs the same command
-check "later pushes apply at once" 1 "$(grep -c '^Pushed orders: 2 permissions' "$WORK/push.log")"
+check "later pushes just apply" 1 "$(grep -c '^Pushed orders: 2 permissions' "$WORK/push.log")"
 ORDERS_AUTH=ADMINGATE_PUBLISH_KEY=$(key orders publish)
 ADMINGATE_SERVICE_KEY=$BILLING_SVC "$CLI" push --file "$ROOT/examples/billing-vanilla/admingate.yaml" --server "$INTERNAL"
 
@@ -174,7 +174,7 @@ for app in orders billing; do
 done
 
 echo "== orders is governed by its own super admin"
-must 200 POST "$WEB/api/v1/auth/login" "" '{"username":"orders-lead","password":"lead-password-1"}'
+must 200 POST "$WEB/api/v1/auth/login" "" '{"username":"orders-admin","password":"lead-password-1"}'
 LEAD=$(field access_token)
 must 201 POST "$WEB/api/v1/admin/admins" "$ADMIN" '{"username":"viewer","name":"Viewer","password":"viewer-password-1"}'
 VIEWER_ID=$(field id)
