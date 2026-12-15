@@ -4,8 +4,8 @@
   "description": "AdminHub CLI: publish sub-apps and push backend declaration files",
   "license": "Apache-2.0",
   "type": "module",
-  "bin": { "adminhub": "bin/adminhub.js" },
-  "files": ["bin"],
+  "bin": { "adminhub": "adminhub.js" },
+  "files": ["adminhub.js"],
   "scripts": { "build:platforms": "bun build-platforms.ts" },
   "optionalDependencies": {
     "@adminhub/cli-darwin-arm64": "0.1.0",
