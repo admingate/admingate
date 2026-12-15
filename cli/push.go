@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -182,7 +183,7 @@ func register(mux *http.ServeMux, pattern string) (err error) {
 }
 
 // push sends the declaration, authenticated by key or, if keyFile is given, by the service key in that
-// file. A file without one gets a fresh key, with which the first push registers the app. The same
+// file. If the file is missing it is created with a fresh key, with which the first push registers the app. The same
 // command serves the first and every later deploy.
 func push(file, server, key, keyFile string) error {
 	d, err := readDeclaration(file)
@@ -228,38 +229,33 @@ func push(file, server, key, keyFile string) error {
 	return nil
 }
 
-// serviceKeyFrom returns the service key stored in file, creating both if there is none.
+// serviceKeyFrom returns the service key stored in file, creating both if the file is missing. It never
+// overwrites a file: of two first pushes at once, one creates the key and the other uses it.
 func serviceKeyFrom(file string) (string, error) {
-	b, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	if key := strings.TrimSpace(string(b)); key != "" {
-		if !serviceKeyRe.MatchString(key) {
-			return "", fmt.Errorf("%s does not contain a complete service key (ags_...)", file)
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		var key string
+		for range 20 { // another push may be about to write it
+			b, err := os.ReadFile(file)
+			if err != nil {
+				return "", err
+			}
+			if key = strings.TrimSpace(string(b)); serviceKeyRe.MatchString(key) {
+				return key, nil
+			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		return key, nil
+		return "", fmt.Errorf("%s does not contain a service key (ags_...); to have a new one created, delete the file", file)
+	}
+	if err != nil {
+		return "", err
 	}
 	secret := make([]byte, 32)
 	rand.Read(secret)
 	key := "ags_" + base64.RawURLEncoding.EncodeToString(secret)
-	flags := os.O_WRONLY
-	if errors.Is(err, os.ErrNotExist) {
-		flags |= os.O_CREATE | os.O_EXCL // two first pushes at once must not both write a key
-	}
-	f, err := os.OpenFile(file, flags, 0o600)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	if err := f.Chmod(0o600); err != nil { // an empty file created beforehand may be readable by others
-		return "", err
-	}
-	if _, err := f.WriteString(key); err != nil {
-		f.Truncate(0)
-		return "", fmt.Errorf("storing the service key: %w", err)
-	}
-	if err := f.Close(); err != nil {
+	_, err = f.WriteString(key)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		os.Remove(file)
 		return "", fmt.Errorf("storing the service key: %w", err)
 	}
 	fmt.Printf("Service key: created %s\n", file)

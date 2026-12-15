@@ -138,8 +138,8 @@ function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string):
       onClose={onClose}
       onSubmit={async () => {
         if (bad) throw new Error(t('apps.codeInvalid'))
-        await api('/v1/admin/apps', 'POST', { code: f.code, name: f.name, sort: Number(f.sort) || 0, api_base: f.api_base })
-        notify(t('saved'))
+        const { super_admin } = await api<{ super_admin: string }>('/v1/admin/apps', 'POST', { code: f.code, name: f.name, sort: Number(f.sort) || 0, api_base: f.api_base })
+        notify(t('apps.adminCreated', { user: super_admin }))
         onDone(f.code)
       }}
     >
@@ -150,7 +150,7 @@ function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string):
         <Field.ErrorText>{t('apps.codeInvalid')}</Field.ErrorText>
       </Field.Root>
       <AppFields f={f} setF={(v) => setF({ ...f, ...v })} />
-      <Text textStyle="sm" color="fg.muted">{t('apps.adminHint', { user: `${f.code || 'orders'}-admin` })}</Text>
+      <Text textStyle="sm" color="fg.muted">{t('apps.adminHint')}</Text>
     </FormDialog>
   )
 }

@@ -240,7 +240,11 @@ func TestRegister(t *testing.T) {
 	// A system created in the portal takes the key of its backend's first push. An existing account
 	// that happens to have the default name does not become its super admin.
 	e.admin("billing-admin", false)
-	expect(t, as(root, "POST", "/v1/admin/apps", map[string]any{"code": "billing", "name": "Billing"}), 201, "")
+	r = as(root, "POST", "/v1/admin/apps", map[string]any{"code": "billing", "name": "Billing"})
+	expect(t, r, 201, "")
+	if name := fmt.Sprint(r.body["super_admin"]); !strings.HasPrefix(name, "billing-admin-") {
+		t.Fatal(r.raw)
+	}
 	r = push(other, "billing", "a:b")
 	expect(t, r, 200, "")
 	if r.body["super_admin"] != "" || works(other) != 200 || count("select count(*) from app_admins where app_code = 'billing'") != 1 ||
@@ -258,6 +262,16 @@ func TestRegister(t *testing.T) {
 	wg.Wait()
 	slices.Sort(codes)
 	if fmt.Sprint(codes) != "[200 500 500 500 500 500]" || count("select count(*) from app_keys where app_code = 'race'") != 1 {
+		t.Fatal(codes)
+	}
+	// Replicas deploying at once share one key: all succeed.
+	same := newKey()
+	for i := range codes {
+		wg.Add(1)
+		go func() { defer wg.Done(); codes[i] = push(same, "replicas", "a:b").code }()
+	}
+	wg.Wait()
+	if fmt.Sprint(codes) != "[200 200 200 200 200 200]" || count("select count(*) from app_keys where app_code = 'replicas'") != 1 {
 		t.Fatal(codes)
 	}
 	for range 30 {

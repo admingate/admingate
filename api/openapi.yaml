@@ -551,7 +551,7 @@ paths:
           description: Created
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AppAdmin" }
+              schema: { allOf: [{ $ref: "#/components/schemas/AppAdmin" }, { type: object, required: [super_admin], properties: { super_admin: { type: string, description: Username of the account created as its super admin } } }] }
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
   /v1/admin/apps/{code}:

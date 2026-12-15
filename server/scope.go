@@ -157,15 +157,19 @@ func (s *Server) register(ctx context.Context, tx pgx.Tx, who actor, app, name, 
 		return "", err
 	}
 	if admin == "" { // created in the portal or by publishing its frontend, or registered already
-		var taken bool
+		var taken, mine bool
 		if _, err := tx.Exec(ctx, "select 1 from apps where code = $1 for update", app); err != nil {
 			return "", err
 		}
-		if err := tx.QueryRow(ctx, "select exists(select 1 from app_keys where app_code = $1 and kind = 'service')", app).Scan(&taken); err != nil {
+		if err := tx.QueryRow(ctx, `select count(*) > 0, coalesce(bool_or(key_hash = $2 and revoked_at is null), false)
+			from app_keys where app_code = $1 and kind = 'service'`, app, sha256hex(key)).Scan(&taken, &mine); err != nil {
 			return "", err
 		}
+		if mine { // another push with the same key was faster
+			return "", nil
+		}
 		if taken {
-			return "", errf(500, "invalid_service_key", app+" is already registered with another service key; create a new one in the portal (Admin > Apps > "+app+" > Keys)")
+			return "", errf(500, "invalid_service_key", app+" is already registered with another service key. In the portal, Admin > Apps > "+app+" > Keys, revoke that key unless it is in use by your own backend, then create a new one")
 		}
 	}
 	_, err = saveKey(ctx, tx, who, app, "service", "backend", sha256hex(key), key[:12])

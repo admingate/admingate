@@ -401,7 +401,7 @@ func TestPushRegisters(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\nname: Orders\n", "service.key": "", "other": "ags_half"}) // empty and world-readable
+	writeFiles(t, dir, map[string]string{"admingate.yaml": "version: 1\napp: orders\nname: Orders\n", "empty": "", "other": "ags_half"})
 	file, keyFile := filepath.Join(dir, "admingate.yaml"), filepath.Join(dir, "service.key")
 	for range 3 { // always the same command and key
 		if err := push(file, srv.URL, "", keyFile); err != nil {
@@ -416,8 +416,20 @@ func TestPushRegisters(t *testing.T) {
 	if want := "register=1 " + string(b); len(keys) != 3 || keys[0] != want || keys[1] != want || keys[2] != want {
 		t.Fatalf("%d requests with differing keys", len(keys))
 	}
+	// First pushes at once agree on one key.
+	shared := filepath.Join(dir, "shared.key")
+	got := make([]string, 8)
+	var wg sync.WaitGroup
+	for i := range got {
+		wg.Add(1)
+		go func() { defer wg.Done(); got[i], _ = serviceKeyFrom(shared) }()
+	}
+	wg.Wait()
+	if slices.Sort(got); got[0] == "" || got[0] != got[7] {
+		t.Fatal("concurrent pushes use different keys")
+	}
 	// Nothing is sent if the key cannot be stored or the file holds something else.
-	for _, f := range []string{filepath.Join(dir, "missing", "k"), filepath.Join(dir, "other")} {
+	for _, f := range []string{filepath.Join(dir, "missing", "k"), filepath.Join(dir, "other"), filepath.Join(dir, "empty")} {
 		if err := push(file, srv.URL, "ags_env", f); err == nil || len(keys) != 3 {
 			t.Fatalf("%s: %v", f, err)
 		}

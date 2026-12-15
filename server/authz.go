@@ -336,7 +336,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "invalid_app_code", "invalid app code")
 			return
 		}
-		if !s.limiter.allow("register", 30) {
+		if !s.limiter.allow("register:"+s.clientIP(r), 30) {
 			writeErr(w, 429, "rate_limited", "too many registrations, try again in a minute")
 			return
 		}

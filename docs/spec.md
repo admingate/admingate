@@ -69,7 +69,7 @@ Later deploys run the same command and just push. Rules:
 
 - Once an app has a service key, even a revoked one, registering with another key fails with **500** `invalid_service_key`. Further keys are created in the portal.
 - Only `register=1` registers; without it an unknown key fails, so a mistyped key is noticed. The key must be `ags_` + 43 base64url characters.
-- The internal port is the trust boundary: whoever reaches it can register an unused code. They gain nothing beyond that code, and cannot publish anything into the portal. Registering is limited to 30 per minute and 128 KiB per declaration, and is audited.
+- The internal port is the trust boundary: whoever reaches it can register an unused code. They gain nothing beyond that code, and cannot publish anything into the portal. Registering is limited to 30 per minute and IP and 128 KiB per declaration, and is audited.
 
 ## 3. Tokens and sessions
 
@@ -157,7 +157,7 @@ All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code
 | `POST /v1/auth/password` | JWT | `{old_password,new_password}` → 204; revokes the admin's other sessions |
 | `GET /v1/apps` | JWT | → `{"items":[App]}`: enabled, published apps where the user has ≥1 permission of that app or is its super admin (super: all). Sorted by `sort, code`. |
 | `GET /v1/admin/apps` | `apps:read` | → all apps incl. disabled/unpublished, `AppAdmin` |
-| `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?}` → `AppAdmin` 201. Also creates its super admin `<code>-admin` (§2.2) |
+| `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?}` → `AppAdmin` + `"super_admin":"<username>"` 201: the account created as its super admin (§2.2) |
 | `PATCH /v1/admin/apps/{code}` | `apps:write` | `{name?,sort?,enabled?,api_base?}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/versions` | `apps:read`, or publish key of `code` | → `{"items":[AppVersion]}` newest first (`admingate versions` uses it with `ADMINGATE_PUBLISH_KEY`) |
 | `POST /v1/apps/register` | publish key of `code`, or JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`. Creates the app if missing (JWT only) with its super admin `<code>-admin` (§2.2). 409 if that version already exists. 400 `unsupported_protocol` unless `protocol` = 1. |
@@ -324,7 +324,7 @@ admingate version
   ```
 - publish: GET `<portal>/admingate-portal.json`, abort if protocol 1 unsupported → run build → read Vite manifest → upload `outDir/*` to `<root>/<code>/<version>/` (never overwrite: abort if the target exists) → `POST /v1/apps/register` → delete pruned versions' directories → print the new entry.
 - `server` and `portal` must be `https://`; plain `http://` is accepted only for `localhost`, `127.0.0.1`, `::1`, or for any host when the environment sets `insecure: true` (the CLI then prints a one-line warning). Otherwise the CLI aborts before sending credentials.
-- push: `--service-key-file` names the file that holds the app's service key; it takes precedence over `ADMINGATE_SERVICE_KEY`. If the file is missing or empty, push creates it (mode 0600) with a new key before sending anything. Every deploy runs the same command: the first one registers the app (§2.2) and prints the username of its super admin, later ones just push. The backend reads its key from the same file, so keep the file across deploys.
+- push: `--service-key-file` names the file that holds the app's service key; it takes precedence over `ADMINGATE_SERVICE_KEY`. If the file is missing, push creates it (mode 0600) with a new key before sending anything; it never overwrites one. Every deploy runs the same command: the first one registers the app (§2.2) and prints the username of its super admin, later ones just push. The backend reads its key from the same file, so keep the file across deploys.
 - The build command and the config file run without the `ADMINGATE_*_KEY` variables.
 - Credentials: `ADMINGATE_PUBLISH_KEY` (publish) and `--service-key-file` or `ADMINGATE_SERVICE_KEY` (push). publish without a key: prompt for username/password on the TTY (echo off via `stty`) and use a fresh access token for this run only. Nothing but the service key file is written to disk.
 - npm distribution: `bunx admingate` is a wrapper in the `admingate` package. Its first run downloads the binary of its own version and platform (darwin/linux/windows × amd64/arm64) from the GitHub release into the user cache directory; every run checks it against the SHA-256 table shipped inside the package and executes nothing that does not match. `ADMINGATE_CLI_BASE_URL` points to a mirror (still checked), `ADMINGATE_CLI_BINARY` to a local binary (no download, no check).

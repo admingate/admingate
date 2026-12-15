@@ -97,7 +97,10 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *prin
 		return
 	}
 	ctx := r.Context()
-	var out AppAdmin
+	var out struct {
+		AppAdmin
+		SuperAdmin string `json:"super_admin"` // username of the account created with it
+	}
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		admin, err := s.insertApp(ctx, tx, p.actor(r, s), req.Code, req.Name)
 		if err != nil {
@@ -106,11 +109,12 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *prin
 		if admin == "" {
 			return errf(409, "conflict", "already exists")
 		}
-		out, err = one[AppAdmin](ctx, tx, "update apps set sort = $2, api_base = $3 where code = $1 returning "+appCols, req.Code, req.Sort, req.APIBase)
+		out.SuperAdmin = admin
+		out.AppAdmin, err = one[AppAdmin](ctx, tx, "update apps set sort = $2, api_base = $3 where code = $1 returning "+appCols, req.Code, req.Sort, req.APIBase)
 		if err != nil || req.APIBase == "" {
 			return err
 		}
-		return audit(ctx, tx, p.actor(r, s), "app.updated", "app", req.Code, nil, out) // api_base receives user tokens: keep it on record
+		return audit(ctx, tx, p.actor(r, s), "app.updated", "app", req.Code, nil, out.AppAdmin) // api_base receives user tokens: keep it on record
 	})
 	if err != nil {
 		s.fail(w, r, err)

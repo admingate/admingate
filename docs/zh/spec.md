@@ -69,7 +69,7 @@
 
 - 系统一旦有过服务密钥（包括已吊销的），再用别的密钥注册就返回 **500** `invalid_service_key`。新密钥在门户里创建。
 - 只有带 `register=1` 才会注册；不带时未知密钥直接报错，这样密钥填错能被发现。密钥必须是 `ags_` 加 43 个 base64url 字符。
-- 内网端口就是信任边界：能访问它的人都可以注册一个没人用的系统代号，但除此之外得不到任何东西，也不能往门户发布代码。注册限每分钟 30 次、每份声明 128 KiB，并写审计。
+- 内网端口就是信任边界：能访问它的人都可以注册一个没人用的系统代号，但除此之外得不到任何东西，也不能往门户发布代码。注册限每个 IP 每分钟 30 次、每份声明 128 KiB，并写审计。
 
 ## 3. Token 与会话
 
@@ -157,7 +157,7 @@ audit_log(id bigserial pk, at timestamptz, actor_type text /* 'admin'|'key'|'sys
 | `POST /v1/auth/password` | JWT | `{old_password,new_password}` → 204；作废该管理员的其他会话 |
 | `GET /v1/apps` | JWT | → `{"items":[App]}`：已启用、已发布、且用户在该系统至少有一个权限码、或是该系统超级管理员的系统（顶层超管：全部）。按 `sort, code` 排序。 |
 | `GET /v1/admin/apps` | `apps:read` | → 所有系统，含停用和未发布的，`AppAdmin` |
-| `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?}` → `AppAdmin` 201。同时创建它的超级管理员 `<code>-admin`（§2.2） |
+| `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?}` → `AppAdmin` + `"super_admin":"<用户名>"` 201：同时创建的超级管理员账号（§2.2） |
 | `PATCH /v1/admin/apps/{code}` | `apps:write` | `{name?,sort?,enabled?,api_base?}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/versions` | `apps:read`，或 `code` 的发布密钥 | → `{"items":[AppVersion]}`，最新的在前（`admingate versions` 用 `ADMINGATE_PUBLISH_KEY` 调用它） |
 | `POST /v1/apps/register` | `code` 的发布密钥，或 JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`。系统不存在时创建（仅限 JWT），同时创建它的超级管理员 `<code>-admin`（§2.2）。该版本已存在时 409。`protocol` 不为 1 时 400 `unsupported_protocol`。 |
@@ -324,7 +324,7 @@ admingate version
   ```
 - publish：GET `<portal>/admingate-portal.json`，不支持协议 1 则中止 → 运行构建 → 读取 Vite manifest → 把 `outDir/*` 上传到 `<root>/<code>/<version>/`（从不覆盖：目标已存在则中止）→ `POST /v1/apps/register` → 删除被清理版本的目录 → 打印新的 entry。
 - `server` 和 `portal` 必须是 `https://`；只有 `localhost`、`127.0.0.1`、`::1`，或该环境设置了 `insecure: true` 时的任意主机，才接受明文 `http://`（此时命令行工具打印一行警告）。否则命令行工具在发送凭据之前中止。
-- push：`--service-key-file` 指定存放本系统服务密钥的文件，优先于 `ADMINGATE_SERVICE_KEY`。文件不存在或为空时，push 先生成新密钥写入（权限 0600），再发请求。每次部署都执行同一条命令：第一次注册系统（§2.2）并打印它的超级管理员用户名，以后每次只推送声明。后端从同一个文件读密钥，所以这个文件要在多次部署之间保留。
+- push：`--service-key-file` 指定存放本系统服务密钥的文件，优先于 `ADMINGATE_SERVICE_KEY`。文件不存在时，push 先创建它（权限 0600）并写入新密钥，再发请求；已有的文件不会被覆盖。每次部署都执行同一条命令：第一次注册系统（§2.2）并打印它的超级管理员用户名，以后每次只推送声明。后端从同一个文件读密钥，所以这个文件要在多次部署之间保留。
 - 构建命令和配置文件在运行时拿不到 `ADMINGATE_*_KEY` 环境变量。
 - 凭据：publish 用 `ADMINGATE_PUBLISH_KEY`，push 用 `--service-key-file` 或 `ADMINGATE_SERVICE_KEY`。publish 没有密钥时在 TTY 上提示输入用户名和密码（通过 `stty` 关闭回显），并只在本次运行中使用新拿到的访问 token。除服务密钥文件外不往磁盘写任何东西。
 - npm 分发：`bunx admingate` 是 `admingate` 包里的包装脚本。首次运行从 GitHub Release 下载与自身版本和平台对应的二进制（darwin/linux/windows × amd64/arm64）到用户缓存目录；每次运行都用包内附带的 SHA-256 表校验，不一致就绝不执行。`ADMINGATE_CLI_BASE_URL` 指向镜像（仍然校验），`ADMINGATE_CLI_BINARY` 指向本地二进制（不下载、不校验）。
