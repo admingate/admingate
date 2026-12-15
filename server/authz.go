@@ -1,0 +1,355 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type keyInfo struct {
+	ID        int64
+	App, Name string
+}
+
+// serviceKey resolves an ahs_ key (cached 30 s). ok=false means missing/unknown/revoked.
+func (s *Server) serviceKey(ctx context.Context, raw string) (k keyInfo, ok bool, err error) {
+	if !strings.HasPrefix(raw, "ahs_") {
+		return k, false, nil
+	}
+	hash := sha256hex(raw)
+	if k, ok := s.svcKeys.get(hash); ok {
+		return k, true, nil
+	}
+	err = s.db.QueryRow(ctx, `update app_keys set last_used_at = now()
+		where key_hash = $1 and kind = 'service' and revoked_at is null returning id, app_code, name`, hash).Scan(&k.ID, &k.App, &k.Name)
+	if isNoRows(err) {
+		return k, false, nil
+	}
+	if err != nil {
+		return k, false, err
+	}
+	s.svcKeys.put(hash, k, time.Now().Add(30*time.Second))
+	return k, true, nil
+}
+
+// ---- route tables: one ServeMux per app ----
+
+// routePerm is the handler registered for a route; its value is the route's perm.
+type routePerm string
+
+func (routePerm) ServeHTTP(http.ResponseWriter, *http.Request) {}
+
+type route struct{ Method, Path, Perm string } // Method "" = any
+
+func (rt route) pattern() string { return strings.TrimSpace(rt.Method + " " + rt.Path) }
+
+func tryHandle(m *http.ServeMux, rt route) (err error) {
+	defer func() {
+		if e := recover(); e != nil {
+			err = fmt.Errorf("%v", e)
+		}
+	}()
+	m.Handle(rt.pattern(), routePerm(rt.Perm))
+	return nil
+}
+
+// buildMux registers routes; an invalid or conflicting pattern is reported by index.
+func buildMux(routes []route) (*http.ServeMux, error) {
+	mux := http.NewServeMux()
+	for i, rt := range routes {
+		err := tryHandle(mux, rt)
+		if err == nil {
+			continue
+		}
+		if tryHandle(http.NewServeMux(), rt) == nil { // valid alone, so it conflicts with an earlier one
+			for j := range i {
+				m := http.NewServeMux()
+				tryHandle(m, routes[j])
+				if tryHandle(m, rt) != nil {
+					return nil, fmt.Errorf("routes[%d] %q conflicts with routes[%d] %q", i, rt.pattern(), j, routes[j].pattern())
+				}
+			}
+		}
+		return nil, fmt.Errorf("routes[%d] %q: %v", i, rt.pattern(), err)
+	}
+	return mux, nil
+}
+
+// routeTable returns the app's ServeMux, rebuilt from the DB at most every 5 s.
+func (s *Server) routeTable(ctx context.Context, app string) (*http.ServeMux, error) {
+	if m, ok := s.routes.get(app); ok {
+		return m, nil
+	}
+	routes, err := collect[route](ctx, s.db, "select method, path, perm from routes where app_code = $1 order by idx", app)
+	if err != nil {
+		return nil, err
+	}
+	m, err := buildMux(routes)
+	if err != nil {
+		return nil, err
+	}
+	s.routes.put(app, m, time.Now().Add(5*time.Second))
+	return m, nil
+}
+
+// matchRoute returns the perm of the route matching method+uri. Unclean paths
+// (where ServeMux would redirect) and unknown routes do not match.
+func matchRoute(m *http.ServeMux, method, uri string) (string, bool) {
+	u, err := url.ParseRequestURI(uri)
+	if err != nil {
+		return "", false
+	}
+	h, _ := m.Handler(&http.Request{Method: method, URL: u})
+	perm, ok := h.(routePerm)
+	return string(perm), ok
+}
+
+// ---- authz (§6.3) ----
+
+func firstNonEmpty(vs ...string) string {
+	for _, v := range vs {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (s *Server) handleAuthz(w http.ResponseWriter, r *http.Request) {
+	start, ctx := time.Now(), r.Context()
+	app := r.URL.Query().Get("app")
+	label, result := "", "error"
+	if appCodeRe.MatchString(app) {
+		label = app
+	}
+	defer func() {
+		s.m.inc("adminhub_authz_total", "app", label, "result", result)
+		s.m.observeAuthz(time.Since(start))
+	}()
+	respond := func(status int, res string, body map[string]any) {
+		result = res
+		writeJSON(w, status, body)
+	}
+	deny := func(status int, code string) { respond(status, code, map[string]any{"allow": false, "error": code}) }
+
+	key, ok, err := s.serviceKey(ctx, r.Header.Get("X-Adminhub-Service-Key"))
+	if err != nil {
+		s.log.Error("authz service key", "err", err)
+		respond(500, "error", map[string]any{"allow": false, "error": "internal"})
+		return
+	}
+	if !ok || key.App != app {
+		deny(500, "invalid_service_key")
+		return
+	}
+	method := firstNonEmpty(r.Header.Get("X-Original-Method"), r.Header.Get("X-Forwarded-Method"), r.Method)
+	uri := firstNonEmpty(r.Header.Get("X-Original-URI"), r.Header.Get("X-Forwarded-Uri"), r.URL.Query().Get("uri"))
+	if uri == "" {
+		respond(400, "error", map[string]any{"allow": false, "error": "bad_request"})
+		return
+	}
+	if method == http.MethodOptions {
+		respond(200, "allow", map[string]any{"allow": true})
+		return
+	}
+	mux, err := s.routeTable(ctx, app)
+	if err != nil {
+		s.log.Error("authz route table", "app", app, "err", err)
+		respond(500, "error", map[string]any{"allow": false, "error": "internal"})
+		return
+	}
+	perm, ok := matchRoute(mux, method, uri)
+	if !ok {
+		deny(403, "route_not_declared")
+		return
+	}
+	if perm == "public" {
+		respond(200, "allow", map[string]any{"allow": true})
+		return
+	}
+	p, err := s.authenticate(ctx, bearer(r))
+	if err == errUnauthenticated {
+		deny(401, "unauthenticated")
+		return
+	}
+	if err != nil {
+		s.log.Error("authz authenticate", "err", err)
+		respond(500, "error", map[string]any{"allow": false, "error": "internal"})
+		return
+	}
+	if !p.can(perm) {
+		deny(403, "forbidden")
+		return
+	}
+	short := p.shortPerms(app)
+	h := w.Header()
+	h.Set("X-Adminhub-Admin-Id", strconv.FormatInt(p.ID, 10))
+	h.Set("X-Adminhub-Admin-Name", url.QueryEscape(p.Name))
+	h.Set("X-Adminhub-Permissions", strings.Join(short, ","))
+	h.Set("X-Adminhub-Super", strconv.FormatBool(p.IsSuper))
+	respond(200, "allow", map[string]any{"allow": true, "admin": map[string]any{
+		"id": p.ID, "name": p.Name, "username": p.Username, "is_super": p.IsSuper, "permissions": short}})
+}
+
+func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
+	key, ok, err := s.serviceKey(r.Context(), r.Header.Get("X-Adminhub-Service-Key"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !ok {
+		writeErr(w, 500, "invalid_service_key", "invalid service key")
+		return
+	}
+	var req struct{ Token string }
+	if !decode(w, r, &req) {
+		return
+	}
+	p, err := s.authenticate(r.Context(), req.Token)
+	if err == errUnauthenticated {
+		writeJSON(w, 200, map[string]any{"active": false})
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"active": true, "admin_id": p.ID, "username": p.Username, "name": p.Name,
+		"is_super": p.IsSuper, "permissions": p.shortPerms(key.App)})
+}
+
+// ---- manifest push (§7) ----
+
+type declPerm struct {
+	Code, Name, Type string
+	Sort             int
+}
+
+type manifest struct {
+	Version     int
+	App         string
+	Permissions []declPerm
+	Routes      []struct{ Match, Perm string }
+}
+
+var routeMethods = map[string]string{"GET": "GET", "HEAD": "HEAD", "POST": "POST", "PUT": "PUT", "PATCH": "PATCH", "DELETE": "DELETE", "ANY": ""}
+
+// parse validates the declaration, turns permission codes into full codes and returns the routes.
+func (m *manifest) parse(app string) ([]route, error) {
+	bad := func(f string, a ...any) error { return errf(400, "bad_request", fmt.Sprintf(f, a...)) }
+	if m.Version != 1 {
+		return nil, bad("version must be 1")
+	}
+	if m.App != app {
+		return nil, bad("app %q does not match %q", m.App, app)
+	}
+	declared := map[string]bool{}
+	for i := range m.Permissions {
+		p := &m.Permissions[i]
+		full := fullCode(app, p.Code)
+		switch {
+		case !strings.HasPrefix(full, app+"/") || !validFullCode(full):
+			return nil, bad("permissions[%d]: invalid code %q", i, p.Code)
+		case declared[full]:
+			return nil, bad("permissions[%d]: duplicate code %q", i, p.Code)
+		case p.Type != "" && p.Type != "api" && p.Type != "menu":
+			return nil, bad("permissions[%d]: type must be api or menu", i)
+		}
+		declared[full] = true
+		p.Code, p.Name, p.Type = full, firstNonEmpty(p.Name, p.Code), firstNonEmpty(p.Type, "api")
+	}
+	routes := []route{}
+	for i, rt := range m.Routes {
+		method, path, _ := strings.Cut(strings.TrimSpace(rt.Match), " ")
+		method, okMethod := routeMethods[method]
+		path = strings.TrimSpace(path)
+		perm := rt.Perm
+		if perm != "public" {
+			perm = fullCode(app, perm)
+		}
+		switch {
+		case !okMethod || !strings.HasPrefix(path, "/"):
+			return nil, bad("routes[%d]: match %q must be \"<METHOD> /path\" with METHOD in GET HEAD POST PUT PATCH DELETE ANY", i, rt.Match)
+		case perm != "public" && !declared[perm]:
+			return nil, bad("routes[%d]: perm %q is not declared", i, rt.Perm)
+		}
+		routes = append(routes, route{method, path, perm})
+	}
+	if _, err := buildMux(routes); err != nil {
+		return nil, bad("%v", err)
+	}
+	return routes, nil
+}
+
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	app, ctx := r.PathValue("code"), r.Context()
+	key, ok, err := s.serviceKey(ctx, r.Header.Get("X-Adminhub-Service-Key"))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !ok || key.App != app {
+		writeErr(w, 500, "invalid_service_key", "invalid service key")
+		return
+	}
+	var m manifest
+	if !decode(w, r, &m) {
+		return
+	}
+	routes, err := m.parse(app)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	codes, unused := []string{}, []string{}
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		for _, p := range m.Permissions {
+			codes = append(codes, p.Code)
+			if _, err := tx.Exec(ctx, `insert into permissions(code, app_code, name, type, sort) values ($1,$2,$3,$4,$5)
+				on conflict (code) do update set name = excluded.name, type = excluded.type, sort = excluded.sort,
+					unused = false, updated_at = now()`, p.Code, app, p.Name, p.Type, p.Sort); err != nil {
+				return err
+			}
+		}
+		// Absent permissions are marked unused, never deleted (roles may still reference them).
+		if err := tx.QueryRow(ctx, `with u as (update permissions set unused = true,
+				updated_at = case when unused then updated_at else now() end
+			where app_code = $1 and code <> all($2::text[]) returning code) select array(select code from u order by 1)`,
+			app, codes).Scan(&unused); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "delete from routes where app_code = $1", app); err != nil {
+			return err
+		}
+		for i, rt := range routes {
+			if _, err := tx.Exec(ctx, "insert into routes(app_code, idx, method, path, perm) values ($1,$2,$3,$4,$5)",
+				app, i, rt.Method, rt.Path, rt.Perm); err != nil {
+				return err
+			}
+		}
+		return audit(ctx, tx, actor{"key", strconv.FormatInt(key.ID, 10), "key:" + key.Name, s.clientIP(r)},
+			"app.manifest_pushed", "app", app, nil, map[string]any{"permissions": codes, "routes": len(routes), "unused": unused})
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.routes.del(app)
+	writeJSON(w, 200, map[string]any{"permissions": len(codes), "routes": len(routes), "unused": unused})
+}
+
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	if err := s.db.Ping(ctx); err != nil {
+		http.Error(w, "not ready", 503)
+		return
+	}
+	w.Write([]byte("ok"))
+}

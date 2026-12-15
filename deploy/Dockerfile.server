@@ -1,0 +1,16 @@
+# Build from the repository root:
+#   docker build -f deploy/Dockerfile.server --build-arg VERSION=1.0.0 -t adminhub-server .
+FROM golang:1.24-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY server ./server
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /adminhub-server ./server
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /adminhub-server /adminhub-server
+USER nonroot:nonroot
+EXPOSE 8080 8081
+ENTRYPOINT ["/adminhub-server"]
+CMD ["serve"]

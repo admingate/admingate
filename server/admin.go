@@ -1,0 +1,447 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ---- admins ----
+
+type adminInfo struct {
+	ID          int64      `json:"id"`
+	Username    string     `json:"username"`
+	Name        string     `json:"name"`
+	Enabled     bool       `json:"enabled"`
+	IsSuper     bool       `json:"is_super"`
+	RoleIDs     []int64    `json:"role_ids"`
+	LockedUntil *time.Time `json:"locked_until"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+const adminCols = `id, username, name, enabled, is_super,
+	array(select role_id from admin_roles where admin_id = admins.id order by 1), locked_until, created_at, updated_at`
+
+var usernameRe = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
+
+func (s *Server) handleListAdmins(w http.ResponseWriter, r *http.Request, _ *principal) {
+	list[adminInfo](s, w, r, "select "+adminCols+" from admins order by id")
+}
+
+func setRoles(ctx context.Context, tx pgx.Tx, adminID int64, roleIDs []int64) error {
+	if _, err := tx.Exec(ctx, "delete from admin_roles where admin_id = $1", adminID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "insert into admin_roles(admin_id, role_id) select $1, unnest($2::bigint[]) on conflict do nothing", adminID, roleIDs)
+	return err
+}
+
+func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req struct {
+		Username, Name, Password string
+		RoleIDs                  []int64 `json:"role_ids"`
+		IsSuper                  bool    `json:"is_super"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	switch {
+	case !usernameRe.MatchString(req.Username):
+		badRequest(w, "username must match "+usernameRe.String())
+		return
+	case len(req.Password) < 10:
+		badRequest(w, "password must be at least 10 characters")
+		return
+	case req.IsSuper && !p.IsSuper:
+		writeErr(w, 403, "forbidden", "only a super admin can create a super admin")
+		return
+	}
+	ctx := r.Context()
+	var out adminInfo
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var id int64
+		if err := tx.QueryRow(ctx, "insert into admins(username, name, password_hash, is_super) values ($1,$2,$3,$4) returning id",
+			req.Username, req.Name, hashPassword(req.Password), req.IsSuper).Scan(&id); err != nil {
+			return err
+		}
+		if err := setRoles(ctx, tx, id, req.RoleIDs); err != nil {
+			return err
+		}
+		var err error
+		if out, err = one[adminInfo](ctx, tx, "select "+adminCols+" from admins where id = $1", id); err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.actor(r, s), "admin.created", "admin", strconv.FormatInt(id, 10), nil, out)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req struct {
+		Name     *string
+		Enabled  *bool
+		RoleIDs  *[]int64 `json:"role_ids"`
+		Password *string
+		IsSuper  *bool `json:"is_super"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Password != nil && len(*req.Password) < 10 {
+		badRequest(w, "password must be at least 10 characters")
+		return
+	}
+	var hash *string
+	if req.Password != nil {
+		h := hashPassword(*req.Password)
+		hash = &h
+	}
+	ctx := r.Context()
+	var after adminInfo
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		before, err := one[adminInfo](ctx, tx, "select "+adminCols+" from admins where id = $1 for update", id)
+		if err != nil {
+			return err
+		}
+		if (before.IsSuper || req.IsSuper != nil) && !p.IsSuper {
+			return errf(403, "forbidden", "only a super admin can modify a super admin or grant is_super")
+		}
+		if _, err := tx.Exec(ctx, `update admins set name = coalesce($2, name), enabled = coalesce($3, enabled),
+				is_super = coalesce($4, is_super), password_hash = coalesce($5, password_hash),
+				failed_logins = case when $5::text is null then failed_logins else 0 end,
+				locked_until = case when $5::text is null then locked_until end, updated_at = now()
+			where id = $1`, id, req.Name, req.Enabled, req.IsSuper, hash); err != nil {
+			return err
+		}
+		if req.RoleIDs != nil {
+			if err := setRoles(ctx, tx, id, *req.RoleIDs); err != nil {
+				return err
+			}
+		}
+		if req.Enabled != nil && !*req.Enabled {
+			err = revokeSessions(ctx, tx, id, "", "admin_disabled")
+		} else if hash != nil {
+			err = revokeSessions(ctx, tx, id, "", "password_reset")
+		}
+		if err != nil {
+			return err
+		}
+		if after, err = one[adminInfo](ctx, tx, "select "+adminCols+" from admins where id = $1", id); err != nil {
+			return err
+		}
+		auditAfter := map[string]any{"admin": after, "password_reset": hash != nil}
+		return audit(ctx, tx, p.actor(r, s), "admin.updated", "admin", strconv.FormatInt(id, 10), before, auditAfter)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, after)
+}
+
+// ---- sessions ----
+
+type sessionInfo struct {
+	ID           string    `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
+	LastActiveAt time.Time `json:"last_active_at"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	IP           string    `json:"ip"`
+	UserAgent    string    `json:"user_agent"`
+}
+
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request, _ *principal) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	list[sessionInfo](s, w, r, `select id, created_at, last_active_at, expires_at, ip, user_agent from sessions
+		where admin_id = $1 and revoked_at is null and expires_at > now() and last_active_at > now() - make_interval(secs => $2)
+		order by created_at desc`, id, s.cfg.SessionIdle.Seconds())
+}
+
+// handleRevokeSessions kicks one session ({sid}) or all sessions of an admin.
+func (s *Server) handleRevokeSessions(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	sid := r.PathValue("sid")
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var isSuper bool
+		if err := tx.QueryRow(ctx, "select is_super from admins where id = $1", id).Scan(&isSuper); err != nil {
+			return err
+		}
+		if isSuper && !p.IsSuper {
+			return errf(403, "forbidden", "only a super admin can revoke a super admin's sessions")
+		}
+		var ids []string
+		err := tx.QueryRow(ctx, `with r as (update sessions set revoked_at = now(), revoke_reason = 'kicked'
+			where admin_id = $1 and ($2 = '' or id = $2) and revoked_at is null returning id) select array(select id from r)`, id, sid).Scan(&ids)
+		if err != nil {
+			return err
+		}
+		if sid != "" && len(ids) == 0 {
+			return errf(404, "not_found", "session not found")
+		}
+		return audit(ctx, tx, p.actor(r, s), "session.revoked", "admin", strconv.FormatInt(id, 10), nil,
+			map[string]any{"sessions": ids, "reason": "kicked"})
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// ---- roles ----
+
+type role struct {
+	ID          int64     `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Permissions []string  `json:"permissions"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+const roleCols = `id, name, description, array(select perm from role_permissions where role_id = roles.id order by 1), created_at, updated_at`
+
+func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request, _ *principal) {
+	list[role](s, w, r, "select "+roleCols+" from roles order by name")
+}
+
+type roleReq struct {
+	Name        *string
+	Description *string
+	Permissions *[]string
+}
+
+// saveRole inserts (id == 0) or updates a role inside tx and returns before/after.
+func saveRole(ctx context.Context, tx pgx.Tx, id int64, req roleReq) (before *role, after role, err error) {
+	if req.Name != nil && strings.TrimSpace(*req.Name) == "" {
+		return nil, after, errf(400, "bad_request", "name is required")
+	}
+	if req.Permissions != nil {
+		var unknown []string
+		if err := tx.QueryRow(ctx, `select array(select c from unnest($1::text[]) c
+			where not exists (select 1 from permissions where code = c))`, *req.Permissions).Scan(&unknown); err != nil {
+			return nil, after, err
+		}
+		if len(unknown) > 0 {
+			return nil, after, errf(400, "bad_request", "unknown permissions: "+strings.Join(unknown, ", "))
+		}
+	}
+	if id == 0 {
+		err = tx.QueryRow(ctx, "insert into roles(name, description) values ($1, coalesce($2, '')) returning id", req.Name, req.Description).Scan(&id)
+	} else {
+		var b role
+		if b, err = one[role](ctx, tx, "select "+roleCols+" from roles where id = $1 for update", id); err != nil {
+			return nil, after, err
+		}
+		before = &b
+		_, err = tx.Exec(ctx, "update roles set name = coalesce($2, name), description = coalesce($3, description), updated_at = now() where id = $1",
+			id, req.Name, req.Description)
+	}
+	if err != nil {
+		return nil, after, err
+	}
+	if req.Permissions != nil {
+		if _, err := tx.Exec(ctx, "delete from role_permissions where role_id = $1", id); err != nil {
+			return nil, after, err
+		}
+		if _, err := tx.Exec(ctx, "insert into role_permissions(role_id, perm) select $1, unnest($2::text[]) on conflict do nothing", id, *req.Permissions); err != nil {
+			return nil, after, err
+		}
+	}
+	after, err = one[role](ctx, tx, "select "+roleCols+" from roles where id = $1", id)
+	return before, after, err
+}
+
+func (s *Server) handleCreateRole(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req roleReq
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Name == nil {
+		badRequest(w, "name is required")
+		return
+	}
+	if req.Permissions == nil {
+		req.Permissions = &[]string{}
+	}
+	s.writeRole(w, r, p, 0, req, 201, "role.created")
+}
+
+func (s *Server) handleUpdateRole(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := pathID(w, r, "id")
+	var req roleReq
+	if ok && decode(w, r, &req) {
+		s.writeRole(w, r, p, id, req, 200, "role.updated")
+	}
+}
+
+func (s *Server) writeRole(w http.ResponseWriter, r *http.Request, p *principal, id int64, req roleReq, status int, action string) {
+	ctx := r.Context()
+	var after role
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		before, a, err := saveRole(ctx, tx, id, req)
+		if err != nil {
+			return err
+		}
+		after = a
+		var b any
+		if before != nil {
+			b = before
+		}
+		return audit(ctx, tx, p.actor(r, s), action, "role", strconv.FormatInt(a.ID, 10), b, a)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, status, after)
+}
+
+func (s *Server) handleDeleteRole(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		before, err := one[role](ctx, tx, "delete from roles where id = $1 returning "+roleCols, id)
+		if err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.actor(r, s), "role.deleted", "role", strconv.FormatInt(id, 10), before, nil)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// ---- permissions ----
+
+type permission struct {
+	Code    string `json:"code"`
+	AppCode string `json:"app_code"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Sort    int    `json:"sort"`
+	Unused  bool   `json:"unused"`
+}
+
+const permCols = "code, app_code, name, type, sort, unused"
+
+func (s *Server) handleListPermissions(w http.ResponseWriter, r *http.Request, _ *principal) {
+	list[permission](s, w, r, "select "+permCols+" from permissions where $1 = '' or app_code = $1 order by app_code, sort, code",
+		r.URL.Query().Get("app"))
+}
+
+func (s *Server) handleDeletePermission(w http.ResponseWriter, r *http.Request, p *principal) {
+	code := r.URL.Query().Get("code")
+	ctx := r.Context()
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		before, err := one[permission](ctx, tx, "select "+permCols+" from permissions where code = $1 for update", code)
+		if err != nil {
+			return err
+		}
+		if !before.Unused {
+			return errf(409, "conflict", "only unused permissions can be deleted")
+		}
+		if _, err := tx.Exec(ctx, "delete from role_permissions where perm = $1", code); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "delete from permissions where code = $1", code); err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.actor(r, s), "permission.deleted", "permission", code, before, nil)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// ---- audit log ----
+
+type auditEntry struct {
+	ID         int64           `json:"id"`
+	At         time.Time       `json:"at"`
+	ActorType  string          `json:"actor_type"`
+	ActorID    string          `json:"actor_id"`
+	ActorName  string          `json:"actor_name"`
+	Action     string          `json:"action"`
+	TargetType string          `json:"target_type"`
+	TargetID   string          `json:"target_id"`
+	Before     json.RawMessage `json:"before"`
+	After      json.RawMessage `json:"after"`
+	IP         string          `json:"ip"`
+}
+
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, _ *principal) {
+	q := r.URL.Query()
+	limit := 50
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			badRequest(w, "invalid limit")
+			return
+		}
+		limit = min(n, 200)
+	}
+	where, args := []string{"true"}, []any{}
+	add := func(cond string, v any) {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf(cond, len(args)))
+	}
+	if v := q.Get("before_id"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			badRequest(w, "invalid before_id")
+			return
+		}
+		add("id < $%d", id)
+	}
+	for _, f := range []string{"action", "target_type", "target_id"} {
+		if v := q.Get(f); v != "" {
+			add(f+" = $%d", v)
+		}
+	}
+	if v := q.Get("actor"); v != "" {
+		add("(actor_id = $%[1]d or actor_name = $%[1]d)", v)
+	}
+	args = append(args, limit)
+	items, err := collect[auditEntry](r.Context(), s.db, fmt.Sprintf(`select id, at, actor_type, actor_id, actor_name, action,
+		target_type, target_id, before, after, ip from audit_log where %s order by id desc limit $%d`, strings.Join(where, " and "), len(args)), args...)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var next *int64
+	if len(items) == limit {
+		next = &items[len(items)-1].ID
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "next_before_id": next})
+}

@@ -1,0 +1,448 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+var (
+	appCodeRe   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
+	shortCodeRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$`)
+	versionRe   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
+	reserved    = map[string]bool{"adminhub": true, "api": true, "apps": true, "assets": true}
+)
+
+func validAppCode(code string) bool { return appCodeRe.MatchString(code) && !reserved[code] }
+
+// fullCode prefixes a short code with the app; codes containing "/" are already full.
+func fullCode(app, code string) string {
+	if strings.Contains(code, "/") {
+		return code
+	}
+	return app + "/" + code
+}
+
+// validFullCode: "<app>/<module>:<action>".
+func validFullCode(code string) bool {
+	app, short, ok := strings.Cut(code, "/")
+	return ok && appCodeRe.MatchString(app) && shortCodeRe.MatchString(short)
+}
+
+type App struct {
+	Code     string          `json:"code"`
+	Name     string          `json:"name"`
+	Entry    *string         `json:"entry"`
+	Styles   json.RawMessage `json:"styles"`
+	Version  *string         `json:"version"`
+	Protocol *int            `json:"protocol"`
+	APIBase  string          `json:"api_base"`
+	Pages    json.RawMessage `json:"pages"`
+	Sort     int             `json:"sort"`
+}
+
+type AppAdmin struct {
+	App
+	Enabled     bool       `json:"enabled"`
+	PublishedBy *string    `json:"published_by"`
+	PublishedAt *time.Time `json:"published_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+const appCols = "code, name, entry, styles, version, protocol, api_base, pages, sort, enabled, published_by, published_at, created_at, updated_at"
+
+func (s *Server) handleMyApps(w http.ResponseWriter, r *http.Request, p *principal) {
+	all, err := collect[AppAdmin](r.Context(), s.db, "select "+appCols+" from apps where enabled and version is not null order by sort, code")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	items := []App{}
+	for _, a := range all {
+		if p.IsSuper || len(p.shortPerms(a.Code)) > 0 {
+			items = append(items, a.App)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"items": items})
+}
+
+func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request, _ *principal) {
+	list[AppAdmin](s, w, r, "select "+appCols+" from apps order by sort, code")
+}
+
+func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req struct {
+		Code, Name string
+		Sort       int
+		APIBase    string `json:"api_base"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if !validAppCode(req.Code) {
+		badRequest(w, "code must match "+appCodeRe.String()+" and not be reserved")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		badRequest(w, "name is required")
+		return
+	}
+	ctx := r.Context()
+	var out AppAdmin
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		if out, err = one[AppAdmin](ctx, tx, "insert into apps(code, name, sort, api_base) values ($1,$2,$3,$4) returning "+appCols,
+			req.Code, req.Name, req.Sort, req.APIBase); err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.actor(r, s), "app.created", "app", req.Code, nil, out)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) handleUpdateApp(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req struct {
+		Name    *string
+		Sort    *int
+		Enabled *bool
+		APIBase *string `json:"api_base"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Name != nil && strings.TrimSpace(*req.Name) == "" {
+		badRequest(w, "name must not be empty")
+		return
+	}
+	code, ctx := r.PathValue("code"), r.Context()
+	var after AppAdmin
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		before, err := one[AppAdmin](ctx, tx, "select "+appCols+" from apps where code = $1 for update", code)
+		if err != nil {
+			return err
+		}
+		if after, err = one[AppAdmin](ctx, tx, `update apps set name = coalesce($2, name), sort = coalesce($3, sort),
+				enabled = coalesce($4, enabled), api_base = coalesce($5, api_base), updated_at = now()
+			where code = $1 returning `+appCols, code, req.Name, req.Sort, req.Enabled, req.APIBase); err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.actor(r, s), "app.updated", "app", code, before, after)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, after)
+}
+
+type appVersion struct {
+	Version     string          `json:"version"`
+	Name        string          `json:"name"`
+	Entry       string          `json:"entry"`
+	Styles      json.RawMessage `json:"styles"`
+	Protocol    int             `json:"protocol"`
+	APIBase     string          `json:"api_base"`
+	Pages       json.RawMessage `json:"pages"`
+	PublishedBy string          `json:"published_by"`
+	CreatedAt   time.Time       `json:"created_at"`
+	Current     bool            `json:"current"`
+}
+
+// handleVersions accepts a JWT with apps:read or the app's own publish key (CLI in CI).
+func (s *Server) handleVersions(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	if _, _, ok := s.publisher(w, r, code, "adminhub/apps:read"); !ok || !s.appExists(w, r, code) {
+		return
+	}
+	list[appVersion](s, w, r, `select version, name, entry, styles, protocol, api_base, pages, published_by, created_at,
+		version is not distinct from (select version from apps where code = $1)
+		from app_versions where app_code = $1 order by id desc`, code)
+}
+
+func (s *Server) appExists(w http.ResponseWriter, r *http.Request, code string) bool {
+	var ok bool
+	if err := s.db.QueryRow(r.Context(), "select exists(select 1 from apps where code = $1)", code).Scan(&ok); err != nil {
+		s.fail(w, r, err)
+		return false
+	}
+	if !ok {
+		writeErr(w, 404, "not_found", "app not found")
+	}
+	return ok
+}
+
+// ---- publishing: register / rollback ----
+
+// publisher authenticates a call that accepts a publish key: an ahp_ key of the app, or a JWT with perm.
+func (s *Server) publisher(w http.ResponseWriter, r *http.Request, code, perm string) (a actor, isKey, ok bool) {
+	tok := bearer(r)
+	if strings.HasPrefix(tok, "ahp_") {
+		var id int64
+		var app, name string
+		err := s.db.QueryRow(r.Context(), `update app_keys set last_used_at = now()
+			where key_hash = $1 and kind = 'publish' and revoked_at is null returning id, app_code, name`, sha256hex(tok)).Scan(&id, &app, &name)
+		switch {
+		case isNoRows(err):
+			writeErr(w, 401, "unauthenticated", "invalid publish key")
+		case err != nil:
+			s.fail(w, r, err)
+		case app != code:
+			writeErr(w, 403, "forbidden", "publish key belongs to another app")
+		default:
+			return actor{"key", strconv.FormatInt(id, 10), "key:" + name, s.clientIP(r)}, true, true
+		}
+		return a, false, false
+	}
+	p, err := s.authenticate(r.Context(), tok)
+	switch {
+	case err == errUnauthenticated:
+		writeErr(w, 401, "unauthenticated", "missing or invalid access token")
+	case err != nil:
+		s.fail(w, r, err)
+	case !p.can(perm):
+		writeErr(w, 403, "forbidden", "missing permission "+perm)
+	default:
+		return p.actor(r, s), false, true
+	}
+	return a, false, false
+}
+
+type page struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+	Perm  string `json:"perm,omitempty"`
+	Menu  bool   `json:"menu,omitempty"`
+	Icon  string `json:"icon,omitempty"`
+}
+
+type registerReq struct {
+	Code, Name, Version, Entry string
+	Styles                     []string
+	Protocol                   int
+	APIBase                    string `json:"api_base"`
+	Pages                      []page
+}
+
+// validate checks a RegisterRequest; it returns an error code and message, or "".
+func (q *registerReq) validate() (code, msg string) {
+	prefix := "/apps/" + q.Code + "/" + q.Version + "/"
+	asset := func(p string) bool { return strings.HasPrefix(p, prefix) && len(p) > len(prefix) && path.Clean(p) == p }
+	switch {
+	case !validAppCode(q.Code):
+		return "bad_request", "invalid app code"
+	case strings.TrimSpace(q.Name) == "":
+		return "bad_request", "name is required"
+	case !versionRe.MatchString(q.Version):
+		return "bad_request", "version must match " + versionRe.String()
+	case q.Protocol != 1:
+		return "unsupported_protocol", "protocol must be 1"
+	case !asset(q.Entry):
+		return "bad_request", "entry must be a clean path under " + prefix
+	}
+	for _, st := range q.Styles {
+		if !asset(st) {
+			return "bad_request", "styles must be clean paths under " + prefix
+		}
+	}
+	for _, pg := range q.Pages {
+		if pg.Path == "" || pg.Title == "" {
+			return "bad_request", "every page needs path and title"
+		}
+		if pg.Perm != "" && !shortCodeRe.MatchString(pg.Perm) && !validFullCode(pg.Perm) {
+			return "bad_request", "invalid page perm " + pg.Perm
+		}
+	}
+	return "", ""
+}
+
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	var req registerReq
+	if !decode(w, r, &req) {
+		return
+	}
+	if code, msg := req.validate(); code != "" {
+		writeErr(w, 400, code, msg)
+		return
+	}
+	who, isKey, ok := s.publisher(w, r, req.Code, "adminhub/apps:publish")
+	if !ok {
+		return
+	}
+	req.Styles = append([]string{}, req.Styles...) // never null in the DB
+	req.Pages = append([]page{}, req.Pages...)
+	styles, _ := json.Marshal(req.Styles)
+	pages, _ := json.Marshal(req.Pages)
+	ctx := r.Context()
+	var out AppAdmin
+	pruned := []string{}
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		before, err := one[AppAdmin](ctx, tx, "select "+appCols+" from apps where code = $1 for update", req.Code)
+		if isNoRows(err) && !isKey {
+			if _, err = tx.Exec(ctx, "insert into apps(code, name) values ($1, $2)", req.Code, req.Name); err == nil {
+				err = audit(ctx, tx, who, "app.created", "app", req.Code, nil, map[string]string{"code": req.Code, "name": req.Name})
+			}
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `insert into app_versions(app_code, version, name, entry, styles, protocol, api_base, pages, published_by)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, req.Code, req.Version, req.Name, req.Entry, string(styles), req.Protocol, req.APIBase, string(pages), who.Name)
+		if pgCode(err) == "23505" {
+			return errf(409, "conflict", "version "+req.Version+" already exists")
+		}
+		if err != nil {
+			return err
+		}
+		if out, err = one[AppAdmin](ctx, tx, `update apps set name = $2, entry = $3, styles = $4, version = $5, protocol = $6,
+				api_base = $7, pages = $8, published_by = $9, published_at = now(), updated_at = now()
+			where code = $1 returning `+appCols, req.Code, req.Name, req.Entry, string(styles), req.Version, req.Protocol,
+			req.APIBase, string(pages), who.Name); err != nil {
+			return err
+		}
+		// Retention: keep the newest VERSION_KEEP versions plus the current one.
+		if err := tx.QueryRow(ctx, `with d as (delete from app_versions where app_code = $1 and version <> $2 and id not in
+				(select id from app_versions where app_code = $1 order by id desc limit $3) returning version)
+			select array(select version from d)`, req.Code, req.Version, s.cfg.VersionKeep).Scan(&pruned); err != nil {
+			return err
+		}
+		return audit(ctx, tx, who, "app.published", "app", req.Code, map[string]any{"version": before.Version},
+			map[string]any{"version": req.Version, "entry": req.Entry, "pruned": pruned})
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.m.inc("adminhub_publish_total", "app", req.Code, "action", "publish")
+	writeJSON(w, 200, map[string]any{"app": out, "pruned": pruned})
+}
+
+func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Code, Version string }
+	if !decode(w, r, &req) {
+		return
+	}
+	who, _, ok := s.publisher(w, r, req.Code, "adminhub/apps:publish")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	var out AppAdmin
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		before, err := one[AppAdmin](ctx, tx, "select "+appCols+" from apps where code = $1 for update", req.Code)
+		if err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, "select exists(select 1 from app_versions where app_code = $1 and version = $2)", req.Code, req.Version).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return errf(404, "not_found", "version not found")
+		}
+		if out, err = one[AppAdmin](ctx, tx, `update apps set (name, entry, styles, protocol, api_base, pages, version, published_by, published_at) =
+				(select name, entry, styles, protocol, api_base, pages, version, published_by, created_at
+				 from app_versions where app_code = $1 and version = $2), updated_at = now()
+			where code = $1 returning `+appCols, req.Code, req.Version); err != nil {
+			return err
+		}
+		return audit(ctx, tx, who, "app.rolled_back", "app", req.Code, map[string]any{"version": before.Version},
+			map[string]any{"version": req.Version})
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.m.inc("adminhub_publish_total", "app", req.Code, "action", "rollback")
+	writeJSON(w, 200, out)
+}
+
+// ---- app keys ----
+
+type appKey struct {
+	ID         int64      `json:"id"`
+	AppCode    string     `json:"app_code"`
+	Kind       string     `json:"kind"`
+	Name       string     `json:"name"`
+	KeyPrefix  string     `json:"key_prefix"`
+	CreatedBy  string     `json:"created_by"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+}
+
+const keyCols = "id, app_code, kind, name, key_prefix, created_by, created_at, last_used_at, revoked_at"
+
+func (s *Server) handleListKeys(w http.ResponseWriter, r *http.Request, _ *principal) {
+	if code := r.PathValue("code"); s.appExists(w, r, code) {
+		list[appKey](s, w, r, "select "+keyCols+" from app_keys where app_code = $1 order by id", code)
+	}
+}
+
+func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request, p *principal) {
+	var req struct{ Kind, Name string }
+	if !decode(w, r, &req) {
+		return
+	}
+	prefix := map[string]string{"service": "ahs_", "publish": "ahp_"}[req.Kind]
+	if prefix == "" || strings.TrimSpace(req.Name) == "" {
+		badRequest(w, `kind must be "service" or "publish" and name is required`)
+		return
+	}
+	code, ctx := r.PathValue("code"), r.Context()
+	if !s.appExists(w, r, code) {
+		return
+	}
+	secret := prefix + randToken(32)
+	var out struct {
+		appKey
+		Secret string `json:"secret"`
+	}
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) (err error) {
+		if out.appKey, err = one[appKey](ctx, tx, `insert into app_keys(app_code, kind, name, key_hash, key_prefix, created_by)
+			values ($1,$2,$3,$4,$5,$6) returning `+keyCols, code, req.Kind, req.Name, sha256hex(secret), secret[:12], p.Username); err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.actor(r, s), "key.created", "key", strconv.FormatInt(out.ID, 10), nil, out.appKey)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out.Secret = secret
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) handleRevokeKey(w http.ResponseWriter, r *http.Request, p *principal) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	var hash string
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var k appKey
+		err := tx.QueryRow(ctx, `update app_keys set revoked_at = now() where id = $1 and app_code = $2 and revoked_at is null
+			returning key_hash, `+keyCols, id, r.PathValue("code")).Scan(&hash, &k.ID, &k.AppCode, &k.Kind, &k.Name, &k.KeyPrefix,
+			&k.CreatedBy, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+		if err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.actor(r, s), "key.revoked", "key", strconv.FormatInt(id, 10), nil, k)
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.svcKeys.del(hash) // immediate on this instance; others within the 30 s cache
+	w.WriteHeader(204)
+}
