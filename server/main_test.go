@@ -177,11 +177,16 @@ func TestConfig(t *testing.T) {
 		{"ADMINHUB_DB_SCHEMA": `x"; drop`},
 		{"ADMINHUB_ACCESS_TTL": "soon"},
 		{"ADMINHUB_VERSION_KEEP": "0"},
+		{"ADMINHUB_ENV": "prod"}, // only production, staging, development, test
+		{"ADMINHUB_ENV": "Production"},
 	}
 	for _, b := range bad {
 		if _, err := load(b); err == nil {
 			t.Errorf("expected error for %v", b)
 		}
+	}
+	if c, err := load(map[string]string{"ADMINHUB_ENV": "staging"}); err != nil || c.Production {
+		t.Fatalf("staging env: %v", err)
 	}
 	if c, err := load(map[string]string{"ADMINHUB_ENV": "development", "ADMINHUB_DEV_LOGIN_ORIGINS": "http://localhost:5173"}); err != nil || !c.DevOrigins["http://localhost:5173"] {
 		t.Fatalf("dev env: %v", err)
@@ -279,9 +284,14 @@ func TestLogin(t *testing.T) {
 	e.exec("update admins set locked_until = now() - interval '1 second' where username = 'alice'")
 	expect(t, login("alice", "password-alice"), 200, "")
 
-	// Disabled admin cannot log in.
+	// Disabled admin cannot log in, and gets exactly the wrong-password answer.
 	e.exec("update admins set enabled = false where username = 'alice'")
-	expect(t, login("alice", "password-alice"), 401, "unauthenticated")
+	e.s.limiter = &limiter{m: map[string]*window{}}
+	disabled, wrong := login("alice", "password-alice"), login("alice", "nope-nope-nope")
+	expect(t, disabled, 401, "unauthenticated")
+	if disabled.body["message"] != "invalid username or password" || disabled.body["message"] != wrong.body["message"] {
+		t.Fatal("disabled account must look like a wrong password:", disabled.raw)
+	}
 
 	if m := e.call(e.int, "GET", "/metrics", nil).raw; !strings.Contains(m, `adminhub_login_total{result="rate_limited"}`) ||
 		!strings.Contains(m, `adminhub_login_total{result="locked"}`) || !strings.Contains(m, `adminhub_login_total{result="ok"}`) {
@@ -407,5 +417,122 @@ func TestOpsEndpoints(t *testing.T) {
 	// Migrations are idempotent and safe to re-run (advisory lock path).
 	if err := migrate(context.Background(), e.s.db, e.s.cfg.Schema); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoginHardening(t *testing.T) {
+	e := newEnv(t)
+	e.admin("alice", false)
+	login := func(user, pw string) resp {
+		return e.pubCall("POST", "/v1/auth/login", map[string]string{"username": user, "password": pw})
+	}
+	userKeys := func() (n int) {
+		for k := range e.s.limiter.m {
+			if strings.HasPrefix(k, "user:") {
+				n++
+			}
+		}
+		return n
+	}
+	// Usernames are case-insensitive.
+	expect(t, login("ALICE", "password-alice"), 200, "")
+	// Malformed usernames: 401 without touching the username map (IP only).
+	e.s.limiter = &limiter{m: map[string]*window{}}
+	r := login("bad name\x00", "whatever-pw")
+	expect(t, r, 401, "unauthenticated")
+	if r.body["message"] != "invalid username or password" || userKeys() != 0 || e.s.limiter.m["ip:127.0.0.1"].n != 1 {
+		t.Fatal("malformed username handling:", r.raw, e.s.limiter.m)
+	}
+	// Over the IP limit: 429 and the username map stays untouched.
+	for range 9 {
+		login("x"+randToken(6), "whatever-pw")
+	}
+	before := userKeys()
+	expect(t, login("fresh-user", "whatever-pw"), 429, "rate_limited")
+	if userKeys() != before {
+		t.Fatal("username map touched while IP was over its limit")
+	}
+
+	// A locked account still goes through argon2 before answering 423: with every
+	// argon2 slot busy the login has to wait (3 s) and gives up with 429.
+	e.s.limiter = &limiter{m: map[string]*window{}}
+	e.exec("update admins set locked_until = now() + interval '1 hour' where username = 'alice'")
+	expect(t, login("alice", "password-alice"), 423, "account_locked")
+	for range cap(e.s.argonSlots) {
+		e.s.argonSlots <- struct{}{}
+	}
+	start := time.Now()
+	expect(t, login("alice", "password-alice"), 429, "rate_limited")
+	if time.Since(start) < 3*time.Second {
+		t.Fatal("did not wait for an argon2 slot")
+	}
+	for range cap(e.s.argonSlots) {
+		<-e.s.argonSlots
+	}
+}
+
+func TestPasswordEndpointLimits(t *testing.T) {
+	e := newEnv(t)
+	e.admin("alice", false)
+	tok, _ := e.login("alice")
+	pw := func(old string) resp {
+		return e.pubCall("POST", "/v1/auth/password", map[string]string{"old_password": old, "new_password": "new-password-1"}, bearerHdr(tok)...)
+	}
+	// Wrong old passwords count toward the login lockout.
+	e.exec("update admins set failed_logins = 8 where username = 'alice'")
+	expect(t, pw("wrong-password"), 400, "bad_request")
+	expect(t, pw("wrong-password"), 423, "account_locked")
+	expect(t, pw("password-alice"), 423, "account_locked")
+	expect(t, e.pubCall("POST", "/v1/auth/login", map[string]string{"username": "alice", "password": "password-alice"}), 423, "account_locked")
+	// 5 attempts / minute / admin.
+	e.exec("update admins set locked_until = null, failed_logins = 0 where username = 'alice'")
+	expect(t, pw("wrong-password"), 400, "bad_request")
+	expect(t, pw("wrong-password"), 400, "bad_request")
+	expect(t, pw("password-alice"), 429, "rate_limited") // 6th call this minute
+}
+
+func TestClientIP(t *testing.T) {
+	s := &Server{cfg: &Config{}}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.0.0.9:1234"
+	r.Header.Add("X-Forwarded-For", "6.6.6.6, 1.2.3.4")
+	if ip := s.clientIP(r); ip != "10.0.0.9" {
+		t.Fatal("untrusted proxy must use RemoteAddr, got", ip)
+	}
+	s.cfg.TrustProxy = true
+	if ip := s.clientIP(r); ip != "1.2.3.4" {
+		t.Fatal("trusted proxy must use the right-most hop, got", ip)
+	}
+	r.Header.Add("X-Forwarded-For", "5.5.5.5") // second header line: still the last hop
+	if ip := s.clientIP(r); ip != "5.5.5.5" {
+		t.Fatal("got", ip)
+	}
+	r.Header.Del("X-Forwarded-For")
+	if ip := s.clientIP(r); ip != "10.0.0.9" {
+		t.Fatal("no XFF must use RemoteAddr, got", ip)
+	}
+}
+
+func TestUsernameMigration(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	redo := func() error {
+		e.exec("delete from schema_migrations where version = 'migrations/002_username_lower.sql'")
+		return migrate(ctx, e.s.db, e.s.cfg.Schema)
+	}
+	e.exec("drop index admins_username_lower")
+	e.exec("insert into admins(username, password_hash) values ('Bob', 'x')")
+	if err := redo(); err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	e.s.db.QueryRow(ctx, "select username from admins").Scan(&name)
+	if name != "bob" {
+		t.Fatal("username not lowered:", name)
+	}
+	e.exec("drop index admins_username_lower")
+	e.exec("insert into admins(username, password_hash) values ('BOB', 'x')")
+	if err := redo(); err == nil || !strings.Contains(err.Error(), "differ only by letter case") {
+		t.Fatal("conflict must stop the migration:", err)
 	}
 }

@@ -104,6 +104,15 @@ func TestAuthz(t *testing.T) {
 		t.Fatalf("super headers: %v", r.header)
 	}
 
+	// Both header families at once (a client injecting X-Original-* through Traefik/Caddy) → 400.
+	for _, inj := range [][]string{{"X-Original-Method", "OPTIONS"}, {"X-Original-URI", "/admin/health"}, {"X-Original-URI", ""}} {
+		hdr := append([]string{"X-Adminhub-Service-Key", svc, "X-Forwarded-Method", "POST", "X-Forwarded-Uri", "/admin/refunds/1/approve"}, inj...)
+		r := e.call(e.int, "GET", "/internal/v1/authz?app=orders", nil, append(hdr, bearerHdr(alice)...)...)
+		if r.code != 400 || r.body["allow"] != false || r.body["error"] != "bad_request" {
+			t.Fatalf("injected %v: %d %s", inj, r.code, r.raw)
+		}
+	}
+
 	// Traefik/Caddy headers and the uri query fallback.
 	h := []string{"X-Adminhub-Service-Key", svc, "X-Forwarded-Method", "GET", "X-Forwarded-Uri", "/admin/orders"}
 	expect(t, e.call(e.int, "POST", "/internal/v1/authz?app=orders", nil, append(h, bearerHdr(alice)...)...), 200, "")
@@ -117,6 +126,13 @@ func TestAuthz(t *testing.T) {
 	e.exec("update app_keys set revoked_at = now() where app_code = 'orders'")
 	e.s.svcKeys.clear()
 	expect(t, authz("GET", "/admin/orders", alice), 500, "invalid_service_key")
+	// Unknown keys are negatively cached: a key that appears in the DB later stays rejected ≤ 30 s.
+	late := "ahs_" + randToken(32)
+	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", late), 500, "invalid_service_key")
+	e.exec("insert into app_keys(app_code, kind, name, key_hash, key_prefix, created_by) values ('orders','service','late',$1,'x','t')", sha256hex(late))
+	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", late), 500, "invalid_service_key")
+	e.s.svcKeys.clear()
+	expect(t, authz("GET", "/admin/orders", alice, "X-Adminhub-Service-Key", late), 200, "")
 
 	m := e.call(e.int, "GET", "/metrics", nil).raw
 	for _, want := range []string{`adminhub_authz_total{app="orders",result="allow"}`, `result="forbidden"`, `result="route_not_declared"`,
@@ -132,7 +148,12 @@ func TestRouteMatchUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for uri, want := range map[string]bool{"/a/1": true, "/a/1/": false, "/a/%2e%2e/x": false, "/b/deep/x": true, "/b": false, "//b/x": false, "a/1": false} {
+	for uri, want := range map[string]bool{
+		"/a/1": true, "/a/1?x=%2f": true, "/b/deep/x": true, "/b/deep/": true, "/b/": true, "/a/caf%C3%A9": true,
+		"/a/1/": false, "/b": false, "a/1": false,
+		"/a/%2e%2e/x": false, "/a/%2E": false, "/a/x%2fy": false, "/a/x%2Fy": false, "/a/x%5cy": false, "/a/x%5Cy": false,
+		"/a/x;y": false, "/b/x;jsessionid=1": false, `/a/x\y`: false, "/b/./x": false, "/b/x/../y": false, "//b/x": false, "/b//x": false,
+	} {
 		if _, ok := matchRoute(m, "GET", uri); ok != want {
 			t.Errorf("%s: got %v want %v", uri, ok, want)
 		}

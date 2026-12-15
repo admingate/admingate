@@ -16,6 +16,7 @@ var (
 	appCodeRe   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
 	shortCodeRe = regexp.MustCompile(`^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$`)
 	versionRe   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
+	assetRe     = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	reserved    = map[string]bool{"adminhub": true, "api": true, "apps": true, "assets": true}
 )
 
@@ -236,7 +237,10 @@ type registerReq struct {
 // validate checks a RegisterRequest; it returns an error code and message, or "".
 func (q *registerReq) validate() (code, msg string) {
 	prefix := "/apps/" + q.Code + "/" + q.Version + "/"
-	asset := func(p string) bool { return strings.HasPrefix(p, prefix) && len(p) > len(prefix) && path.Clean(p) == p }
+	asset := func(p string) bool {
+		rest, ok := strings.CutPrefix(p, prefix)
+		return ok && assetRe.MatchString(rest) && path.Clean(p) == p // Clean rejects '..', '.', '//'
+	}
 	switch {
 	case !validAppCode(q.Code):
 		return "bad_request", "invalid app code"

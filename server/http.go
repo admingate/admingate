@@ -20,21 +20,22 @@ import (
 )
 
 type Server struct {
-	cfg       *Config
-	db        *pgxpool.Pool
-	log       *slog.Logger
-	m         *metrics
-	tokens    *cache[*principal]     // sha256(access token) -> principal, 30 s
-	svcKeys   *cache[keyInfo]        // sha256(service key) -> key, 30 s
-	routes    *cache[*http.ServeMux] // app code -> route table, 5 s
-	limiter   *limiter
-	dummyHash string // burned for unknown usernames
+	cfg        *Config
+	db         *pgxpool.Pool
+	log        *slog.Logger
+	m          *metrics
+	tokens     *cache[*principal]     // sha256(access token) -> principal, 30 s
+	svcKeys    *cache[keyInfo]        // sha256(service key) -> key, 30 s
+	routes     *cache[*http.ServeMux] // app code -> route table, 5 s
+	limiter    *limiter
+	argonSlots chan struct{} // caps concurrent argon2 hashes (64 MiB each)
+	dummyHash  string        // burned for unknown usernames
 }
 
 func newServer(cfg *Config, db *pgxpool.Pool, log *slog.Logger) *Server {
 	return &Server{cfg: cfg, db: db, log: log, m: newMetrics(),
 		tokens: newCache[*principal](), svcKeys: newCache[keyInfo](), routes: newCache[*http.ServeMux](),
-		limiter: &limiter{m: map[string]*window{}}, dummyHash: hashPassword(randToken(16))}
+		limiter: &limiter{m: map[string]*window{}}, argonSlots: make(chan struct{}, 4), dummyHash: hashPassword(randToken(16))}
 }
 
 func (s *Server) publicHandler() http.Handler {
@@ -204,10 +205,12 @@ func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
 }
 
 func (s *Server) clientIP(r *http.Request) string {
-	if s.cfg.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			return strings.TrimSpace(first)
+	// Behind a trusted proxy, the right-most hop is the one that proxy appended;
+	// everything to its left is client-controlled.
+	if xff := r.Header.Values("X-Forwarded-For"); s.cfg.TrustProxy && len(xff) > 0 {
+		hops := strings.Split(xff[len(xff)-1], ",")
+		if last := strings.TrimSpace(hops[len(hops)-1]); last != "" {
+			return last
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

@@ -29,7 +29,7 @@ func TestAdminPermissionChecks(t *testing.T) {
 func TestAdminsAndSessions(t *testing.T) {
 	e := newEnv(t)
 	e.admin("root", true)
-	e.admin("mgr", false, "adminhub/admins:read", "adminhub/admins:write", "adminhub/sessions:write")
+	e.admin("mgr", false, "adminhub/admins:read", "adminhub/admins:write", "adminhub/sessions:write", "adminhub/apps:read")
 	root, _ := e.login("root")
 	mgr, _ := e.login("mgr")
 	var rootID int64
@@ -53,7 +53,10 @@ func TestAdminsAndSessions(t *testing.T) {
 		t.Fatal(r.raw)
 	}
 	carolID := int64(r.body["id"].(float64))
-	expect(t, create(mgr, map[string]any{"username": "carol", "name": "x", "password": "long-enough-pw"}), 409, "conflict")
+	expect(t, create(mgr, map[string]any{"username": "Carol", "name": "x", "password": "long-enough-pw"}), 409, "conflict") // case-insensitive
+	if r := create(mgr, map[string]any{"username": "Dave.X", "name": "D", "password": "long-enough-pw"}); r.code != 201 || r.body["username"] != "dave.x" {
+		t.Fatal("usernames are stored lower-case:", r.raw)
+	}
 	expect(t, create(root, map[string]any{"username": "super2", "name": "S", "password": "long-enough-pw", "is_super": true}), 201, "")
 
 	patch := func(tok string, id int64, body map[string]any) resp {
@@ -98,7 +101,7 @@ func TestAdminsAndSessions(t *testing.T) {
 	expect(t, e.pubCall("GET", "/v1/auth/profile", nil, bearerHdr(carolTok)...), 401, "unauthenticated")
 
 	r = e.pubCall("GET", "/v1/admin/admins", nil, bearerHdr(mgr)...)
-	if len(r.body["items"].([]any)) != 4 || strings.Contains(r.raw, "argon2") {
+	if len(r.body["items"].([]any)) != 5 || strings.Contains(r.raw, "argon2") {
 		t.Fatal(r.raw)
 	}
 }
@@ -221,6 +224,11 @@ func TestRegisterAndRollback(t *testing.T) {
 	expect(t, reg(pub, "orders", "1", set("entry", "/apps/other/1/index.js")), 400, "bad_request")
 	expect(t, reg(pub, "orders", "1", set("entry", "/apps/orders/1/../2/index.js")), 400, "bad_request")
 	expect(t, reg(pub, "orders", "1", set("styles", []string{"https://cdn.test/x.css"})), 400, "bad_request")
+	for _, bad := range []string{"/apps/orders/1/", "/apps/orders/1/a b.js", "/apps/orders/1/x.js?v=1", "/apps/orders/1/x.js#h",
+		"/apps/orders/1/a//b.js", "/apps/orders/1/./a.js", "/apps/orders/1/%2e%2e/a.js", "/apps/orders/1/<x>.js", "/apps/orders/1/a\\b.js"} {
+		expect(t, reg(pub, "orders", "1", set("entry", bad)), 400, "bad_request")
+		expect(t, reg(pub, "orders", "1", set("styles", []string{bad})), 400, "bad_request")
+	}
 	expect(t, reg(pub, "orders", "bad version!"), 400, "bad_request")
 	expect(t, reg(pub, "assets", "1"), 400, "bad_request")
 	expect(t, reg(pub, "orders", "1", set("pages", []map[string]any{{"path": "x"}})), 400, "bad_request")
@@ -297,4 +305,61 @@ func TestRegisterAndRollback(t *testing.T) {
 	if !strings.Contains(m, `adminhub_publish_total{app="orders",action="publish"} 5`) || !strings.Contains(m, `action="rollback"} 1`) {
 		t.Fatal(m)
 	}
+}
+
+// TestDelegation covers the §2 rules for non-super admins.
+func TestDelegation(t *testing.T) {
+	e := newEnv(t)
+	e.admin("root", true)
+	mgrPerms := []string{"adminhub/admins:read", "adminhub/admins:write", "adminhub/sessions:write",
+		"adminhub/roles:read", "adminhub/roles:write", "adminhub/apps:read"}
+	mgrID := e.admin("mgr", false, mgrPerms...)
+	weakID := e.admin("weak", false, "adminhub/apps:read")                            // ⊆ mgr
+	strongID := e.admin("strong", false, "adminhub/apps:read", "adminhub/keys:write") // ⊄ mgr
+	root, _ := e.login("root")
+	mgr, _ := e.login("mgr")
+	call := func(tok, method, path string, body any) resp { return e.pubCall(method, path, body, bearerHdr(tok)...) }
+	role := func(tok, name string, perms ...string) resp {
+		return call(tok, "POST", "/v1/admin/roles", map[string]any{"name": name, "permissions": perms})
+	}
+	id := func(r resp) int64 { return int64(r.body["id"].(float64)) }
+
+	// Roles: create/update only with permissions the actor holds.
+	expect(t, role(mgr, "too-strong", "adminhub/keys:write"), 403, "forbidden")
+	small := id(role(mgr, "small", "adminhub/apps:read"))
+	expect(t, call(mgr, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", small), map[string]any{"permissions": []string{"adminhub/apps:publish"}}), 403, "forbidden")
+	big := id(role(root, "big", "adminhub/keys:write"))
+	expect(t, call(mgr, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", big), map[string]any{"permissions": []string{}}), 403, "forbidden") // existing set ⊄ actor
+	expect(t, call(mgr, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", small), map[string]any{"description": "ok"}), 200, "")
+
+	// Assigning roles: only roles whose permissions ⊆ actor's.
+	newAdmin := func(roles ...int64) resp {
+		return call(mgr, "POST", "/v1/admin/admins", map[string]any{"username": "n" + randToken(4), "password": "long-enough-pw", "role_ids": roles})
+	}
+	expect(t, newAdmin(big), 403, "forbidden")
+	expect(t, newAdmin(small), 201, "")
+	patch := func(target int64, body map[string]any) resp {
+		return call(mgr, "PATCH", fmt.Sprintf("/v1/admin/admins/%d", target), body)
+	}
+	expect(t, patch(weakID, map[string]any{"role_ids": []int64{big}}), 403, "forbidden")
+	expect(t, patch(weakID, map[string]any{"role_ids": []int64{small}}), 200, "")
+
+	// Acting on admins: only those whose effective permissions ⊆ actor's.
+	for _, body := range []map[string]any{{"name": "x"}, {"password": "another-password"}, {"enabled": false}} {
+		expect(t, patch(strongID, body), 403, "forbidden")
+	}
+	expect(t, call(mgr, "DELETE", fmt.Sprintf("/v1/admin/admins/%d/sessions", strongID), nil), 403, "forbidden")
+	expect(t, call(mgr, "DELETE", fmt.Sprintf("/v1/admin/admins/%d/sessions", weakID), nil), 204, "")
+	expect(t, patch(weakID, map[string]any{"password": "another-password"}), 200, "")
+	expect(t, patch(weakID, map[string]any{"enabled": false}), 200, "")
+
+	// Never on yourself: role_ids, enabled, is_super, password (use /v1/auth/password).
+	for _, body := range []map[string]any{{"role_ids": []int64{}}, {"enabled": true}, {"is_super": false}, {"password": "another-password"}} {
+		expect(t, patch(mgrID, body), 403, "forbidden")
+	}
+	expect(t, patch(mgrID, map[string]any{"name": "Manager"}), 200, "")
+
+	// Super admins are unrestricted.
+	expect(t, call(root, "PATCH", fmt.Sprintf("/v1/admin/admins/%d", strongID), map[string]any{"role_ids": []int64{big}, "enabled": false}), 200, "")
+	expect(t, call(root, "PATCH", fmt.Sprintf("/v1/admin/roles/%d", big), map[string]any{"permissions": []string{"adminhub/apps:publish"}}), 200, "")
 }

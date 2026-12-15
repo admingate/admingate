@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -55,10 +56,24 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.clientIP(r)
-	ipOK, userOK := s.limiter.allow("ip:"+ip, 10), s.limiter.allow("user:"+req.Username, 5)
-	if !ipOK || !userOK {
+	rateLimited := func() {
 		s.m.inc("adminhub_login_total", "result", "rate_limited")
 		writeErr(w, 429, "rate_limited", "too many login attempts, try again later")
+	}
+	// The IP limit is checked first so a flood never grows the username map;
+	// malformed usernames count against the IP only.
+	if !s.limiter.allow("ip:"+ip, 10) {
+		rateLimited()
+		return
+	}
+	if !usernameRe.MatchString(req.Username) {
+		s.m.inc("adminhub_login_total", "result", "failed")
+		writeErr(w, 401, "unauthenticated", "invalid username or password")
+		return
+	}
+	req.Username = strings.ToLower(req.Username)
+	if !s.limiter.allow("user:"+req.Username, 5) {
+		rateLimited()
 		return
 	}
 	ctx := r.Context()
@@ -77,42 +92,40 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		enabled     bool
 		lockedUntil *time.Time
 	)
-	err := s.db.QueryRow(ctx, "select id, password_hash, enabled, locked_until from admins where username = $1", req.Username).
+	err := s.db.QueryRow(ctx, "select id, password_hash, enabled, locked_until from admins where lower(username) = $1", req.Username).
 		Scan(&id, &hash, &enabled, &lockedUntil)
-	if isNoRows(err) {
-		checkPassword(s.dummyHash, req.Password) // constant-ish timing
-		fail(401, "unauthenticated", "invalid username or password", "")
-		return
-	}
-	if err != nil {
+	if err != nil && !isNoRows(err) {
 		internalErr(w, r, s, err)
 		return
 	}
+	if isNoRows(err) {
+		hash = s.dummyHash // unknown usernames still burn one hash (constant-ish timing)
+	}
+	var ok bool
+	if !s.argon(ctx, func() { ok = checkPassword(hash, req.Password) }) {
+		rateLimited()
+		return
+	}
 	sid := strconv.FormatInt(id, 10)
-	if lockedUntil != nil && lockedUntil.After(time.Now()) {
+	switch {
+	case isNoRows(err):
+		fail(401, "unauthenticated", "invalid username or password", "")
+		return
+	case lockedUntil != nil && lockedUntil.After(time.Now()):
 		fail(423, "account_locked", "account locked until "+lockedUntil.UTC().Format(time.RFC3339), sid)
 		return
-	}
-	if !checkPassword(hash, req.Password) {
-		// 10 consecutive failures lock the account for 15 minutes; the counter restarts.
-		var locked bool
-		err := s.db.QueryRow(ctx, `update admins set
-				locked_until = case when failed_logins + 1 >= 10 then now() + interval '15 minutes' else locked_until end,
-				failed_logins = case when failed_logins + 1 >= 10 then 0 else failed_logins + 1 end
-			where id = $1 returning locked_until is not null and locked_until > now()`, id).Scan(&locked)
+	case !ok:
+		locked, err := recordFailure(ctx, s.db, id)
 		if err != nil {
 			internalErr(w, r, s, err)
-			return
+		} else if locked {
+			fail(423, "account_locked", "too many failed attempts, account locked for 15 minutes", sid)
+		} else {
+			fail(401, "unauthenticated", "invalid username or password", sid)
 		}
-		if locked {
-			fail(423, "account_locked", "too many failed logins, account locked for 15 minutes", sid)
-			return
-		}
-		fail(401, "unauthenticated", "invalid username or password", sid)
 		return
-	}
-	if !enabled {
-		fail(401, "unauthenticated", "account is disabled", sid)
+	case !enabled: // same answer as a wrong password
+		fail(401, "unauthenticated", "invalid username or password", sid)
 		return
 	}
 	refresh := randToken(32)
@@ -147,6 +160,32 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request, adminID int64, se
 		}
 	}
 	writeJSON(w, 200, resp)
+}
+
+// recordFailure counts a wrong password; 10 in a row lock the account for 15 minutes
+// (the counter then restarts). Reports whether the account is now locked.
+func recordFailure(ctx context.Context, q dbtx, id int64) (locked bool, err error) {
+	err = q.QueryRow(ctx, `update admins set
+			locked_until = case when failed_logins + 1 >= 10 then now() + interval '15 minutes' else locked_until end,
+			failed_logins = case when failed_logins + 1 >= 10 then 0 else failed_logins + 1 end
+		where id = $1 returning coalesce(locked_until > now(), false)`, id).Scan(&locked)
+	return locked, err
+}
+
+// argon runs fn (an argon2 hash, 64 MiB) in one of a few slots; false if none frees up within 3 s.
+func (s *Server) argon(ctx context.Context, fn func()) bool {
+	t := time.NewTimer(3 * time.Second)
+	defer t.Stop()
+	select {
+	case s.argonSlots <- struct{}{}:
+	case <-t.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+	defer func() { <-s.argonSlots }()
+	fn()
+	return true
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -264,18 +303,40 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, p *princ
 		badRequest(w, "new password must be at least 10 characters")
 		return
 	}
+	if !s.limiter.allow("pw:"+strconv.FormatInt(p.ID, 10), 5) {
+		writeErr(w, 429, "rate_limited", "too many password change attempts, try again later")
+		return
+	}
 	ctx := r.Context()
 	var hash string
-	if err := s.db.QueryRow(ctx, "select password_hash from admins where id = $1", p.ID).Scan(&hash); err != nil {
+	var locked bool
+	if err := s.db.QueryRow(ctx, "select password_hash, coalesce(locked_until > now(), false) from admins where id = $1", p.ID).Scan(&hash, &locked); err != nil {
 		internalErr(w, r, s, err)
 		return
 	}
-	if !checkPassword(hash, req.Old) {
-		badRequest(w, "old password is incorrect")
+	if locked {
+		writeErr(w, 423, "account_locked", "account is locked, try again later")
+		return
+	}
+	var ok bool
+	var newHash string
+	if !s.argon(ctx, func() { ok = checkPassword(hash, req.Old) }) || ok && !s.argon(ctx, func() { newHash = hashPassword(req.New) }) {
+		writeErr(w, 429, "rate_limited", "server busy, try again later")
+		return
+	}
+	if !ok { // wrong old password counts toward the login lockout
+		locked, err := recordFailure(ctx, s.db, p.ID)
+		if err != nil {
+			internalErr(w, r, s, err)
+		} else if locked {
+			writeErr(w, 423, "account_locked", "too many failed attempts, account locked for 15 minutes")
+		} else {
+			badRequest(w, "old password is incorrect")
+		}
 		return
 	}
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "update admins set password_hash = $2, updated_at = now() where id = $1", p.ID, hashPassword(req.New)); err != nil {
+		if _, err := tx.Exec(ctx, "update admins set password_hash = $2, failed_logins = 0, updated_at = now() where id = $1", p.ID, newHash); err != nil {
 			return err
 		}
 		if err := revokeSessions(ctx, tx, p.ID, p.Session, "password_changed"); err != nil {

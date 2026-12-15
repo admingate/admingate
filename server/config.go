@@ -30,6 +30,7 @@ type Config struct {
 	PortalOrigins  map[string]bool
 	DevOrigins     map[string]bool
 	Production     bool
+	Env            string
 	TrustProxy     bool
 	VersionKeep    int
 	LogLevel       slog.Level
@@ -82,6 +83,7 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 		PortalOrigins:  origins("ADMINHUB_PORTAL_ORIGINS"),
 		DevOrigins:     origins("ADMINHUB_DEV_LOGIN_ORIGINS"),
 		Production:     env("ADMINHUB_ENV", "production") == "production",
+		Env:            env("ADMINHUB_ENV", "production"),
 		TrustProxy:     boolean("ADMINHUB_TRUST_PROXY", "false"),
 	}
 	if c.DatabaseURL == "" {
@@ -92,6 +94,9 @@ func loadConfig(getenv func(string) string) (*Config, error) {
 	}
 	if len(c.PortalOrigins) == 0 {
 		errs = append(errs, errors.New("ADMINHUB_PORTAL_ORIGINS is required"))
+	}
+	if !map[string]bool{"production": true, "staging": true, "development": true, "test": true}[c.Env] {
+		errs = append(errs, errors.New("ADMINHUB_ENV must be production, staging, development or test"))
 	}
 	if c.Production && len(c.DevOrigins) > 0 {
 		errs = append(errs, errors.New("ADMINHUB_DEV_LOGIN_ORIGINS must be empty when ADMINHUB_ENV=production"))

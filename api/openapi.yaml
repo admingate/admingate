@@ -181,8 +181,8 @@ components:
         code: { $ref: "#/components/schemas/AppCode" }
         name: { type: string, minLength: 1 }
         version: { type: string, pattern: "^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$" }
-        entry: { type: string, description: "Clean absolute path under /apps/<code>/<version>/" }
-        styles: { type: array, items: { type: string, description: "Clean absolute path under /apps/<code>/<version>/" } }
+        entry: { type: string, description: "Matches ^/apps/<code>/<version>/[A-Za-z0-9._/-]+$, clean path (no . or .. segments, no //)" }
+        styles: { type: array, items: { type: string, description: "Same rule as entry" } }
         protocol: { type: integer, const: 1 }
         api_base: { type: string }
         pages: { type: array, items: { $ref: "#/components/schemas/Page" } }
@@ -312,6 +312,10 @@ paths:
     post:
       tags: [auth]
       summary: Log in (rate limited 10/min/IP, 5/min/username; 10 failures lock 15 min)
+      description: |
+        Usernames are case-insensitive. A malformed username, an unknown username, a wrong
+        password and a disabled account all return the same 401. A locked account returns 423.
+        429 also when no argon2 slot frees up within 3 s.
       security: []
       parameters: [{ $ref: "#/components/parameters/Origin" }]
       requestBody:
@@ -384,6 +388,7 @@ paths:
     post:
       tags: [auth]
       summary: Change own password; revokes the admin's other sessions
+      description: 5 attempts / minute / admin. A wrong old_password counts toward the login lockout (423 once locked).
       security: [{ jwt: [] }]
       requestBody:
         required: true
@@ -399,6 +404,8 @@ paths:
         "204": { $ref: "#/components/responses/NoContent" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 
   /v1/apps:
     get:
@@ -618,6 +625,7 @@ paths:
     post:
       tags: [admin]
       summary: Create an admin (requires adminhub/admins:write; is_super only by a super admin)
+      description: Username is stored lower-case. A non-super admin may only assign roles whose permissions ⊆ their own (else 403).
       security: [{ jwt: [] }]
       requestBody:
         required: true
@@ -645,7 +653,11 @@ paths:
     patch:
       tags: [admin]
       summary: Update an admin (requires adminhub/admins:write)
-      description: Only a super admin may modify a super admin or set is_super. Disabling or setting a password revokes all sessions; a password reset also clears the lockout.
+      description: |
+        Only a super admin may modify a super admin or set is_super. A non-super admin may only act on
+        admins whose effective permissions ⊆ their own, may only assign roles whose permissions ⊆ their own,
+        and may not change their own role_ids, enabled, is_super or password (else 403).
+        Disabling or setting a password revokes all sessions; a password reset also clears the lockout.
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
       requestBody:
@@ -685,7 +697,7 @@ paths:
                   items: { type: array, items: { $ref: "#/components/schemas/Session" } }
     delete:
       tags: [admin]
-      summary: Revoke all sessions (requires adminhub/sessions:write)
+      summary: Revoke all sessions (requires adminhub/sessions:write; non-super - target's permissions ⊆ own)
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
       responses:
@@ -695,7 +707,7 @@ paths:
   /v1/admin/admins/{id}/sessions/{sid}:
     delete:
       tags: [admin]
-      summary: Revoke one session (requires adminhub/sessions:write)
+      summary: Revoke one session (requires adminhub/sessions:write; non-super - target's permissions ⊆ own)
       security: [{ jwt: [] }]
       parameters:
         - { $ref: "#/components/parameters/ID" }
@@ -722,6 +734,7 @@ paths:
     post:
       tags: [admin]
       summary: Create a role (requires adminhub/roles:write)
+      description: A non-super admin may only include permissions they hold themselves (else 403).
       security: [{ jwt: [] }]
       requestBody:
         required: true
@@ -743,6 +756,7 @@ paths:
     patch:
       tags: [admin]
       summary: Update a role; permissions replace the whole set (requires adminhub/roles:write)
+      description: For a non-super admin both the current and the new permission set must be ⊆ their own (else 403).
       security: [{ jwt: [] }]
       parameters: [{ $ref: "#/components/parameters/ID" }]
       requestBody:
@@ -821,6 +835,10 @@ paths:
     get:
       tags: [internal]
       summary: Gateway authorization decision (§6.3); any HTTP method is accepted
+      description: |
+        400 when the original URI is missing, or when X-Original-* and X-Forwarded-Method/Uri headers are both present.
+        Paths with encoded %2f/%2e/%5c, ';', '\', or dot segments / '//' are route_not_declared.
+        Unknown or revoked service keys are cached for 30 s.
       security: [{ serviceKey: [] }]
       parameters:
         - { name: app, in: query, required: true, schema: { $ref: "#/components/schemas/AppCode" } }
@@ -841,7 +859,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuthzResponse" }
-        "400": { description: Original URI missing, content: { application/json: { schema: { $ref: "#/components/schemas/AuthzResponse" } } } }
+        "400": { description: Original URI missing or ambiguous original-request headers, content: { application/json: { schema: { $ref: "#/components/schemas/AuthzResponse" } } } }
         "401": { description: unauthenticated, content: { application/json: { schema: { $ref: "#/components/schemas/AuthzResponse" } } } }
         "403": { description: forbidden or route_not_declared, content: { application/json: { schema: { $ref: "#/components/schemas/AuthzResponse" } } } }
         "500": { description: invalid_service_key or internal, content: { application/json: { schema: { $ref: "#/components/schemas/AuthzResponse" } } } }

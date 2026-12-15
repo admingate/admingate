@@ -36,6 +36,12 @@ Names used below:
   `adminhub/apps:read`, `adminhub/apps:write`, `adminhub/apps:publish`,
   `adminhub/keys:write`, `adminhub/audit:read`.
 - Super admins (`admins.is_super`) pass every check. Only a super admin can create/modify another super admin or grant `is_super`.
+- Delegation rules for non-super admins (super admins are unrestricted); a violation → 403 `forbidden`:
+  - create/update only roles whose permission set (before and after the change) ⊆ the actor's own effective permissions;
+  - assign (create admin / `role_ids`) only roles whose permissions ⊆ the actor's own;
+  - modify, reset the password of, disable, or kick sessions of only admins whose effective permissions ⊆ the actor's own;
+  - never change their own `role_ids`, `enabled`, `is_super` or password through `PATCH /v1/admin/admins/{id}` (own password: `POST /v1/auth/password`).
+- `adminhub/apps:write`, `adminhub/keys:write` and `adminhub/apps:publish` are effectively super-admin level (published JavaScript runs in the portal origin; `api_base` receives users' tokens).
 
 ## 3. Tokens and sessions
 
@@ -48,7 +54,9 @@ Names used below:
 - Origin check: `ADMINHUB_PORTAL_ORIGINS` (comma list, e.g. `https://admin.example.com`). `POST /v1/auth/refresh` and `/v1/auth/logout` require an `Origin` header in `PORTAL_ORIGINS ∪ DEV_LOGIN_ORIGINS`, else 403. `POST /v1/auth/login` rejects an `Origin` that is present and not in that union; no Origin (CLI) is allowed.
 - Dev login: `ADMINHUB_DEV_LOGIN_ORIGINS` (comma list, e.g. `http://localhost:5173`). For requests whose Origin is in this list: CORS is allowed on all `/v1/*` endpoints (`Access-Control-Allow-Origin: <origin>`, `Allow-Credentials: true`, `Allow-Headers: Authorization, Content-Type`, methods GET POST PUT PATCH DELETE), login and refresh responses include `refresh_token` in the JSON body, and refresh/logout accept `{"refresh_token": "..."}` in the body instead of the cookie. If `ADMINHUB_ENV=production` and `ADMINHUB_DEV_LOGIN_ORIGINS` is non-empty, the server refuses to start.
 - Login protection: passwords are argon2id (`m=64MiB, t=3, p=2`, 16-byte salt, 32-byte key, PHC string `$argon2id$v=19$m=65536,t=3,p=2$<salt>$<hash>`). In-memory rate limit per instance: 10 attempts / minute / IP and 5 / minute / username → 429. 10 consecutive failures lock the account 15 minutes (`locked_until`) → 423 with `error=account_locked`. Unknown username still burns an argon2 hash (constant-ish timing). Minimum password length 10.
-- Client IP: `RemoteAddr`, or the first `X-Forwarded-For` hop when `ADMINHUB_TRUST_PROXY=true`.
+  Order: a username not matching `^[A-Za-z0-9._@-]{1,64}$` → 401 (counted against the IP only); IP over its limit → 429 without touching the username counter. A disabled account gets the same 401 `invalid username or password` as a wrong password; a locked account still burns one argon2 hash before 423. At most 4 argon2 operations run at once per instance; a caller waiting more than 3 s gets 429. `POST /v1/auth/password` is limited to 5 / minute / admin, and a wrong `old_password` counts toward the same lockout as login (423 once locked).
+- Usernames are case-insensitive: stored lower-case, unique on `lower(username)`, compared lower-case at login.
+- Client IP: `RemoteAddr`, or the right-most `X-Forwarded-For` hop (the one appended by the trusted proxy) when `ADMINHUB_TRUST_PROXY=true`. The proxy should overwrite the header (`proxy_set_header X-Forwarded-For $remote_addr;`).
 
 ## 4. Server configuration (environment variables)
 
@@ -63,7 +71,7 @@ Names used below:
 | `ADMINHUB_COOKIE_PATH` / `_COOKIE_SECURE` | `/api/v1/auth/` / `true` | |
 | `ADMINHUB_PORTAL_ORIGINS` | — (required) | |
 | `ADMINHUB_DEV_LOGIN_ORIGINS` | empty | |
-| `ADMINHUB_ENV` | `production` | `production` or anything else |
+| `ADMINHUB_ENV` | `production` | exactly `production`, `staging`, `development` or `test`; anything else refuses to start |
 | `ADMINHUB_TRUST_PROXY` | `false` | |
 | `ADMINHUB_VERSION_KEEP` | `10` | App versions kept per app |
 | `ADMINHUB_LOG_LEVEL` | `info` | |
@@ -157,7 +165,7 @@ Permission  {code, app_code, name, type, sort, unused}
 AuditEntry  {id, at, actor_type, actor_id, actor_name, action, target_type, target_id, before, after, ip}
 ```
 
-`version` format: free string matching `^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$` (CLI uses `<package.json version>-<git short sha>`, or `<timestamp>` when not in git). `entry`/`styles` must be absolute paths starting with `/apps/<code>/<version>/` (no `..`).
+`version` format: free string matching `^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$` (CLI uses `<package.json version>-<git short sha>`, or `<timestamp>` when not in git). `entry`/`styles` must match `^/apps/<code>/<version>/[A-Za-z0-9._/-]+$` and be clean paths (no `.`/`..` segments, no `//`).
 
 Version retention: after register, keep the newest `ADMINHUB_VERSION_KEEP` versions plus the current one; delete the rest from `app_versions` and return their version strings in `pruned` (the CLI deletes their files).
 
@@ -178,11 +186,11 @@ A service key that is missing, unknown, revoked, or belongs to another app than 
 
 Input: app code, original method, original path, `Authorization` header.
 
-1. Original method/URI from `X-Original-Method` + `X-Original-URI` (nginx) or `X-Forwarded-Method` + `X-Forwarded-Uri` (Traefik, Caddy); fall back to the authz request's own method and the `uri` query parameter. Strip the query string. Missing → 400.
+1. Original method/URI from `X-Original-Method` + `X-Original-URI` (nginx) or `X-Forwarded-Method` + `X-Forwarded-Uri` (Traefik, Caddy); fall back to the authz request's own method and the `uri` query parameter. Strip the query string. Missing → 400. If any `X-Original-*` header and any `X-Forwarded-Method`/`X-Forwarded-Uri` header are both present → 400 `bad_request` (Traefik/Caddy pass client headers through, so a client could inject `X-Original-*`).
 2. `OPTIONS` → 200 with no admin headers (CORS preflight never carries credentials).
-3. Match `<METHOD> <path>` against the app's route table. Matching uses a per-app `net/http.ServeMux` built from the routes (Go 1.22 pattern syntax: `{id}` one segment, `{rest...}` remainder, `GET` also matches `HEAD`, method-less pattern matches any method). Built when routes change; held in memory and refreshed from the DB at most every 5 s (so pushes reach every instance within 5 s). No match, or ServeMux would redirect (unclean path) → 403 `route_not_declared`.
+3. Match `<METHOD> <path>` against the app's route table. Matching uses a per-app `net/http.ServeMux` built from the routes (Go 1.22 pattern syntax: `{id}` one segment, `{rest...}` remainder, `GET` also matches `HEAD`, method-less pattern matches any method). Built when routes change; held in memory and refreshed from the DB at most every 5 s (so pushes reach every instance within 5 s). No match, or ServeMux would redirect (unclean path) → 403 `route_not_declared`. Also `route_not_declared`, before matching: the escaped path contains `%2f`, `%2e` or `%5c` (any case), the path contains `;` or `\`, or `path.Clean(path) != path` (a trailing `/` is kept).
 4. Route perm `public` → 200, no admin headers.
-5. Validate token (signature, exp, session row valid, admin enabled). Invalid/missing → 401 `unauthenticated`. Token validation result is cached per token for 30 s (only positive results; cache key = sha256 of token).
+5. Validate token (signature, exp, session row valid, admin enabled). Invalid/missing → 401 `unauthenticated`. Token validation result is cached per token for 30 s (only positive results; cache key = sha256 of token). Service keys are cached 30 s, unknown/revoked ones too (negative cache).
 6. Super admin, or the required full code is in the admin's permission set → 200, else 403 `forbidden`.
 
 200 response headers (the frozen gateway contract):

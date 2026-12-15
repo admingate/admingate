@@ -36,6 +36,60 @@ func (s *Server) handleListAdmins(w http.ResponseWriter, r *http.Request, _ *pri
 	list[adminInfo](s, w, r, "select "+adminCols+" from admins order by id")
 }
 
+// ---- delegation rules (§2): a non-super admin can only hand out, or act on admins
+// holding, permissions they hold themselves. Super admins are unrestricted. ----
+
+// lacking returns the permissions in perms that p does not hold (none for super admins).
+func (p *principal) lacking(perms []string) []string {
+	var out []string
+	for _, c := range perms {
+		if !p.can(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func lackErr(what string, missing []string) error {
+	return errf(403, "forbidden", what+" permissions you do not hold: "+strings.Join(missing, ", "))
+}
+
+// mayManage: modifying, disabling, resetting or kicking target requires its effective
+// permissions to be a subset of p's (and target not to be a super admin).
+func mayManage(ctx context.Context, q dbtx, p *principal, target int64) error {
+	var isSuper bool
+	var perms []string
+	if err := q.QueryRow(ctx, `select is_super, array(select distinct rp.perm from admin_roles ar
+			join role_permissions rp on rp.role_id = ar.role_id where ar.admin_id = a.id)
+		from admins a where id = $1`, target).Scan(&isSuper, &perms); err != nil {
+		return err
+	}
+	switch {
+	case p.IsSuper:
+		return nil
+	case isSuper:
+		return errf(403, "forbidden", "only a super admin can manage a super admin")
+	case len(p.lacking(perms)) > 0:
+		return lackErr("this admin holds", p.lacking(perms))
+	}
+	return nil
+}
+
+// mayAssign: the roles' permissions must be a subset of p's.
+func mayAssign(ctx context.Context, q dbtx, p *principal, roleIDs []int64) error {
+	if p.IsSuper || len(roleIDs) == 0 {
+		return nil
+	}
+	var perms []string
+	if err := q.QueryRow(ctx, "select array(select distinct perm from role_permissions where role_id = any($1))", roleIDs).Scan(&perms); err != nil {
+		return err
+	}
+	if missing := p.lacking(perms); len(missing) > 0 {
+		return lackErr("these roles grant", missing)
+	}
+	return nil
+}
+
 func setRoles(ctx context.Context, tx pgx.Tx, adminID int64, roleIDs []int64) error {
 	if _, err := tx.Exec(ctx, "delete from admin_roles where admin_id = $1", adminID); err != nil {
 		return err
@@ -53,6 +107,7 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 	if !decode(w, r, &req) {
 		return
 	}
+	req.Username = strings.ToLower(req.Username) // usernames are case-insensitive
 	switch {
 	case !usernameRe.MatchString(req.Username):
 		badRequest(w, "username must match "+usernameRe.String())
@@ -65,11 +120,19 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		return
 	}
 	ctx := r.Context()
+	var hash string
+	if !s.argon(ctx, func() { hash = hashPassword(req.Password) }) {
+		writeErr(w, 429, "rate_limited", "server busy, try again later")
+		return
+	}
 	var out adminInfo
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := mayAssign(ctx, tx, p, req.RoleIDs); err != nil {
+			return err
+		}
 		var id int64
 		if err := tx.QueryRow(ctx, "insert into admins(username, name, password_hash, is_super) values ($1,$2,$3,$4) returning id",
-			req.Username, req.Name, hashPassword(req.Password), req.IsSuper).Scan(&id); err != nil {
+			req.Username, req.Name, hash, req.IsSuper).Scan(&id); err != nil {
 			return err
 		}
 		if err := setRoles(ctx, tx, id, req.RoleIDs); err != nil {
@@ -107,20 +170,33 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *pr
 		badRequest(w, "password must be at least 10 characters")
 		return
 	}
-	var hash *string
-	if req.Password != nil {
-		h := hashPassword(*req.Password)
-		hash = &h
+	if id == p.ID && !p.IsSuper && (req.RoleIDs != nil || req.Enabled != nil || req.IsSuper != nil || req.Password != nil) {
+		writeErr(w, 403, "forbidden", "you cannot change your own roles, enabled or is_super; change your password via /v1/auth/password")
+		return
+	}
+	if req.IsSuper != nil && !p.IsSuper {
+		writeErr(w, 403, "forbidden", "only a super admin can grant or revoke is_super")
+		return
 	}
 	ctx := r.Context()
+	var hash *string
+	if req.Password != nil && !s.argon(ctx, func() { h := hashPassword(*req.Password); hash = &h }) {
+		writeErr(w, 429, "rate_limited", "server busy, try again later")
+		return
+	}
 	var after adminInfo
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		before, err := one[adminInfo](ctx, tx, "select "+adminCols+" from admins where id = $1 for update", id)
 		if err != nil {
 			return err
 		}
-		if (before.IsSuper || req.IsSuper != nil) && !p.IsSuper {
-			return errf(403, "forbidden", "only a super admin can modify a super admin or grant is_super")
+		if err := mayManage(ctx, tx, p, id); err != nil {
+			return err
+		}
+		if req.RoleIDs != nil {
+			if err := mayAssign(ctx, tx, p, *req.RoleIDs); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `update admins set name = coalesce($2, name), enabled = coalesce($3, enabled),
 				is_super = coalesce($4, is_super), password_hash = coalesce($5, password_hash),
@@ -185,12 +261,8 @@ func (s *Server) handleRevokeSessions(w http.ResponseWriter, r *http.Request, p 
 	sid := r.PathValue("sid")
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var isSuper bool
-		if err := tx.QueryRow(ctx, "select is_super from admins where id = $1", id).Scan(&isSuper); err != nil {
+		if err := mayManage(ctx, tx, p, id); err != nil {
 			return err
-		}
-		if isSuper && !p.IsSuper {
-			return errf(403, "forbidden", "only a super admin can revoke a super admin's sessions")
 		}
 		var ids []string
 		err := tx.QueryRow(ctx, `with r as (update sessions set revoked_at = now(), revoke_reason = 'kicked'
@@ -305,6 +377,12 @@ func (s *Server) writeRole(w http.ResponseWriter, r *http.Request, p *principal,
 		before, a, err := saveRole(ctx, tx, id, req)
 		if err != nil {
 			return err
+		}
+		if before != nil && len(p.lacking(before.Permissions)) > 0 {
+			return lackErr("this role grants", p.lacking(before.Permissions))
+		}
+		if missing := p.lacking(a.Permissions); len(missing) > 0 {
+			return lackErr("a role you create or edit cannot grant", missing)
 		}
 		after = a
 		var b any

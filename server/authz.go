@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -17,25 +18,23 @@ type keyInfo struct {
 	App, Name string
 }
 
-// serviceKey resolves an ahs_ key (cached 30 s). ok=false means missing/unknown/revoked.
+// serviceKey resolves an ahs_ key. ok=false means missing/unknown/revoked. Both known and
+// unknown keys are cached 30 s (unknown as ID 0), so bad keys don't hit the DB on every call.
 func (s *Server) serviceKey(ctx context.Context, raw string) (k keyInfo, ok bool, err error) {
 	if !strings.HasPrefix(raw, "ahs_") {
 		return k, false, nil
 	}
 	hash := sha256hex(raw)
 	if k, ok := s.svcKeys.get(hash); ok {
-		return k, true, nil
+		return k, k.ID != 0, nil
 	}
 	err = s.db.QueryRow(ctx, `update app_keys set last_used_at = now()
 		where key_hash = $1 and kind = 'service' and revoked_at is null returning id, app_code, name`, hash).Scan(&k.ID, &k.App, &k.Name)
-	if isNoRows(err) {
-		return k, false, nil
-	}
-	if err != nil {
+	if err != nil && !isNoRows(err) {
 		return k, false, err
 	}
 	s.svcKeys.put(hash, k, time.Now().Add(30*time.Second))
-	return k, true, nil
+	return k, k.ID != 0, nil
 }
 
 // ---- route tables: one ServeMux per app ----
@@ -98,11 +97,21 @@ func (s *Server) routeTable(ctx context.Context, app string) (*http.ServeMux, er
 	return m, nil
 }
 
-// matchRoute returns the perm of the route matching method+uri. Unclean paths
-// (where ServeMux would redirect) and unknown routes do not match.
+// matchRoute returns the perm of the route matching method+uri. Unknown routes and
+// ambiguous paths do not match: encoded '/', '.', '\' (backends may decode them),
+// ';' or '\', and unclean paths (dot segments, '//'; ServeMux would redirect).
 func matchRoute(m *http.ServeMux, method, uri string) (string, bool) {
 	u, err := url.ParseRequestURI(uri)
 	if err != nil {
+		return "", false
+	}
+	raw, p := strings.ToLower(u.EscapedPath()), u.Path
+	clean := path.Clean(p)
+	if strings.HasSuffix(p, "/") && clean != "/" {
+		clean += "/"
+	}
+	if strings.Contains(raw, "%2f") || strings.Contains(raw, "%2e") || strings.Contains(raw, "%5c") ||
+		strings.ContainsAny(p, ";\\") || clean != p {
 		return "", false
 	}
 	h, _ := m.Handler(&http.Request{Method: method, URL: u})
@@ -148,9 +157,19 @@ func (s *Server) handleAuthz(w http.ResponseWriter, r *http.Request) {
 		deny(500, "invalid_service_key")
 		return
 	}
+	present := func(names ...string) bool {
+		for _, n := range names {
+			if _, ok := r.Header[http.CanonicalHeaderKey(n)]; ok {
+				return true
+			}
+		}
+		return false
+	}
 	method := firstNonEmpty(r.Header.Get("X-Original-Method"), r.Header.Get("X-Forwarded-Method"), r.Method)
 	uri := firstNonEmpty(r.Header.Get("X-Original-URI"), r.Header.Get("X-Forwarded-Uri"), r.URL.Query().Get("uri"))
-	if uri == "" {
+	// Traefik/Caddy set X-Forwarded-* but pass client headers through, so a client could
+	// inject X-Original-*. Both families at once is ambiguous: refuse.
+	if uri == "" || present("X-Original-Method", "X-Original-URI") && present("X-Forwarded-Method", "X-Forwarded-Uri") {
 		respond(400, "error", map[string]any{"allow": false, "error": "bad_request"})
 		return
 	}
