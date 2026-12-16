@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Profile } from 'admingate'
 import { readdirSync, readFileSync } from 'node:fs'
-import { ACCESS, adminSections, ADMIN_SECTIONS, filterGroups, ICONS, matchPage, navGroups, resolveApp, splitPath } from '../src/route'
+import { ACCESS, adminSections, ADMIN_SECTIONS, appHues, filterGroups, ICONS, matchPage, navGroups, resolveApp, splitPath } from '../src/route'
 
 const profile = (permissions: string[], is_super = false): Profile => ({ id: 1, username: 'u', name: 'U', is_super, roles: [], permissions })
 const app = {
@@ -62,6 +62,14 @@ test('one menu: a group per app, then the top-level administration', () => {
   const lead = { ...profile([]), super_apps: [{ code: 'orders', name: 'Orders' }, { code: 'stock', name: 'Stock' }] }
   expect(menu(lead, '/stock/_access')).toEqual(['orders: /orders/refunds /orders/list /orders/_access', 'billing: /billing/invoices', 'stock: [/stock/_access]'])
   expect(menu(profile([], true), '/orders/list', true)).toEqual(['orders: /orders/refunds [/orders/list]', 'billing: /billing/invoices'])
+})
+
+test('every app has its own lasting colour', () => {
+  const codes = ['orders', 'billing', 'users', 'goods', 'stock', 'shipping', 'marketing', 'support', 'risk', 'content', 'payments', 'message']
+  expect(new Set(appHues(codes).values()).size).toBe(12)
+  expect(appHues([...codes].reverse())).toEqual(appHues(codes))
+  expect(appHues([...codes, 'report', 'zoo']).size).toBe(14)
+  expect(navGroups([], profile([], true), '/', (k) => k)[0]!.hue).toBeUndefined()
 })
 
 test('menu search matches apps by name or code, and single pages', () => {

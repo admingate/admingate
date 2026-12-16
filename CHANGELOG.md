@@ -44,7 +44,7 @@ their own until a top-level super admin appoints one (Apps → the app → Membe
   `can`, `navigate`, events); `admingate/react`: `reactMount`, `useShell`, `usePermission`,
   `<Can>`; `admingate/chakra`: the portal's Chakra UI 3 theme; `admingate/standalone`:
   `runStandalone` for local development inside the real portal frame.
-- Portal (static files and image): login, a top bar with one menu panel (every app and page the user may see, with search), sub-app loading with per-app error and
+- Portal (static files and image): login, a top bar with one menu panel (every app and page the user may see, with search), a mark and colour of its own for every app, sub-app loading with per-app error and
   no-permission views, admin pages (admins, top-level roles, apps with members, roles, permissions, versions and
   keys, audit),
   account page; Shadow DOM frame; English and Chinese UI; runtime `config.json` branding.

@@ -45,7 +45,28 @@ export interface NavItem {
 export interface NavGroup {
   key: string
   label: string
+  /** The app's own colour; the top-level administration has none. */
+  hue?: number
   items: NavItem[]
+}
+
+const HUES = 12
+
+/** One hue per app, from its code: the same on every visit, and all different up to 12 apps.
+ *  An app whose hue is taken moves to the next free one, in code order. */
+export function appHues(codes: string[]): Map<string, number> {
+  const hues = new Map<string, number>()
+  const taken = new Set<number>()
+  for (const code of [...codes].sort()) {
+    if (taken.size === HUES) taken.clear()
+    let slot = 0
+    for (const c of code) slot = (slot * 31 + c.charCodeAt(0)) % 997
+    slot %= HUES
+    while (taken.has(slot)) slot = (slot + 1) % HUES
+    taken.add(slot)
+    hues.set(code, slot * (360 / HUES))
+  }
+  return hues
 }
 
 /** The one menu of the portal: a group per app (its pages, then members and roles for its super admins),
@@ -53,12 +74,14 @@ export interface NavGroup {
 export function navGroups(apps: { code: string; name: string; pages: Page[] }[], profile: Profile, path: string, t: (key: string) => string, standalone = false): NavGroup[] {
   const [first, rest] = splitPath(path)
   const unpublished = (profile.super_apps ?? []).filter((s) => !apps.some((a) => a.code === s.code)).map((s) => ({ ...s, pages: [] }))
-  const groups = [...apps, ...(standalone ? [] : unpublished)].map((app) => {
+  const all = [...apps, ...(standalone ? [] : unpublished)]
+  const hues = appHues(all.map((a) => a.code))
+  const groups: NavGroup[] = all.map((app) => {
     const current = first === app.code ? matchPage(app.pages, rest) : undefined
     const items: NavItem[] = menuPages(app, profile).map((p) => ({ label: p.title, href: `/${app.code}/${p.path}`, icon: p.icon, active: p === current }))
     if (!standalone && isSuperOf(profile, app.code))
       items.push({ label: t('members.manage'), href: `/${app.code}/${ACCESS}`, icon: 'users', active: first === app.code && rest === ACCESS })
-    return { key: app.code, label: app.name, items }
+    return { key: app.code, label: app.name, hue: hues.get(app.code), items }
   })
   if (!standalone) {
     const section = rest.split('/')[0]

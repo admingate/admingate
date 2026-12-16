@@ -289,7 +289,7 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 - React + Chakra UI 3，渲染在 Shadow DOM 内（宿主为 `#admingate`）。Chakra 配置：`cssVarsRoot: ":host"`，preflight 限定在 shadow root 内，emotion cache 的 `container` = shadow root，portal 和 toast 都渲染在 shadow root 内。
 - 子应用容器是宿主的 light DOM 子节点，通过 `<slot>` 投影；子应用的样式留在 light DOM 里。
 - 运行时配置 `GET /config.json`：`{ "title": "AdminGate", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }`，全部可选。`primaryColor` 同时以 CSS 变量 `--admingate-primary` 挂在 `document.documentElement` 上供子应用使用。
-- 导航：一条顶栏加一个菜单面板，没有侧栏。顶栏显示当前系统和页面，点开后面板按系统分组（用户能看到的 `menu: true` 页面，系统超级管理员另有「成员与角色」），最后一组是顶层管理；带搜索框。
+- 导航：一条顶栏加一个菜单面板，没有侧栏。顶栏显示当前系统和页面，点开后面板按系统分组（用户能看到的 `menu: true` 页面，系统超级管理员另有「成员与角色」），顶层管理单独放一行，不和系统混排；带搜索框。每个系统有自己的标识（名称首字）和颜色，颜色由系统代号算出；进入某个系统时顶栏换成它的颜色，浏览器标签标题显示系统名。
 - 保留路由（永远不会是系统代号，§2）：`/login`、`/_admin/*`（管理员、顶层角色、系统（成员、角色、权限码、设置、版本、回滚、密钥）、权限码、审计）、`/_account`（修改密码）。管理页只显示用户有权限的部分。`/<code>/_access` 是门户在每个系统里自带的页面：给本系统超级管理员管理成员、角色和权限码，在菜单里和本系统的页面排在一起；子应用不能使用这个路径。
 - 登录页：「记住账号密码」把用户名存进 `localStorage`，密码交给浏览器的密码库（支持 Credential Management API 时用它，否则由浏览器自己提示保存）。密码不写进 `localStorage`，因为所有子应用都能读到。
 - 库构建 `admingate/portal` 导出 `start({ container, config, localApp? })`（预构建，内含 React/Chakra）。`admingate/standalone` 里的 `runStandalone(app, opts?)`（单独的入口，所以生产构建从不引用门户）执行 `import('admingate/portal')`，并以 `localApp = app` 调用 `start`：外框只显示这一个系统，使用 `opts.server`（默认 `import.meta.env.VITE_ADMINGATE_SERVER`）和 `opts.apiBase`（默认 `import.meta.env.VITE_API_BASE`），通过开发登录流程（§3）登录。

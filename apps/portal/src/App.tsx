@@ -7,7 +7,7 @@ import { callApi, Empty, ErrorBox, HubContext, Loading, redirect, Toasts, useHub
 import type { T } from './i18n'
 import { AppDetail } from './apps'
 import { Login } from './login'
-import { go, NavPanel } from './nav'
+import { appColor, appTint, go, NavPanel } from './nav'
 import { ACCESS, navGroups, splitPath, type NavGroup } from './route'
 import { AppView } from './subapp'
 
@@ -152,8 +152,19 @@ function Home({ to }: { to?: string }) {
 function TopBar({ groups, path }: { groups: NavGroup[]; path: string }) {
   const { config, t, profile, session } = useHub()
   const title = config.title ?? 'AdminGate'
+  const here = groups.find((g) => g.key === splitPath(path)[0])
+  const label = here?.label
+  useEffect(() => {
+    document.title = label ? `${label} - ${title}` : title
+    return () => void (document.title = title) // signed out
+  }, [label, title])
+  // Inside an app the whole bar wears its colour, so it is clear which system this is.
   return (
-    <Flex as="header" h="52px" px={{ base: '2', md: '4' }} gap="2" align="center" bg="bg" borderBottomWidth="1px" position="sticky" top="0" zIndex="sticky">
+    <Flex
+      as="header" h="52px" px={{ base: '2', md: '4' }} gap="2" align="center" bg="bg" borderBottomWidth="2px"
+      style={here?.hue === undefined ? undefined : { background: appTint(here.hue), borderColor: appColor(here.hue) }}
+      position="sticky" top="0" zIndex="sticky"
+    >
       <Link href="/" onClick={go('/')} display="flex" alignItems="center" gap="2" textDecoration="none" color="fg" mr="2">
         {config.logo && <Image src={config.logo} alt="" boxSize="7" />}
         <Text fontWeight="semibold" display={{ base: 'none', sm: 'block' }}>
