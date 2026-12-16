@@ -25,7 +25,7 @@ AdminGate 是一套开源的统一管理后台方案：一个门户地址、一�
 
 | 名称 | 是什么 | 归属 |
 | --- | --- | --- |
-| 门户（portal） | 唯一的后台地址：登录页、系统切换器、菜单、动态加载子应用，以及管理员、角色、系统的管理页。用 React + Chakra UI 3 编写，这只是门户自己的实现，不影响子应用选什么框架 | 开源 |
+| 门户（portal） | 唯一的后台地址：登录页、汇集所有系统和页面的菜单面板、动态加载子应用，以及管理员、角色、系统的管理页。用 React + Chakra UI 3 编写，这只是门户自己的实现，不影响子应用选什么框架 | 开源 |
 | 壳库（`admingate`） | 子应用依赖的前端库，与框架无关：清单定义、登录与 token、请求封装、权限判断、本地独立运行 | 开源 |
 | 框架适配（`admingate/react`） | 生成 `mount` / `unmount`，提供 React 习惯的 hooks 和组件；1.0 只有 React，Vue 等按需增加，其他框架不用适配包也能接入 | 开源 |
 | 主题（`admingate/chakra`） | 门户的 Chakra UI 主题；用 Chakra 的子应用引入后，外观和门户保持一致 | 开源 |
@@ -95,7 +95,7 @@ sequenceDiagram
   S-->>B: 访问 token
   B->>S: GET /v1/auth/profile, GET /v1/apps
   S-->>B: 权限码、可见的系统和页面清单
-  Note over B: 渲染系统切换器和菜单<br/>没有页面权限就到此为止
+  Note over B: 渲染菜单面板<br/>没有页面权限就到此为止
   B->>F: 进入 /orders/ 时加载入口文件
   F-->>B: 子应用的 ES 模块
   Note over B: mount(el, ctx)
@@ -269,18 +269,18 @@ bun create admingate orders
 | 字段 | 示例 | 说明 |
 | --- | --- | --- |
 | `code` | `orders` | 系统代号，唯一；也是路由前缀和权限前缀。`admingate`、`api`、`apps`、`assets`、`login` 与门户的顶层路径冲突，保留不用 |
-| `name` | 订单系统 | 系统切换器里的名字 |
+| `name` | 订单系统 | 菜单面板里的名字 |
 | `entry` | `/apps/orders/1.4.0-a1b2c3/index.js` | 当前生效版本的入口 |
 | `version` | `1.4.0-a1b2c3` | 版本号加 git 短 SHA |
 | `protocol` | `1` | 子应用接入协议版本，壳库自动写入 |
 | `api_base` | `https://orders-api.example.com` | 本系统业务后端地址，`ctx.request()` 使用 |
 | `pages` | 清单里的页面 | 门户据此渲染菜单、拦截无权限页面 |
-| `sort`、`enabled` | `20`、`true` | 切换器里的顺序；关闭后不再展示 |
+| `sort`、`enabled` | `20`、`true` | 菜单面板里的顺序；关闭后不再展示 |
 
 ### 加载过程
 
 1. 打开门户，先用续期 cookie 换访问 token；换不到就进入登录页。
-2. 调用 `GET /v1/apps` 拿当前用户可见的系统，调用 `GET /v1/auth/profile` 拿权限码，渲染系统切换器和菜单。
+2. 调用 `GET /v1/apps` 拿当前用户可见的系统，调用 `GET /v1/auth/profile` 拿权限码，渲染菜单面板。
 3. 进入 `/orders/...` 时，先按注册表里的页面清单判断：当前页面没有权限，就直接显示无权限页，不加载子应用。
 4. 有权限则加载样式文件、`import` orders 的 entry，调用 `mount(内容区容器, ctx)`，子应用用自己的路由（basename 为 `/orders`）接管后面的路径。
 5. 切换到 `/billing/...` 时，先调 orders 的 `unmount`，并停用（`disabled`）它挂载期间加到页面上的样式，再加载 billing。样式不移除，下次进入 orders 时重新启用，这样 CSS-in-JS 生成的规则也不会丢。同一时刻只挂载一个子应用。

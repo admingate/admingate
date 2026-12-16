@@ -28,6 +28,7 @@ export default defineApp({
       if (ctx.can('invoice:export')) toolbar.append(Object.assign(node('button', 'Export CSV'), { onclick: () => exportCsv([COLUMNS, ...rows]) }))
       el.replaceChildren(node('h1', config.app.name), toolbar, table)
     }
+    el.style.padding = '24px' // the portal leaves the content area to the app
     render()
     off = ctx.on('profile', render) // permissions changed: re-render
   },

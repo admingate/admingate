@@ -280,7 +280,7 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 - 事件：`logout`、`token`（新的访问 token）、`profile`（刷新 profile 后权限有变化；门户每 60 秒以及窗口获得焦点时重新获取 profile）。
 - `ctx.getToken()` 在 token 将于 60 秒内或其有效期（`exp − iat`）的四分之一内过期时续期，取两者中较短的；并发调用共享同一次续期。
 - 缺少的能力：当子应用读取的 `AppContext` 成员是它的壳库认识、但门户的 `ctx` 没有提供的（子应用用较新的壳库构建，跑在较旧的门户上），`defineApp` 交给 `mount` 的 `ctx` 会抛出 `admingate: ctx.<name> is not provided by this portal (protocol <n>); upgrade the portal`。其他未知属性读出来是 `undefined`。
-- 门户认识的 `Page.icon` 名称：`home`、`list`、`form`、`file`、`users`、`shield`、`key`、`box`、`chart`、`clock`、`settings`、`menu`、`down`。未知名称不显示图标；名称只增不减。
+- 门户认识的 `Page.icon` 名称：`home`、`list`、`form`、`file`、`users`、`shield`、`key`、`box`、`chart`、`clock`、`settings`、`menu`、`down`、`eye`、`eye-off`。未知名称不显示图标；名称只增不减。
 
 `/admingate-portal.json`（与门户的 index.html 放在一起）：`{"name":"admingate-portal","version":"<portal version>","protocols":[1]}`。
 
@@ -289,7 +289,9 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 - React + Chakra UI 3，渲染在 Shadow DOM 内（宿主为 `#admingate`）。Chakra 配置：`cssVarsRoot: ":host"`，preflight 限定在 shadow root 内，emotion cache 的 `container` = shadow root，portal 和 toast 都渲染在 shadow root 内。
 - 子应用容器是宿主的 light DOM 子节点，通过 `<slot>` 投影；子应用的样式留在 light DOM 里。
 - 运行时配置 `GET /config.json`：`{ "title": "AdminGate", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }`，全部可选。`primaryColor` 同时以 CSS 变量 `--admingate-primary` 挂在 `document.documentElement` 上供子应用使用。
-- 保留路由（永远不会是系统代号，§2）：`/login`、`/_admin/*`（管理员、顶层角色、系统（成员、角色、权限码、设置、版本、回滚、密钥）、权限码、审计）、`/_account`（修改密码）。管理页只显示用户有权限的部分；系统超级管理员能看到自己的系统及其成员、角色、权限码。
+- 导航：一条顶栏加一个菜单面板，没有侧栏。顶栏显示当前系统和页面，点开后面板按系统分组（用户能看到的 `menu: true` 页面，系统超级管理员另有「成员与角色」），最后一组是顶层管理；带搜索框。
+- 保留路由（永远不会是系统代号，§2）：`/login`、`/_admin/*`（管理员、顶层角色、系统（成员、角色、权限码、设置、版本、回滚、密钥）、权限码、审计）、`/_account`（修改密码）。管理页只显示用户有权限的部分。`/<code>/_access` 是门户在每个系统里自带的页面：给本系统超级管理员管理成员、角色和权限码，在菜单里和本系统的页面排在一起；子应用不能使用这个路径。
+- 登录页：「记住账号密码」把用户名存进 `localStorage`，密码交给浏览器的密码库（支持 Credential Management API 时用它，否则由浏览器自己提示保存）。密码不写进 `localStorage`，因为所有子应用都能读到。
 - 库构建 `admingate/portal` 导出 `start({ container, config, localApp? })`（预构建，内含 React/Chakra）。`admingate/standalone` 里的 `runStandalone(app, opts?)`（单独的入口，所以生产构建从不引用门户）执行 `import('admingate/portal')`，并以 `localApp = app` 调用 `start`：外框只显示这一个系统，使用 `opts.server`（默认 `import.meta.env.VITE_ADMINGATE_SERVER`）和 `opts.apiBase`（默认 `import.meta.env.VITE_API_BASE`），通过开发登录流程（§3）登录。
 - CSP（由 Web 服务器设置，见 `deploy/nginx.conf`）：`script-src https://$host/assets/ https://$host/apps/; object-src 'none'; base-uri 'self'`。
 

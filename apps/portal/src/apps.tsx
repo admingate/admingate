@@ -43,32 +43,6 @@ const CODE = /^[a-z][a-z0-9-]{1,31}$/
 const RESERVED = ['admingate', 'api', 'apps', 'assets', 'login']
 
 export function Apps() {
-  const { can } = useHub()
-  return can('admingate/apps:read') ? <AllApps /> : <OwnApps />
-}
-
-/** The systems the admin is a super admin of, for someone without AdminGate permissions. */
-function OwnApps() {
-  const { t, profile } = useHub()
-  return (
-    <>
-      <PageHeader title={t('admin.apps')} note={t('apps.ownNote')} />
-      <SimpleGrid columns={{ base: 1, sm: 2, lg: 3 }} gap="3">
-        {profile.super_apps?.map((a) => (
-          <Link
-            key={a.code} href={`/_admin/apps/${a.code}`} onClick={(e) => (e.preventDefault(), navigate(`/_admin/apps/${a.code}`))}
-            display="block" bg="bg" borderWidth="1px" borderRadius="md" p="4" color="fg" _hover={{ borderColor: 'brand.solid', textDecoration: 'none' }}
-          >
-            <Text fontWeight="medium">{a.name}</Text>
-            <Text textStyle="xs" fontFamily="mono" color="fg.muted">{a.code}</Text>
-          </Link>
-        ))}
-      </SimpleGrid>
-    </>
-  )
-}
-
-function AllApps() {
   const { api, t, can, locale } = useHub()
   const list = useLoad(() => api<{ items: AppAdmin[] }>('/v1/admin/apps'))
   const [creating, setCreating] = useState(false)
@@ -179,26 +153,31 @@ function AppFields({ f, setF, readOnly }: { f: Editable; setF(v: Partial<Editabl
   )
 }
 
-export function AppDetail({ code }: { code: string }) {
+/** One app under Admin > Apps, or with `inApp` only its members, roles and permissions, shown inside the app itself. */
+export function AppDetail({ code, inApp }: { code: string; inApp?: boolean }) {
   const { api, t, can, profile } = useHub()
-  const read = can('admingate/apps:read') // settings, versions and keys belong to the top level
+  const read = !inApp && can('admingate/apps:read') // settings, versions and keys belong to the top level
   const apps = useLoad(() => (read ? api<{ items: AppAdmin[] }>('/v1/admin/apps') : Promise.resolve({ items: [] as AppAdmin[] })), [code, read])
   if (apps.error) return <ErrorBox error={apps.error} retry={apps.reload} />
   if (!apps.data) return <Loading />
   const app = apps.data.items.find((a) => a.code === code)
   const own = isSuperOf(profile, code)
-  const name = app?.name ?? (own && !read && profile.super_apps?.find((a) => a.code === code)?.name)
+  const name = inApp ? t('members.manage') : app?.name
   if (!name) return <Empty title={t('notFound')} />
   return (
     <>
-      <Link href="/_admin/apps" onClick={(e) => (e.preventDefault(), navigate('/_admin/apps'))} textStyle="sm" color="fg.muted" mb="2">
-        ← {t('admin.apps')}
-      </Link>
+      {!inApp && (
+        <Link href="/_admin/apps" onClick={(e) => (e.preventDefault(), navigate('/_admin/apps'))} textStyle="sm" color="fg.muted" mb="2">
+          ← {t('admin.apps')}
+        </Link>
+      )}
       <PageHeader title={name}>
-        <HStack>
-          <Code>{code}</Code>
-          {app && <AppStatus app={app} />}
-        </HStack>
+        {!inApp && (
+          <HStack>
+            <Code>{code}</Code>
+            {app && <AppStatus app={app} />}
+          </HStack>
+        )}
       </PageHeader>
       <Tabs.Root key={code} defaultValue={own ? 'members' : 'settings'} variant="line" lazyMount unmountOnExit>
         <Tabs.List mb="4" whiteSpace="nowrap" overflowX="auto" overflowY="hidden">

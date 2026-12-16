@@ -56,7 +56,7 @@ docker compose -f deploy/docker-compose.yml exec server /admingate-server init-a
    ```
    第一次启动要先编译 Go 后端，等 `docker compose -f deploy/docker-compose.yml logs orders-api` 里出现 `orders backend on :9000` 再刷新。
 
-刷新门户，系统切换器里就有 **Orders** 和 **Billing**。在「管理 → 管理员」再建一个账号，然后进入 Orders 的「成员与角色」，建一个只有“View orders”的角色并分给他，可以看到菜单、按钮和接口都按权限受限。
+刷新门户，点标题右边的按钮展开菜单面板，里面就有 **Orders** 和 **Billing**。在「管理 → 管理员」再建一个账号，然后进入 Orders 的「成员与角色」，建一个只有“View orders”的角色并分给他，可以看到菜单、按钮和接口都按权限受限。
 
 ## 开发子应用
 

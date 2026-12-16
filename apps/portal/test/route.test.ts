@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Profile } from 'admingate'
 import { readdirSync, readFileSync } from 'node:fs'
-import { adminSections, ADMIN_SECTIONS, ICONS, matchPage, resolveApp, splitPath } from '../src/route'
+import { ACCESS, adminSections, ADMIN_SECTIONS, filterGroups, ICONS, matchPage, navGroups, resolveApp, splitPath } from '../src/route'
 
 const profile = (permissions: string[], is_super = false): Profile => ({ id: 1, username: 'u', name: 'U', is_super, roles: [], permissions })
 const app = {
@@ -40,14 +40,42 @@ test('admin sections follow admingate permissions', () => {
   expect(adminSections(profile(['orders/x:y']))).toEqual([])
 })
 
-test('the super admin of a system passes its checks and sees only its management', () => {
+test('the super admin of a system passes its checks, without any top-level section', () => {
   const p = { ...profile([]), super_apps: [{ code: 'orders', name: 'Orders' }] }
-  expect(adminSections(p).map((s) => s.key)).toEqual(['apps'])
+  expect(adminSections(p)).toEqual([])
   expect(resolveApp(app, 'hidden', p)).toEqual({})
   expect(resolveApp({ ...app, code: 'billing' }, 'hidden', p)).toEqual({ denied: true })
 })
 
+test('one menu: a group per app, then the top-level administration', () => {
+  const t = (k: string) => k
+  const apps = [{ ...app, name: 'Orders' }, { code: 'billing', name: 'Billing', pages: [{ path: 'invoices', title: 'Invoices', menu: true }] }]
+  const menu = (p: Profile, path: string, standalone = false) => navGroups(apps, p, path, t, standalone).map((g) => `${g.key}: ${g.items.map((i) => (i.active ? `[${i.href}]` : i.href)).join(' ')}`)
+
+  expect(menu(profile([], true), '/orders/list/12')).toEqual([
+    'orders: /orders/refunds [/orders/list] /orders/_access',
+    'billing: /billing/invoices /billing/_access',
+    '_admin: /_admin/admins /_admin/roles /_admin/apps /_admin/permissions /_admin/audit',
+  ])
+  expect(menu(profile([], true), '/_admin/apps/orders')[2]).toContain('[/_admin/apps]')
+  expect(menu(profile([]), '/billing/invoices')).toEqual(['orders: /orders/list', 'billing: [/billing/invoices]'])
+  const lead = { ...profile([]), super_apps: [{ code: 'orders', name: 'Orders' }, { code: 'stock', name: 'Stock' }] }
+  expect(menu(lead, '/stock/_access')).toEqual(['orders: /orders/refunds /orders/list /orders/_access', 'billing: /billing/invoices', 'stock: [/stock/_access]'])
+  expect(menu(profile([], true), '/orders/list', true)).toEqual(['orders: /orders/refunds [/orders/list]', 'billing: /billing/invoices'])
+})
+
+test('menu search matches apps by name or code, and single pages', () => {
+  const item = (label: string) => ({ label, href: `/${label}`, active: false })
+  const groups = [{ key: 'orders', label: '订单系统', items: [item('订单列表'), item('退款审核')] }, { key: 'billing', label: '账务', items: [item('退款流水'), item('发票')] }]
+  const found = (q: string) => filterGroups(groups, q).map((g) => [g.key, ...g.items.map((i) => i.label)])
+  expect(found(' ')).toEqual([['orders', '订单列表', '退款审核'], ['billing', '退款流水', '发票']])
+  expect(found('ORDER')).toEqual([['orders', '订单列表', '退款审核']])
+  expect(found('退款')).toEqual([['orders', '退款审核'], ['billing', '退款流水']])
+  expect(found('zzz')).toEqual([])
+})
+
 test('splitPath', () => {
+  expect(splitPath('/orders/_access/')).toEqual(['orders', ACCESS])
   expect(splitPath('/orders/list/12')).toEqual(['orders', 'list/12'])
   expect(splitPath('/orders/')).toEqual(['orders', ''])
   expect(splitPath('/')).toEqual(['', ''])

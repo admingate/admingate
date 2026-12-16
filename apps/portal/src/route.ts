@@ -1,4 +1,4 @@
-import { can, type Page, type Profile } from 'admingate'
+import { can, isSuperOf, type Page, type Profile } from 'admingate'
 
 /** Page whose path is `rest` or a prefix of it ('list' matches 'list' and 'list/12'); the longest wins. */
 export function matchPage(pages: Page[], rest: string): Page | undefined {
@@ -22,6 +22,9 @@ export function resolveApp(app: { code: string; pages: Page[] }, rest: string, p
   return page && !visible(app.code, page, profile) ? { denied: true } : {}
 }
 
+/** /<code>/_access: members, roles and permissions of one app. The portal's page, never a sub-app's. */
+export const ACCESS = '_access'
+
 /** AdminGate's own sections with the permission needed to see each. */
 export const ADMIN_SECTIONS = [
   { key: 'admins', perm: 'admingate/admins:read', icon: 'users' },
@@ -30,9 +33,47 @@ export const ADMIN_SECTIONS = [
   { key: 'permissions', perm: 'admingate/roles:read', icon: 'list' },
   { key: 'audit', perm: 'admingate/audit:read', icon: 'clock' },
 ] as const
-/** The super admin of a system manages it under 'apps', without any AdminGate permission. */
 export const adminSections = (profile: Profile | null) =>
-  ADMIN_SECTIONS.filter((s) => can(profile, 'admingate', s.perm) || (s.key === 'apps' && !!profile?.super_apps?.length))
+  ADMIN_SECTIONS.filter((s) => can(profile, 'admingate', s.perm))
+
+export interface NavItem {
+  label: string
+  href: string
+  icon?: string
+  active: boolean
+}
+export interface NavGroup {
+  key: string
+  label: string
+  items: NavItem[]
+}
+
+/** The one menu of the portal: a group per app (its pages, then members and roles for its super admins),
+ *  and last the top-level administration. Apps not published yet are there for their super admins. */
+export function navGroups(apps: { code: string; name: string; pages: Page[] }[], profile: Profile, path: string, t: (key: string) => string, standalone = false): NavGroup[] {
+  const [first, rest] = splitPath(path)
+  const unpublished = (profile.super_apps ?? []).filter((s) => !apps.some((a) => a.code === s.code)).map((s) => ({ ...s, pages: [] }))
+  const groups = [...apps, ...(standalone ? [] : unpublished)].map((app) => {
+    const current = first === app.code ? matchPage(app.pages, rest) : undefined
+    const items: NavItem[] = menuPages(app, profile).map((p) => ({ label: p.title, href: `/${app.code}/${p.path}`, icon: p.icon, active: p === current }))
+    if (!standalone && isSuperOf(profile, app.code))
+      items.push({ label: t('members.manage'), href: `/${app.code}/${ACCESS}`, icon: 'users', active: first === app.code && rest === ACCESS })
+    return { key: app.code, label: app.name, items }
+  })
+  if (!standalone) {
+    const section = rest.split('/')[0]
+    const items = adminSections(profile).map((s) => ({ label: t(`admin.${s.key}`), href: `/_admin/${s.key}`, icon: s.icon, active: first === '_admin' && s.key === section }))
+    groups.push({ key: '_admin', label: t('admin'), items })
+  }
+  return groups.filter((g) => g.items.length > 0)
+}
+
+/** Groups whose name or code matches keep all their pages, the others only the matching ones. */
+export function filterGroups(groups: NavGroup[], query: string): NavGroup[] {
+  const q = query.trim().toLowerCase()
+  const hit = (s: string) => s.toLowerCase().includes(q)
+  return groups.map((g) => (hit(g.label) || hit(g.key) ? g : { ...g, items: g.items.filter((i) => hit(i.label)) })).filter((g) => g.items.length > 0)
+}
 
 /** Splits '/orders/list/12' into ['orders', 'list/12']. */
 export function splitPath(path: string): [string, string] {
@@ -56,4 +97,6 @@ export const ICONS: Record<string, string> = {
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   menu: 'M4 6h16M4 12h16M4 18h16',
   down: 'm6 9 6 6 6-6',
+  eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  'eye-off': 'M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a18 18 0 0 1-2.2 3.2M6.6 6.6A18 18 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18',
 }

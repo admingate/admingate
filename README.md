@@ -24,7 +24,7 @@ language. Users get one address, one login, and the menus they are allowed to se
 | Part | What it is |
 | --- | --- |
 | `server/` — `admingate-server` | Accounts, per-app and top-level roles, permission codes, route tables, app registry and versions, audit; `/internal/v1/authz` decides every admin request |
-| `apps/portal/` | The portal (React + Chakra UI 3), shipped as static files and an image: login, app switcher, menus, sub-app loading, admin pages |
+| `apps/portal/` | The portal (React + Chakra UI 3), shipped as static files and an image: login, one menu panel with every app and page, sub-app loading, admin pages |
 | `packages/admingate/` — npm `admingate` | The one package a sub-app installs: `defineApp` and `ctx` (framework-agnostic), `admingate/react` (hooks, `<Can>`), `admingate/chakra` (the portal's theme), `admingate/standalone` (local development in the portal frame), and the CLI |
 | `packages/create-admingate/` — npm `create-admingate` | `bun create admingate` — React + Chakra (default) or plain JS template |
 | `cli/` — `admingate` CLI (Go binary; `bunx admingate` downloads and verifies it) | `publish`, `rollback`, `versions`, `push` |
@@ -68,7 +68,7 @@ Publish the two example apps:
    The first start compiles the Go backend; wait until `docker compose -f deploy/docker-compose.yml logs orders-api`
    shows `orders backend on :9000`.
 
-Reload the portal: **Orders** and **Billing** appear in the app switcher. Create another admin
+Reload the portal: **Orders** and **Billing** appear in the menu panel (the button next to the logo). Create another admin
 under **Admin → Admins**, then open Orders → **Members and roles**: add a role with only
 "View orders" and give it to that admin to see menus, buttons and API calls being restricted.
 
