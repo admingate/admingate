@@ -18,8 +18,8 @@ const admins: Admin[] = [
   { id: 3, username: 'bob', name: 'Bob', password: 'bob-password!', enabled: false, is_super: false, role_ids: [2], locked_until: null, fails: 0, created_at: now(), updated_at: now() },
 ]
 const roles = [
-  { id: 1, name: 'Operators', description: 'Day-to-day order handling', permissions: ['demo/order:view', 'admingate/audit:read', 'admingate/roles:read'], created_at: now(), updated_at: now() },
-  { id: 2, name: 'Finance', description: 'Refunds', permissions: ['demo/order:view', 'demo/refund:approve'], created_at: now(), updated_at: now() },
+  { id: 1, app_code: '', name: 'Operators', description: 'Day-to-day order handling', permissions: ['demo/order:view', 'admingate/audit:read', 'admingate/roles:read'], created_at: now(), updated_at: now() },
+  { id: 2, app_code: '', name: 'Finance', description: 'Refunds', permissions: ['demo/order:view', 'demo/refund:approve'], created_at: now(), updated_at: now() },
 ]
 const ADMINGATE = ['admins:read', 'admins:write', 'sessions:write', 'roles:read', 'roles:write', 'permissions:write', 'apps:read', 'apps:write', 'apps:publish', 'keys:write', 'audit:read']
 const permissions = [
@@ -35,11 +35,11 @@ const demoPages = [
   { path: 'refunds', title: 'Refunds', perm: 'refund:approve', menu: true, icon: 'file' },
   { path: 'secret', title: 'Secret', perm: 'secret:view' },
 ]
-type AppRow = { code: string; name: string; entry: string | null; styles: string[]; version: string | null; protocol: number | null; api_base: string; pages: unknown[]; sort: number; enabled: boolean; published_by: string | null; published_at: string | null; created_at: string; updated_at: string }
+type AppRow = { code: string; name: string; entry: string | null; styles: string[]; version: string | null; protocol: number | null; api_base: string; pages: unknown[]; sort: number; group: string; enabled: boolean; published_by: string | null; published_at: string | null; created_at: string; updated_at: string }
 const apps: AppRow[] = [
-  { code: 'demo', name: 'Demo', entry: '/apps/demo/1.1.0/index.js', styles: ['/apps/demo/1.1.0/style.css'], version: '1.1.0', protocol: 1, api_base: '/demo-api', pages: demoPages, sort: 0, enabled: true, published_by: 'admin', published_at: now(), created_at: now(), updated_at: now() },
-  { code: 'broken', name: 'Broken app', entry: '/apps/broken/0.1.0/index.js', styles: [], version: '0.1.0', protocol: 1, api_base: '', pages: [{ path: 'home', title: 'Home', menu: true }], sort: 5, enabled: true, published_by: 'admin', published_at: now(), created_at: now(), updated_at: now() },
-  { code: 'billing', name: 'Billing', entry: null, styles: [], version: null, protocol: null, api_base: '', pages: [], sort: 9, enabled: true, published_by: null, published_at: null, created_at: now(), updated_at: now() },
+  { code: 'demo', name: 'Demo', entry: '/apps/demo/1.1.0/index.js', styles: ['/apps/demo/1.1.0/style.css'], version: '1.1.0', protocol: 1, api_base: '/demo-api', pages: demoPages, sort: 0, group: 'Examples', enabled: true, published_by: 'admin', published_at: now(), created_at: now(), updated_at: now() },
+  { code: 'broken', name: 'Broken app', entry: '/apps/broken/0.1.0/index.js', styles: [], version: '0.1.0', protocol: 1, api_base: '', pages: [{ path: 'home', title: 'Home', menu: true }], sort: 5, group: 'Examples', enabled: true, published_by: 'admin', published_at: now(), created_at: now(), updated_at: now() },
+  { code: 'billing', name: 'Billing', entry: null, styles: [], version: null, protocol: null, api_base: '', pages: [], sort: 9, group: '', enabled: true, published_by: null, published_at: null, created_at: now(), updated_at: now() },
 ]
 const versions: Record<string, { version: string; published_by: string; created_at: string; entry: string; styles: string[] }[]> = {
   demo: ['1.1.0', '1.0.0'].map((v) => ({ version: v, published_by: 'admin', created_at: now(), entry: `/apps/demo/${v}/index.js`, styles: [`/apps/demo/${v}/style.css`] })),
@@ -54,7 +54,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 const err = (status: number, error: string, message: string) => json({ error, message }, status)
 const log = (a: Admin | null, action: string, target_type = '', target_id = '', before: unknown = null, after: unknown = null) =>
   audit.push({ id: audit.length + 1, at: now(), actor_type: 'admin', actor_id: String(a?.id ?? ''), actor_name: a?.username ?? '', action, target_type, target_id, before, after, ip: '127.0.0.1' })
-const info = ({ password: _p, fails: _f, ...a }: Admin) => a
+const info = ({ password: _p, fails: _f, ...a }: Admin) => ({ ...a, super_apps: [], app_roles: [] })
 const permsOf = (a: Admin) => [...new Set(roles.filter((r) => a.role_ids.includes(r.id)).flatMap((r) => r.permissions))].sort()
 const appInfo = (a: AppRow) => a
 
@@ -157,7 +157,7 @@ async function handle(req: Request): Promise<Response> {
     if (p === '/v1/admin/apps' && m === 'POST') {
       if (!can('apps:write')) return need('apps:write')!
       if (apps.some((a) => a.code === body.code)) return err(409, 'conflict', 'app exists')
-      const a: AppRow = { code: body.code, name: body.name, entry: null, styles: [], version: null, protocol: null, api_base: body.api_base ?? '', pages: [], sort: body.sort ?? 0, enabled: true, published_by: null, published_at: null, created_at: now(), updated_at: now() }
+      const a: AppRow = { code: body.code, name: body.name, entry: null, styles: [], version: null, protocol: null, api_base: body.api_base ?? '', pages: [], sort: body.sort ?? 0, group: body.group ?? '', enabled: true, published_by: null, published_at: null, created_at: now(), updated_at: now() }
       apps.push(a)
       log(me, 'app.created', 'app', a.code, null, a)
       return json(a, 201)
@@ -167,7 +167,7 @@ async function handle(req: Request): Promise<Response> {
       if (!a) return err(404, 'not_found', 'no such app')
       if (!can('apps:write')) return need('apps:write')!
       const before = { ...a }
-      for (const k of ['name', 'sort', 'enabled', 'api_base'] as const) if (k in body) (a as Record<string, unknown>)[k] = body[k]
+      for (const k of ['name', 'group', 'sort', 'enabled', 'api_base'] as const) if (k in body) (a as Record<string, unknown>)[k] = body[k]
       a.updated_at = now()
       log(me, 'app.updated', 'app', a.code, before, a)
       return json(a)
@@ -234,7 +234,7 @@ async function handle(req: Request): Promise<Response> {
     if (p === '/v1/admin/roles' && m === 'GET') return need('roles:read') ?? json({ items: roles })
     if (p === '/v1/admin/roles' && m === 'POST') {
       if (!can('roles:write')) return need('roles:write')!
-      const role = { id: ++seq, name: body.name, description: body.description ?? '', permissions: body.permissions ?? [], created_at: now(), updated_at: now() }
+      const role = { id: ++seq, app_code: '', name: body.name, description: body.description ?? '', permissions: body.permissions ?? [], created_at: now(), updated_at: now() }
       roles.push(role)
       log(me, 'role.created', 'role', String(role.id), null, role)
       return json(role, 201)

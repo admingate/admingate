@@ -119,7 +119,7 @@ roles(id bigserial pk, app_code text default '' /* '' = top-level role */, name 
 role_permissions(role_id → roles on delete cascade, perm text, pk(role_id, perm))
 admin_roles(admin_id → admins on delete cascade, role_id → roles on delete cascade, pk(admin_id, role_id))
 apps(code text pk, name text, entry text null, styles jsonb default '[]', version text null, protocol int null,
-     api_base text default '', pages jsonb default '[]', sort int default 0, enabled bool default true,
+     api_base text default '', pages jsonb default '[]', sort int default 0, group_name text default '', enabled bool default true,
      published_by text, published_at timestamptz, created_at, updated_at)
 app_admins(app_code → apps on delete cascade, admin_id → admins on delete cascade, created_at,
            pk(app_code, admin_id)) /* super admins of one app */
@@ -157,8 +157,8 @@ All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code
 | `POST /v1/auth/password` | JWT | `{old_password,new_password}` → 204; revokes the admin's other sessions |
 | `GET /v1/apps` | JWT | → `{"items":[App]}`: enabled, published apps where the user has ≥1 permission of that app or is its super admin (super: all). Sorted by `sort, code`. |
 | `GET /v1/admin/apps` | `apps:read` | → all apps incl. disabled/unpublished, `AppAdmin` |
-| `POST /v1/admin/apps` | `apps:write` | `{code,name,sort?,api_base?}` → `AppAdmin` + `"super_admin":"<username>"` 201: the account created as its super admin (§2.2) |
-| `PATCH /v1/admin/apps/{code}` | `apps:write` | `{name?,sort?,enabled?,api_base?}` → `AppAdmin` |
+| `POST /v1/admin/apps` | `apps:write` | `{code,name,group?,sort?,api_base?}` → `AppAdmin` + `"super_admin":"<username>"` 201: the account created as its super admin (§2.2) |
+| `PATCH /v1/admin/apps/{code}` | `apps:write` | `{name?,group?,sort?,enabled?,api_base?}` → `AppAdmin` |
 | `GET /v1/admin/apps/{code}/versions` | `apps:read`, or publish key of `code` | → `{"items":[AppVersion]}` newest first (`admingate versions` uses it with `ADMINGATE_PUBLISH_KEY`) |
 | `POST /v1/apps/register` | publish key of `code`, or JWT + `apps:publish` | `RegisterRequest` → `{"app":AppAdmin,"pruned":["<version>",...]}`. Creates the app if missing (JWT only) with its super admin `<code>-admin` (§2.2). 409 if that version already exists. 400 `unsupported_protocol` unless `protocol` = 1. |
 | `POST /v1/apps/rollback` | publish key of `code`, or JWT + `apps:publish` | `{code,version}` → `AppAdmin` |
@@ -176,7 +176,7 @@ All bodies are JSON (`Content-Type: application/json`). Errors: `{"error":"<code
 | `GET /v1/admin/admins/{id}/sessions` | `admins:read` | → `{"items":[Session]}` active sessions |
 | `DELETE /v1/admin/admins/{id}/sessions/{sid}` | `sessions:write` | → 204 |
 | `DELETE /v1/admin/admins/{id}/sessions` | `sessions:write` | → 204 (all) |
-| `GET /v1/admin/roles` | `roles:read` | → `{"items":[Role]}`: top-level roles |
+| `GET /v1/admin/roles` | `roles:read` | → `{"items":[Role]}`: every role, the top-level ones (`app_code` = `""`) first; `PATCH` and `DELETE` below touch top-level roles only |
 | `POST /v1/admin/roles` | `roles:write` | `{name,description?,permissions:[fullcode]}` → `Role` 201 |
 | `PATCH /v1/admin/roles/{id}` | `roles:write` | same fields optional → `Role` |
 | `DELETE /v1/admin/roles/{id}` | `roles:write` | → 204 |
@@ -188,7 +188,7 @@ Shapes:
 
 ```
 Profile     {id, username, name, is_super, super_apps:[{code,name}], roles:[{id,app_code,name}], permissions:[fullcode]}   // super: permissions = []
-App         {code, name, entry, styles:[url], version, protocol, api_base, pages:[Page], sort}
+App         {code, name, entry, styles:[url], version, protocol, api_base, pages:[Page], sort, group}   // group: heading in the menu panel, "" = none
 AppAdmin    App + {enabled, published_by, published_at, created_at, updated_at}   // entry/version/protocol may be null
 AppVersion  {version, name, entry, styles, protocol, api_base, pages, published_by, created_at, current:bool}
 Page        {path, title, perm?, menu?, icon?}       // perm is a SHORT code, as written in the sub-app
@@ -280,7 +280,7 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 - Events: `logout`, `token` (new access token), `profile` (permissions changed after a refresh of profile; portal refetches profile every 60 s and on focus).
 - `ctx.getToken()` refreshes when the token expires within 60 s or a quarter of its lifetime (`exp − iat`), whichever is shorter; concurrent callers share one refresh.
 - Missing capabilities: `defineApp` hands `mount` a `ctx` that throws `admingate: ctx.<name> is not provided by this portal (protocol <n>); upgrade the portal` when the app reads an `AppContext` member its shell knows but the portal's `ctx` lacks (a sub-app built against a newer shell on an older portal). Other unknown properties read as `undefined`.
-- `Page.icon` names the portal knows: `home`, `list`, `form`, `file`, `users`, `shield`, `key`, `box`, `chart`, `clock`, `settings`, `menu`, `down`, `eye`, `eye-off`. Unknown names render no icon; names are only ever added.
+- `Page.icon` names the portal knows: `home`, `list`, `form`, `file`, `users`, `shield`, `key`, `box`, `chart`, `clock`, `settings`, `menu`, `down`, `eye`, `eye-off`, `more`. Unknown names render no icon; names are only ever added.
 
 `/admingate-portal.json` (served next to the portal's index.html): `{"name":"admingate-portal","version":"<portal version>","protocols":[1]}`.
 
@@ -289,8 +289,9 @@ defineApp({ code, name, pages, mount(el, ctx), unmount(el) }) // returns the sam
 - React + Chakra UI 3, rendered inside a Shadow DOM (`#admingate` host). Chakra config: `cssVarsRoot: ":host"`, preflight scoped to the shadow root, emotion cache `container` = shadow root, portals/toasts rendered inside the shadow root.
 - The sub-app container is a light-DOM child of the host, projected through a `<slot>`; sub-app styles stay in the light DOM.
 - Runtime config `GET /config.json`: `{ "title": "AdminGate", "logo": "/logo.svg", "primaryColor": "#2563eb", "locale": "zh-CN"|"en", "server": "/api", "messages": { "<locale>": { key: text } } }` — all optional. `primaryColor` is also exposed to sub-apps as the CSS variable `--admingate-primary` on `document.documentElement`.
-- Navigation: a top bar and one menu panel, no sidebar. The bar shows the current app and page; its button opens the panel with a group per app (the pages with `menu: true` the user may see, then members and roles for its super admins) and, apart from them, the top-level administration, with a search field. Every app has its own mark (first letter of its name) and colour, derived from its code; inside an app the top bar wears that colour and the browser tab shows the app's name.
-- Reserved routes (never app codes, §2): `/login`, `/_admin/*` (admins, top-level roles, apps — members, roles, permissions, settings, versions, rollback, keys —, permissions, audit), `/_account` (change password). Admin pages only show sections the user has permissions for; `/<code>/_access` is the portal's own page inside every app: members, roles and permissions for the app's super admins, listed in the menu with the app's pages; a sub-app cannot use that path.
+- Navigation: a top bar and one menu panel, no sidebar. The bar shows the current app and its pages as tabs (on narrow screens only the current page); the button with the app's name opens the panel: apps under the headings of their `group` (those without one last), each with the pages with `menu: true` the user may see, and the top-level administration on a row of its own, with a search field. Every app has its own mark (first letter of its name) and colour, derived from its code; inside an app the top bar wears a pale tint of it and the browser tab shows the app's name.
+- Lists of accounts, roles, permissions and apps are split into sections in that same order. An account with access to several apps is listed under each of them.
+- Reserved routes (never app codes, §2): `/login`, `/_admin/*` (accounts, roles, apps — settings, versions, rollback, keys —, permissions, audit), `/_account` (change password). Admin pages only show sections the user has permissions for; `/<code>/_access` is the portal's own page inside every app: members, roles and permissions for the app's super admins, the only place they are managed app by app, opened from the people icon beside the app's name in the panel; a sub-app cannot use that path.
 - Sign-in page: "Remember username and password" keeps the username in `localStorage` and hands the password to the browser's password manager (Credential Management API where available, otherwise the browser's own offer to save). The password is never written to `localStorage`, which every sub-app can read.
 - Library build `admingate/portal` exports `start({ container, config, localApp? })` (prebuilt, bundles React/Chakra). `runStandalone(app, opts?)` from `admingate/standalone` (a separate entry, so production builds never reference the portal) does `import('admingate/portal')` and calls `start` with `localApp = app`: the frame shows only that app, uses `opts.server` (default `import.meta.env.VITE_ADMINGATE_SERVER`) and `opts.apiBase` (default `import.meta.env.VITE_API_BASE`), and logs in through the dev-login flow (§3).
 - CSP (set by the web server, see `deploy/nginx.conf`): `script-src https://$host/assets/ https://$host/apps/; object-src 'none'; base-uri 'self'`.

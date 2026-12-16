@@ -47,6 +47,7 @@ type App struct {
 	APIBase  string          `json:"api_base"`
 	Pages    json.RawMessage `json:"pages"`
 	Sort     int             `json:"sort"`
+	Group    string          `json:"group"`
 }
 
 type AppAdmin struct {
@@ -58,7 +59,7 @@ type AppAdmin struct {
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
-const appCols = "code, name, entry, styles, version, protocol, api_base, pages, sort, enabled, published_by, published_at, created_at, updated_at"
+const appCols = "code, name, entry, styles, version, protocol, api_base, pages, sort, group_name, enabled, published_by, published_at, created_at, updated_at"
 
 func (s *Server) handleMyApps(w http.ResponseWriter, r *http.Request, p *principal) {
 	all, err := collect[AppAdmin](r.Context(), s.db, "select "+appCols+" from apps where enabled and version is not null order by sort, code")
@@ -81,9 +82,9 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request, _ *princ
 
 func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *principal) {
 	var req struct {
-		Code, Name string
-		Sort       int
-		APIBase    string `json:"api_base"`
+		Code, Name, Group string
+		Sort              int
+		APIBase           string `json:"api_base"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -110,7 +111,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *prin
 			return errf(409, "conflict", "already exists")
 		}
 		out.SuperAdmin = admin
-		out.AppAdmin, err = one[AppAdmin](ctx, tx, "update apps set sort = $2, api_base = $3 where code = $1 returning "+appCols, req.Code, req.Sort, req.APIBase)
+		out.AppAdmin, err = one[AppAdmin](ctx, tx, "update apps set sort = $2, api_base = $3, group_name = $4 where code = $1 returning "+appCols, req.Code, req.Sort, req.APIBase, strings.TrimSpace(req.Group))
 		if err != nil || req.APIBase == "" {
 			return err
 		}
@@ -126,6 +127,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request, p *prin
 func (s *Server) handleUpdateApp(w http.ResponseWriter, r *http.Request, p *principal) {
 	var req struct {
 		Name    *string
+		Group   *string
 		Sort    *int
 		Enabled *bool
 		APIBase *string `json:"api_base"`
@@ -145,8 +147,8 @@ func (s *Server) handleUpdateApp(w http.ResponseWriter, r *http.Request, p *prin
 			return err
 		}
 		if after, err = one[AppAdmin](ctx, tx, `update apps set name = coalesce($2, name), sort = coalesce($3, sort),
-				enabled = coalesce($4, enabled), api_base = coalesce($5, api_base), updated_at = now()
-			where code = $1 returning `+appCols, code, req.Name, req.Sort, req.Enabled, req.APIBase); err != nil {
+				enabled = coalesce($4, enabled), api_base = coalesce($5, api_base), group_name = coalesce(trim($6), group_name), updated_at = now()
+			where code = $1 returning `+appCols, code, req.Name, req.Sort, req.Enabled, req.APIBase, req.Group); err != nil {
 			return err
 		}
 		return audit(ctx, tx, p.actor(r, s), "app.updated", "app", code, before, after)

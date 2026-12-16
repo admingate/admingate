@@ -275,6 +275,7 @@ bun create admingate orders
 | `protocol` | `1` | 子应用接入协议版本，壳库自动写入 |
 | `api_base` | `https://orders-api.example.com` | 本系统业务后端地址，`ctx.request()` 使用 |
 | `pages` | 清单里的页面 | 门户据此渲染菜单、拦截无权限页面 |
+| `group` | 交易 | 在菜单面板和管理列表里归到哪个标题下，留空则不分组 |
 | `sort`、`enabled` | `20`、`true` | 菜单面板里的顺序；关闭后不再展示 |
 
 ### 加载过程

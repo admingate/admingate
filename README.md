@@ -53,7 +53,7 @@ Publish the two example apps:
    ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081 --service-key-file bin/billing.key
    ```
 2. Each app got its own super admin, `orders-admin` and `billing-admin`. In the portal, under
-   **Admin → Admins**, reset their passwords to hand the accounts over. (You can skip this for now:
+   **Admin → Accounts**, reset their passwords to hand the accounts over. (You can skip this for now:
    as top-level super admin you may do everything in every app.)
 3. Publish the frontends (each one builds, uploads to `deploy/data/apps/` and registers; sign in as `admin` when asked):
    ```bash
@@ -69,7 +69,7 @@ Publish the two example apps:
    shows `orders backend on :9000`.
 
 Reload the portal: **Orders** and **Billing** appear in the menu panel (the button next to the logo). Create another admin
-under **Admin → Admins**, then open Orders → **Members and roles**: add a role with only
+under **Admin → Accounts**, then open Orders → **Members and roles**: add a role with only
 "View orders" and give it to that admin to see menus, buttons and API calls being restricted.
 
 ## Writing a sub-app

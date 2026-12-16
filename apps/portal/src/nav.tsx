@@ -1,8 +1,9 @@
-import { Box, Button, Center, Flex, Input, Link, Stack, Text } from '@chakra-ui/react'
+import { Box, Button, Center, Flex, Grid, Input, Link, Stack, Text } from '@chakra-ui/react'
 import { navigate } from 'admingate'
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Icon, useHub } from './hub'
-import { filterGroups, type NavGroup, type NavItem } from './route'
+import { byGroup, filterGroups, type NavGroup, type NavItem } from './route'
+import { appColor, Mark } from './systems'
 
 export const go = (href: string) => (e: MouseEvent) => {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
@@ -10,37 +11,42 @@ export const go = (href: string) => (e: MouseEvent) => {
   navigate(href)
 }
 
-export const appColor = (hue: number) => `oklch(0.52 0.15 ${hue})`
-export const appTint = (hue: number) => `oklch(0.94 0.035 ${hue})`
+const markOf = (g: NavGroup, size?: string) => <Mark label={g.hue === undefined ? undefined : g.label} hue={g.hue} size={size} />
 
-/** The app's mark: first letter of its name on its colour; a gear for the administration. */
-function Mark({ group, size }: { group: NavGroup; size: string }) {
+/** The pages of the place one is in, side by side in the top bar. */
+export function NavTabs({ group }: { group: NavGroup }) {
   return (
-    <Center
-      boxSize={size} flexShrink={0} borderRadius="md" color="white" fontWeight="semibold" textStyle="xs" aria-hidden="true"
-      style={{ background: group.hue === undefined ? 'var(--chakra-colors-gray-600)' : appColor(group.hue) }}
-    >
-      {group.hue === undefined ? <Icon name="settings" size={14} /> : [...group.label][0]?.toUpperCase()}
-    </Center>
+    <Flex as="nav" aria-label={group.label} flex="1" minW="0" alignSelf="stretch" gap="1" overflowX="auto" display={{ base: 'none', md: 'flex' }} css={{ scrollbarWidth: 'none' }}>
+      {group.items.map((i) => (
+        <Link
+          key={i.href} href={i.href} onClick={go(i.href)} aria-current={i.active ? 'page' : undefined}
+          display="flex" alignItems="center" px="3" textStyle="sm" whiteSpace="nowrap" textDecoration="none" outlineOffset="-3px"
+          color={i.active ? 'fg' : 'fg.muted'} fontWeight={i.active ? 'semibold' : 'normal'} _hover={{ color: 'fg' }}
+          borderBottomWidth="2px" borderColor="transparent" borderTopWidth="2px" borderTopColor="transparent"
+          style={i.active ? { borderBottomColor: group.hue === undefined ? 'var(--chakra-colors-gray-600)' : appColor(group.hue) } : undefined}
+        >
+          {i.label}
+        </Link>
+      ))}
+    </Flex>
   )
 }
 
-/** The portal's only navigation: a button naming the current place, opening a panel with every app and page. */
-export function NavPanel({ groups, path }: { groups: NavGroup[]; path: string }) {
+/** The switch between apps: a button naming the current one, opening a panel with every app and page. */
+export function NavPanel({ groups, here }: { groups: NavGroup[]; here?: NavGroup }) {
   const { t } = useHub()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  useEffect(() => setOpen(false), [path])
+  const page = here?.items.find((i) => i.active)
+  useEffect(() => setOpen(false), [here?.key, page?.href])
   useEffect(() => setQuery(''), [open])
 
-  const here = groups.find((g) => path.split('/')[1] === g.key)
-  const page = here?.items.find((i) => i.active)
   const shown = filterGroups(groups, query)
   const first = shown[0]?.items[0]
   const top = shown.find((g) => g.hue === undefined)
-  const apps = shown.filter((g) => g.hue !== undefined)
+  const parts = byGroup(shown.filter((g) => g.hue !== undefined))
   const close = () => {
     setOpen(false)
     trigger.current?.focus()
@@ -57,16 +63,16 @@ export function NavPanel({ groups, path }: { groups: NavGroup[]; path: string })
     if (e.defaultPrevented) setOpen(false)
   }
   return (
-    <Box ref={root} onKeyDown={onKeyDown} onBlur={onBlur} minW="0">
+    <Box ref={root} onKeyDown={onKeyDown} onBlur={onBlur} minW="0" flexShrink={{ md: 0 }}>
       <Button
-        ref={trigger} colorPalette="gray" variant={open ? 'subtle' : 'ghost'} size="sm" maxW="full"
+        ref={trigger} colorPalette="gray" variant={open ? 'subtle' : 'ghost'} size="sm" px="2" maxW="full"
         aria-expanded={open} aria-controls="nav-panel" onClick={() => setOpen(!open)}
       >
-        {here && <Mark group={here} size="6" />}
+        {here && markOf(here, '6')}
         <Text truncate fontWeight="semibold">
           {here?.label ?? t('menu')}
           {page && (
-            <Text as="span" fontWeight="normal" color="fg.muted">
+            <Text as="span" fontWeight="normal" color="fg.muted" display={{ md: 'none' }}>
               {' / '}
               {page.label}
             </Text>
@@ -78,49 +84,65 @@ export function NavPanel({ groups, path }: { groups: NavGroup[]; path: string })
       </Button>
       {open && (
         <>
-          <Box position="fixed" inset="0" top="52px" bg="blackAlpha.500" onClick={close} />
+          <Box position="fixed" inset="0" top="52px" bg="blackAlpha.400" onClick={close} />
           <Box
-            as="nav" id="nav-panel" aria-label={t('menu')} position="absolute" top="100%" insetX="0" bg="bg.muted" borderBottomWidth="1px" shadow="lg"
-            maxH="calc(100dvh - 52px)" overflowY="auto" px={{ base: '4', md: '6' }} py="5"
+            as="nav" id="nav-panel" aria-label={t('menu')} position="absolute" top="100%" insetX="0" bg="bg" shadow="lg"
+            maxH="calc(100dvh - 52px)" overflowY="auto" px={{ base: '4', md: '6' }} pt="3" pb="1"
           >
-            <Flex gap="3" mb="5" align="center" wrap="wrap">
-              <Box
-                as="form" flex="1 1 260px" maxW="420px"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  if (!first) return
-                  navigate(first.href)
-                  setOpen(false)
-                }}
-              >
-                <Input
-                  bg="bg" autoFocus type="search" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t('nav.search')} aria-label={t('nav.search')}
-                />
-              </Box>
-              {/* The portal's own administration is not one of the apps: it stays apart from them. */}
-              {top && (
-                <Flex align="center" wrap="wrap" gap="1" ms={{ md: 'auto' }} role="group" aria-label={top.label}>
-                  <Mark group={top} size="6" />
-                  <Text fontWeight="semibold" textStyle="sm" ms="1" me="1">{top.label}</Text>
-                  {top.items.map((i) => <NavLink key={i.href} item={i} onClick={follow(i.href)} />)}
-                </Flex>
-              )}
-            </Flex>
-            {shown.length === 0 && <Text color="fg.muted" pb="2">{t('nav.none')}</Text>}
-            <Box css={{ columnWidth: '220px', columnGap: '1rem' }}>
-              {apps.map((g) => (
-                <Box key={g.key} mb="4" bg="bg" borderRadius="lg" borderWidth="1px" overflow="hidden" css={{ breakInside: 'avoid' }} role="group" aria-label={g.label}>
-                  <Flex align="center" gap="2.5" px="3" py="2.5" style={{ background: appTint(g.hue!) }}>
-                    <Mark group={g} size="7" />
-                    <Text fontWeight="semibold" truncate>{g.label}</Text>
-                  </Flex>
-                  <Stack gap="0.5" p="1.5">
-                    {g.items.map((i) => <NavLink key={i.href} item={i} onClick={follow(i.href)} />)}
-                  </Stack>
-                </Box>
-              ))}
+            <Box
+              as="form" mb="3" w={{ base: 'full', md: '320px' }}
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!first) return
+                navigate(first.href)
+                setOpen(false)
+              }}
+            >
+              <Input
+                size="sm" autoFocus type="search" autoComplete="off" value={query} onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('nav.search')} aria-label={t('nav.search')}
+              />
             </Box>
+            {shown.length === 0 && <Text color="fg.muted" pb="4">{t('nav.none')}</Text>}
+            {parts.map((part) => (
+              <Part key={part.name} title={part.name || (parts.length > 1 ? t('nav.other') : t('admin.apps'))}>
+                <Grid templateColumns="repeat(auto-fill, minmax(164px, 1fr))" gapX="4" gapY="3">
+                  {part.items.map((g) => {
+                    const pages = g.items.filter((i) => !i.manage)
+                    const manage = g.items.find((i) => i.manage)
+                    const lead = g.items[0]!
+                    return (
+                      <Box key={g.key} role="group" aria-label={g.label} minW="0">
+                        <Flex align="center" gap="1">
+                          <Link
+                            href={lead.href} onClick={follow(lead.href)} display="flex" alignItems="center" gap="2" px="2" py="1" minW="0" borderRadius="md"
+                            color="fg" fontWeight="semibold" textStyle="sm" textDecoration="none" _hover={{ bg: 'bg.muted' }}
+                          >
+                            {markOf(g)}
+                            <Text truncate>{g.label}</Text>
+                          </Link>
+                          {manage && (
+                            <Link
+                              href={manage.href} onClick={follow(manage.href)} aria-label={`${g.label}: ${manage.label}`} title={manage.label} aria-current={manage.active ? 'page' : undefined}
+                              color={manage.active ? 'fg' : 'fg.subtle'} bg={manage.active ? 'bg.emphasized' : undefined} borderRadius="md" _hover={{ bg: 'bg.muted', color: 'fg' }}
+                            >
+                              <Center boxSize="7"><Icon name="users" size={14} /></Center>
+                            </Link>
+                          )}
+                        </Flex>
+                        <Stack gap="0">{pages.map((i) => <PanelLink key={i.href} item={i} indent onClick={follow(i.href)} />)}</Stack>
+                      </Box>
+                    )
+                  })}
+                </Grid>
+              </Part>
+            ))}
+            {/* The portal's own administration is not one of the apps: it stays apart from them. */}
+            {top && (
+              <Part title={top.label}>
+                <Flex wrap="wrap" gap="1">{top.items.map((i) => <PanelLink key={i.href} item={i} onClick={follow(i.href)} />)}</Flex>
+              </Part>
+            )}
           </Box>
         </>
       )}
@@ -128,16 +150,24 @@ export function NavPanel({ groups, path }: { groups: NavGroup[]; path: string })
   )
 }
 
-function NavLink({ item, onClick }: { item: NavItem; onClick(e: MouseEvent): void }) {
+function Part({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Grid templateColumns={{ base: '1fr', lg: '112px 1fr' }} gap={{ base: '1', lg: '4' }} borderTopWidth="1px" py="2.5">
+      <Text textStyle="sm" color="fg.muted" py="1">{title}</Text>
+      {children}
+    </Grid>
+  )
+}
+
+function PanelLink({ item, indent, onClick }: { item: NavItem; indent?: boolean; onClick(e: MouseEvent): void }) {
   return (
     <Link
       href={item.href} onClick={onClick} aria-current={item.active ? 'page' : undefined}
-      display="flex" alignItems="center" gap="2.5" px="2.5" py="1.5" borderRadius="md" textStyle="sm" textDecoration="none"
-      color={item.active ? 'brand.fg' : 'fg.muted'} bg={item.active ? 'brand.subtle' : undefined} fontWeight={item.active ? 'medium' : 'normal'}
-      _hover={{ bg: item.active ? 'brand.subtle' : 'bg.emphasized', color: item.active ? 'brand.fg' : 'fg' }}
+      display="block" ps={indent ? '9' : '2'} pe="2" py={indent ? { base: '1', md: '0.5' } : '1'} borderRadius="md" textStyle="sm" textDecoration="none" truncate
+      color={item.active ? 'fg' : 'fg.muted'} bg={item.active ? 'bg.emphasized' : undefined} fontWeight={item.active ? 'medium' : 'normal'}
+      _hover={{ bg: item.active ? 'bg.emphasized' : 'bg.muted', color: 'fg' }}
     >
-      <Flex w="4" flexShrink={0}><Icon name={item.icon} /></Flex>
-      <Text truncate>{item.label}</Text>
+      {item.label}
     </Link>
   )
 }

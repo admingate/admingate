@@ -275,6 +275,7 @@ Each sub-app has one row in the registry, written automatically by the publish t
 | `protocol` | `1` | Sub-app protocol version, written automatically by the shell |
 | `api_base` | `https://orders-api.example.com` | Address of this system's backend, used by `ctx.request()` |
 | `pages` | Pages from the manifest | The portal renders menus and blocks pages without permission from it |
+| `group` | Trading | Heading the system is listed under in the menu panel and the admin lists; empty for none |
 | `sort`, `enabled` | `20`, `true` | Order in the menu panel; disabled systems are no longer shown |
 
 ### Loading

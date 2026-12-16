@@ -43,7 +43,7 @@ docker compose -f deploy/docker-compose.yml exec server /admingate-server init-a
    ./bin/admingate push --file examples/orders-backend-go/admingate.yaml --server http://localhost:8081 --service-key-file bin/orders.key
    ./bin/admingate push --file examples/billing-vanilla/admingate.yaml --server http://localhost:8081 --service-key-file bin/billing.key
    ```
-2. 每个系统都有了自己的超级管理员账号：`orders-admin` 和 `billing-admin`。在门户「管理 → 管理员」里给它们重置密码，再交给负责人。（现在可以先跳过：你是顶层超级管理员，所有系统都能管。）
+2. 每个系统都有了自己的超级管理员账号：`orders-admin` 和 `billing-admin`。在门户「管理 → 账号」里给它们重置密码，再交给负责人。（现在可以先跳过：你是顶层超级管理员，所有系统都能管。）
 3. 发布前端（构建、上传到 `deploy/data/apps/`、注册；按提示用 `admin` 登录）：
    ```bash
    (cd examples/orders-react && ../../bin/admingate publish --env local)
@@ -56,7 +56,7 @@ docker compose -f deploy/docker-compose.yml exec server /admingate-server init-a
    ```
    第一次启动要先编译 Go 后端，等 `docker compose -f deploy/docker-compose.yml logs orders-api` 里出现 `orders backend on :9000` 再刷新。
 
-刷新门户，点标题右边的按钮展开菜单面板，里面就有 **Orders** 和 **Billing**。在「管理 → 管理员」再建一个账号，然后进入 Orders 的「成员与角色」，建一个只有“View orders”的角色并分给他，可以看到菜单、按钮和接口都按权限受限。
+刷新门户，点标题右边的按钮展开菜单面板，里面就有 **Orders** 和 **Billing**。在「管理 → 账号」再建一个账号，然后进入 Orders 的「成员与角色」，建一个只有“View orders”的角色并分给他，可以看到菜单、按钮和接口都按权限受限。
 
 ## 开发子应用
 

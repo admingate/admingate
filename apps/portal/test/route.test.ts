@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Profile } from 'admingate'
 import { readdirSync, readFileSync } from 'node:fs'
-import { ACCESS, adminSections, ADMIN_SECTIONS, appHues, filterGroups, ICONS, matchPage, navGroups, resolveApp, splitPath } from '../src/route'
+import { ACCESS, adminSections, ADMIN_SECTIONS, appHues, byGroup, filterGroups, ICONS, matchPage, navGroups, resolveApp, splitPath } from '../src/route'
 
 const profile = (permissions: string[], is_super = false): Profile => ({ id: 1, username: 'u', name: 'U', is_super, roles: [], permissions })
 const app = {
@@ -62,6 +62,15 @@ test('one menu: a group per app, then the top-level administration', () => {
   const lead = { ...profile([]), super_apps: [{ code: 'orders', name: 'Orders' }, { code: 'stock', name: 'Stock' }] }
   expect(menu(lead, '/stock/_access')).toEqual(['orders: /orders/refunds /orders/list /orders/_access', 'billing: /billing/invoices', 'stock: [/stock/_access]'])
   expect(menu(profile([], true), '/orders/list', true)).toEqual(['orders: /orders/refunds [/orders/list]', 'billing: /billing/invoices'])
+})
+
+test('apps are laid out by group, ungrouped ones last; search also matches the group', () => {
+  const page = [{ path: 'home', title: 'Home', menu: true }]
+  const apps = [{ code: 'a', name: 'A', pages: page }, { code: 'b', name: 'B', group: 'Trade', pages: page }, { code: 'c', name: 'C', group: 'Ops', pages: page }, { code: 'd', name: 'D', group: 'Trade', pages: page }]
+  expect(byGroup(apps).map((g) => `${g.name}: ${g.items.map((a) => a.code).join(' ')}`)).toEqual(['Trade: b d', 'Ops: c', ': a'])
+  const groups = navGroups(apps, profile([], true), '/b/home', (k) => k)
+  expect(groups.find((g) => g.key === 'b')!.items.map((i) => !!i.manage)).toEqual([false, true])
+  expect(filterGroups(groups, 'trade').map((g) => g.key)).toEqual(['b', 'd'])
 })
 
 test('every app has its own lasting colour', () => {

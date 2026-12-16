@@ -349,8 +349,9 @@ type role struct {
 
 const roleCols = `id, app_code, name, description, array(select perm from role_permissions where role_id = roles.id order by 1), created_at, updated_at`
 
+// handleListRoles: the roles of one app, or at the top level every role, its own first.
 func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request, _ *principal) {
-	list[role](s, w, r, "select "+roleCols+" from roles where app_code = $1 order by name", r.PathValue("code"))
+	list[role](s, w, r, "select "+roleCols+" from roles where $1 = '' or app_code = $1 order by app_code, name", r.PathValue("code"))
 }
 
 type roleReq struct {

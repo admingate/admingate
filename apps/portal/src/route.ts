@@ -41,13 +41,24 @@ export interface NavItem {
   href: string
   icon?: string
   active: boolean
+  /** The portal's own page about an app, not one of the app's. */
+  manage?: boolean
 }
 export interface NavGroup {
   key: string
   label: string
   /** The app's own colour; the top-level administration has none. */
   hue?: number
+  /** The heading it is listed under, '' for none. */
+  group?: string
   items: NavItem[]
+}
+
+/** Parts in the order their first item appears, those without a heading last. */
+export function byGroup<I extends { group?: string }>(items: I[]): { name: string; items: I[] }[] {
+  const parts = new Map<string, I[]>()
+  for (const i of items) parts.set(i.group ?? '', [...(parts.get(i.group ?? '') ?? []), i])
+  return [...parts].map(([name, items]) => ({ name, items })).sort((a, b) => Number(!a.name) - Number(!b.name))
 }
 
 const HUES = 12
@@ -69,19 +80,24 @@ export function appHues(codes: string[]): Map<string, number> {
   return hues
 }
 
-/** The one menu of the portal: a group per app (its pages, then members and roles for its super admins),
- *  and last the top-level administration. Apps not published yet are there for their super admins. */
-export function navGroups(apps: { code: string; name: string; pages: Page[] }[], profile: Profile, path: string, t: (key: string) => string, standalone = false): NavGroup[] {
-  const [first, rest] = splitPath(path)
-  const unpublished = (profile.super_apps ?? []).filter((s) => !apps.some((a) => a.code === s.code)).map((s) => ({ ...s, pages: [] }))
+/** The apps someone can see, each with its colour. Apps not published yet are there for their super admins. */
+export function appList(apps: { code: string; name: string; group?: string; pages: Page[] }[], profile: Profile, standalone = false) {
+  const unpublished = (profile.super_apps ?? []).filter((s) => !apps.some((a) => a.code === s.code)).map((s) => ({ ...s, group: '', pages: [] }))
   const all = [...apps, ...(standalone ? [] : unpublished)]
   const hues = appHues(all.map((a) => a.code))
-  const groups: NavGroup[] = all.map((app) => {
+  return all.map((a) => ({ ...a, hue: hues.get(a.code)! }))
+}
+
+/** The one menu of the portal: a group per app (its pages, then members and roles for its super admins),
+ *  and last the top-level administration. */
+export function navGroups(apps: { code: string; name: string; group?: string; pages: Page[] }[], profile: Profile, path: string, t: (key: string) => string, standalone = false): NavGroup[] {
+  const [first, rest] = splitPath(path)
+  const groups: NavGroup[] = appList(apps, profile, standalone).map((app) => {
     const current = first === app.code ? matchPage(app.pages, rest) : undefined
     const items: NavItem[] = menuPages(app, profile).map((p) => ({ label: p.title, href: `/${app.code}/${p.path}`, icon: p.icon, active: p === current }))
     if (!standalone && isSuperOf(profile, app.code))
-      items.push({ label: t('members.manage'), href: `/${app.code}/${ACCESS}`, icon: 'users', active: first === app.code && rest === ACCESS })
-    return { key: app.code, label: app.name, hue: hues.get(app.code), items }
+      items.push({ label: t('members.manage'), href: `/${app.code}/${ACCESS}`, icon: 'users', active: first === app.code && rest === ACCESS, manage: true })
+    return { key: app.code, label: app.name, hue: app.hue, group: app.group, items }
   })
   if (!standalone) {
     const section = rest.split('/')[0]
@@ -91,11 +107,11 @@ export function navGroups(apps: { code: string; name: string; pages: Page[] }[],
   return groups.filter((g) => g.items.length > 0)
 }
 
-/** Groups whose name or code matches keep all their pages, the others only the matching ones. */
+/** Groups whose name, code or heading matches keep all their pages, the others only the matching ones. */
 export function filterGroups(groups: NavGroup[], query: string): NavGroup[] {
   const q = query.trim().toLowerCase()
   const hit = (s: string) => s.toLowerCase().includes(q)
-  return groups.map((g) => (hit(g.label) || hit(g.key) ? g : { ...g, items: g.items.filter((i) => hit(i.label)) })).filter((g) => g.items.length > 0)
+  return groups.map((g) => (hit(g.label) || hit(g.key) || (g.group && hit(g.group)) ? g : { ...g, items: g.items.filter((i) => hit(i.label)) })).filter((g) => g.items.length > 0)
 }
 
 /** Splits '/orders/list/12' into ['orders', 'list/12']. */
@@ -120,6 +136,7 @@ export const ICONS: Record<string, string> = {
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   menu: 'M4 6h16M4 12h16M4 18h16',
   down: 'm6 9 6 6 6-6',
+  more: 'M4 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0M18 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
   eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   'eye-off': 'M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a18 18 0 0 1-2.2 3.2M6.6 6.6A18 18 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18',
 }

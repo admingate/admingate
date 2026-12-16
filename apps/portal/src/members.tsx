@@ -1,7 +1,7 @@
-import { Badge, Box, Button, HStack, Input, SimpleGrid, Stack, Table, Text } from '@chakra-ui/react'
+import { Badge, Button, Field, NativeSelect, SimpleGrid, Stack, Table, Text } from '@chakra-ui/react'
 import { useState } from 'react'
-import type { Role } from './admins'
-import { Check, FormDialog, ListView, notify, PageHeader, TableBox, Toggle, useHub, useLoad } from './hub'
+import { Held, type Role } from './admins'
+import { Check, contains, FormDialog, ListView, notify, PageHeader, Search, Select, TableBox, Toggle, Toolbar, useHub, useLoad } from './hub'
 
 interface Member {
   id: number
@@ -10,67 +10,64 @@ interface Member {
   enabled: boolean
   is_super: boolean
   is_app_super: boolean
-  /** Roles of this system. */
+  /** Roles of this app. */
   role_ids: number[]
-  /** A top-level role also grants permissions of this system. */
+  /** A top-level role also grants permissions of this app. */
   via_top: boolean
 }
 
-/** Who may do what in one system, for its super admins. */
+/** Who may do what in one app, for its super admins. Top-level super admins reach every app and are not members of any. */
 export function Members({ app }: { app: string }) {
   const { api, t } = useHub()
   const base = `/v1/admin/apps/${app}`
   const list = useLoad(() => api<{ items: Member[] }>(`${base}/members`), [base])
   const roles = useLoad(() => api<{ items: Role[] }>(`${base}/roles`), [base])
   const [q, setQ] = useState('')
-  const [granted, setGranted] = useState(false)
-  const [target, setTarget] = useState<Member | null>(null)
-  const needle = q.trim().toLowerCase()
-  const items = list.data?.items.filter(
-    (m) =>
-      (!needle || m.username.toLowerCase().includes(needle) || m.name.toLowerCase().includes(needle)) &&
-      (!granted || m.is_super || m.is_app_super || m.via_top || m.role_ids.length > 0),
-  )
+  const [role, setRole] = useState('')
+  const [target, setTarget] = useState<Member | 'new' | null>(null)
+  const isMember = (m: Member) => m.is_app_super || m.via_top || m.role_ids.length > 0
+  const members = list.data?.items.filter(isMember)
+  const others = list.data?.items.filter((m) => !isMember(m) && !m.is_super && m.enabled) ?? []
+  const items = members
+    ?.filter((m) => contains(q, m.username, m.name) && (!role || (role === 'super' ? m.is_app_super : m.role_ids.includes(Number(role)))))
+    .sort((a, b) => Number(b.is_app_super) - Number(a.is_app_super) || a.id - b.id)
   return (
     <>
       <PageHeader title="" note={t('members.note')}>
-        <Box alignSelf="center">
-          <Check checked={granted} onChange={setGranted}>{t('members.granted')}</Check>
-        </Box>
-        <Input size="sm" w="220px" bg="bg" placeholder={t('members.search')} aria-label={t('members.search')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <Button size="sm" disabled={!list.data || !roles.data} onClick={() => setTarget('new')}>{t('members.add')}</Button>
       </PageHeader>
-      <ListView load={{ ...list, data: items && { items }, error: list.error ?? roles.error, reload: () => (list.reload(), roles.reload()) }} empty={t('members.none')}>
+      <Toolbar count={items && t('members.count', { n: items.length })} onClear={q || role ? () => (setQ(''), setRole('')) : undefined}>
+        <Search label={t('members.search')} value={q} onChange={setQ} />
+        <Select label={t('admin.roles')} value={role} onChange={setRole}>
+          <option value="super">{t('super')}</option>
+          {roles.data?.items.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </Select>
+      </Toolbar>
+      <ListView load={{ ...list, data: items && { items }, error: list.error ?? roles.error, reload: () => (list.reload(), roles.reload()) }} empty={members?.length ? t('members.none') : t('members.empty')}>
         {(rows) => (
           <TableBox>
-            <Table.Root size="sm" interactive>
+            <Table.Root size="sm">
               <Table.Header>
                 <Table.Row>
-                  <Table.ColumnHeader>{t('username')}</Table.ColumnHeader>
-                  <Table.ColumnHeader>{t('name')}</Table.ColumnHeader>
-                  <Table.ColumnHeader>{t('members.access')}</Table.ColumnHeader>
+                  <Table.ColumnHeader w="26%">{t('username')}</Table.ColumnHeader>
+                  <Table.ColumnHeader w="26%">{t('name')}</Table.ColumnHeader>
+                  <Table.ColumnHeader>{t('admin.roles')}</Table.ColumnHeader>
                   <Table.ColumnHeader>{t('status')}</Table.ColumnHeader>
                   <Table.ColumnHeader w="1" />
                 </Table.Row>
               </Table.Header>
               <Table.Body>
                 {rows.map((m) => (
-                  <Table.Row key={m.id}>
-                    <Table.Cell fontWeight="medium">{m.username}</Table.Cell>
-                    <Table.Cell>{m.name}</Table.Cell>
+                  <Table.Row key={m.id} _hover={{ bg: 'bg.subtle' }}>
+                    <Table.Cell fontWeight="medium" whiteSpace="nowrap">{m.username}</Table.Cell>
+                    <Table.Cell whiteSpace="nowrap">{m.name}</Table.Cell>
                     <Table.Cell>
-                      <HStack gap="1" wrap="wrap">
-                        {m.is_super && <Badge colorPalette="purple">{t('super')}</Badge>}
-                        {m.is_app_super && <Badge colorPalette="purple" variant="outline">{t('members.appSuper')}</Badge>}
-                        {m.role_ids.map((id) => (
-                          <Badge key={id} colorPalette="blue" variant="outline">{roles.data?.items.find((r) => r.id === id)?.name ?? `#${id}`}</Badge>
-                        ))}
-                        {m.via_top && <Badge colorPalette="gray" variant="outline" title={t('members.viaTopHint')}>{t('members.viaTop')}</Badge>}
-                      </HStack>
+                      <Held access={{ super: m.is_app_super, roles: m.role_ids.map((id) => roles.data?.items.find((r) => r.id === id)?.name ?? `#${id}`), viaTop: m.via_top }} />
                     </Table.Cell>
-                    <Table.Cell>
-                      <Badge colorPalette={m.enabled ? 'green' : 'gray'}>{t(m.enabled ? 'active' : 'disabled')}</Badge>
+                    <Table.Cell whiteSpace="nowrap">
+                      {m.enabled ? <Text color="fg.muted">{t('active')}</Text> : <Badge colorPalette="red">{t('disabled')}</Badge>}
                     </Table.Cell>
-                    <Table.Cell>
+                    <Table.Cell whiteSpace="nowrap" textAlign="end">
                       <Button colorPalette="gray" size="xs" variant="ghost" onClick={() => setTarget(m)}>{t('members.edit')}</Button>
                     </Table.Cell>
                   </Table.Row>
@@ -80,26 +77,45 @@ export function Members({ app }: { app: string }) {
           </TableBox>
         )}
       </ListView>
-      {target && <MemberDialog base={base} member={target} roles={roles.data?.items ?? []} onClose={() => setTarget(null)} onDone={list.reload} />}
+      {target && (
+        <MemberDialog base={base} member={target === 'new' ? undefined : target} others={others} roles={roles.data?.items ?? []} onClose={() => setTarget(null)} onDone={list.reload} />
+      )}
     </>
   )
 }
 
-function MemberDialog({ base, member, roles, onClose, onDone }: { base: string; member: Member; roles: Role[]; onClose(): void; onDone(): void }) {
+/** Without `member` one of `others` is picked first. */
+function MemberDialog({ base, member, others, roles, onClose, onDone }: { base: string; member?: Member; others: Member[]; roles: Role[]; onClose(): void; onDone(): void }) {
   const { api, t, profile } = useHub()
-  const [ids, setIds] = useState(member.role_ids)
-  const [isSuper, setIsSuper] = useState(member.is_app_super)
+  const [picked, setPicked] = useState('')
+  const [ids, setIds] = useState(member?.role_ids ?? [])
+  const [isSuper, setIsSuper] = useState(member?.is_app_super ?? false)
   const save = async () => {
+    const id = member?.id ?? Number(picked)
+    if (!member && !ids.length && !isSuper) throw new Error(t('members.pickRole'))
     try {
-      if (isSuper !== member.is_app_super) await api(`${base}/super-admins/${member.id}`, isSuper ? 'PUT' : 'DELETE')
-      await api(`${base}/members/${member.id}`, 'PUT', { role_ids: ids })
+      if (isSuper !== (member?.is_app_super ?? false)) await api(`${base}/super-admins/${id}`, isSuper ? 'PUT' : 'DELETE')
+      await api(`${base}/members/${id}`, 'PUT', { role_ids: ids })
       notify(t('saved'))
     } finally {
       onDone() // also after a failure: the first call may have gone through
     }
   }
   return (
-    <FormDialog title={`${t('members.edit')} · ${member.username}`} onClose={onClose} onSubmit={save}>
+    <FormDialog title={member ? `${t('members.edit')} · ${member.username}` : t('members.add')} onClose={onClose} onSubmit={save}>
+      {!member && (
+        <Field.Root required>
+          <Field.Label>{t('members.account')}</Field.Label>
+          <NativeSelect.Root size="sm">
+            <NativeSelect.Field value={picked} onChange={(e) => setPicked(e.target.value)}>
+              <option value="">{t('members.pick')}</option>
+              {others.map((m) => <option key={m.id} value={m.id}>{`${m.username} · ${m.name}`}</option>)}
+            </NativeSelect.Field>
+            <NativeSelect.Indicator />
+          </NativeSelect.Root>
+          <Field.HelperText>{t('members.pickHint')}</Field.HelperText>
+        </Field.Root>
+      )}
       <Stack gap="1.5">
         <Text textStyle="sm" fontWeight="medium">{t('admin.roles')}</Text>
         {roles.length ? (
@@ -111,9 +127,10 @@ function MemberDialog({ base, member, roles, onClose, onDone }: { base: string; 
             ))}
           </SimpleGrid>
         ) : (
-          <Text textStyle="sm" color="fg.muted">{t('roles.none')}</Text>
+          <Text textStyle="sm" color="fg.muted">{t('members.noRoles')}</Text>
         )}
-        {member.via_top && <Text textStyle="xs" color="fg.muted">{t('members.viaTopHint')}</Text>}
+        {member?.via_top && <Text textStyle="xs" color="fg.muted">{t('members.viaTopHint')}</Text>}
+        {member && !member.via_top && <Text textStyle="xs" color="fg.muted">{t('members.removeHint')}</Text>}
       </Stack>
       {profile.is_super && (
         <Stack gap="1">

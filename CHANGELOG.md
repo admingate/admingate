@@ -12,7 +12,7 @@ First release. Frozen contracts: the `/v1` API, the `admingate.yaml` declaration
 Upgrading from 1.0.0-rc.1: stop the old server instances before starting the new ones. Saving
 an admin's roles on an old instance would also drop the roles granted within apps.
 Existing roles become top-level roles and keep working. Existing apps have no super admin of
-their own until a top-level super admin appoints one (Apps → the app → Members).
+their own until a top-level super admin appoints one (Admin → Accounts → Edit access).
 
 ### Server (`admingate-server`)
 
@@ -26,6 +26,7 @@ their own until a top-level super admin appoints one (Apps → the app → Membe
   one super admin from the moment it is created, who holds every permission of the app,
   including later ones, and nothing outside it. Top-level super admins appoint them;
   top-level roles may span apps.
+- Apps can be grouped (`group`, migration 004); `GET /v1/admin/roles` returns the roles of every app.
 - Apps register themselves: the first deploy of a backend creates the app, its service key and
   the account `<code>-admin`, its super admin. Accounts are created at the top level only.
 - Accounts, permission codes and delegation limits for non-super admins; app registry
@@ -44,9 +45,11 @@ their own until a top-level super admin appoints one (Apps → the app → Membe
   `can`, `navigate`, events); `admingate/react`: `reactMount`, `useShell`, `usePermission`,
   `<Can>`; `admingate/chakra`: the portal's Chakra UI 3 theme; `admingate/standalone`:
   `runStandalone` for local development inside the real portal frame.
-- Portal (static files and image): login, a top bar with one menu panel (every app and page the user may see, with search), a mark and colour of its own for every app, sub-app loading with per-app error and
-  no-permission views, admin pages (admins, top-level roles, apps with members, roles, permissions, versions and
-  keys, audit),
+- Portal (static files and image): login, a top bar with the pages of the current app and one
+  menu panel (every app the user may enter, by group, with search), a mark and colour of its own
+  for every app, sub-app loading with per-app error and no-permission views, admin pages
+  (accounts, roles and permissions split by app, with filters; apps with settings, versions and
+  keys; audit), members and roles inside every app,
   account page; Shadow DOM frame; English and Chinese UI; runtime `config.json` branding.
 - Sign-in page: new layout, show password, and "Remember username and password" (the password is kept by
   the browser's password manager, never in `localStorage`).

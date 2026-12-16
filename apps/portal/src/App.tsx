@@ -5,9 +5,10 @@ import { AdminArea } from './admin'
 import { Account } from './account'
 import { callApi, Empty, ErrorBox, HubContext, Loading, redirect, Toasts, useHub, usePath, type App, type Hub } from './hub'
 import type { T } from './i18n'
-import { AppDetail } from './apps'
+import { AppAccess } from './apps'
 import { Login } from './login'
-import { appColor, appTint, go, NavPanel } from './nav'
+import { go, NavPanel, NavTabs } from './nav'
+import { appTint } from './systems'
 import { ACCESS, navGroups, splitPath, type NavGroup } from './route'
 import { AppView } from './subapp'
 
@@ -33,7 +34,7 @@ export function Root({ session, config, t, locale, host, localApp }: Props) {
   const loadApps = useCallback(() => {
     if (localApp) {
       const { code, name, pages } = localApp
-      return setApps([{ code, name, pages, entry: '', styles: [], version: 'local', protocol: 1, api_base: config.apiBase ?? '', sort: 0 }])
+      return setApps([{ code, name, pages, entry: '', styles: [], version: 'local', protocol: 1, api_base: config.apiBase ?? '', sort: 0, group: '' }])
     }
     setAppsError(null)
     callApi<{ items: App[] }>(session, '/v1/apps').then((r) => setApps(r.items), setAppsError)
@@ -124,7 +125,7 @@ function Frame({ hub, path, host, localApp, appsError, appsLoaded }: { hub: Hub;
   } else if (appsError) content = <ErrorBox error={appsError} retry={hub.reloadApps} />
   else if (!appsLoaded) content = <Loading />
   else if (first === '') content = <Home to={groups[0]?.items[0]?.href} />
-  else if (rest === ACCESS && !standalone && isSuperOf(profile, first)) content = <AppDetail code={first} inApp />
+  else if (rest === ACCESS && !standalone && isSuperOf(profile, first)) content = <AppAccess code={first} />
   else if (rest === ACCESS && !standalone && app) content = <Empty title={t('noPermission')} description={t('noPermission.desc')} />
   else if (app) {
     content = <AppView app={app} rest={rest} host={host} localApp={localApp} />
@@ -135,7 +136,7 @@ function Frame({ hub, path, host, localApp, appsError, appsLoaded }: { hub: Hub;
     <Flex direction="column" minH="100vh" bg="bg.muted">
       <TopBar groups={groups} path={path} />
       <Box as="main" flex="1" minW="0" p={padded ? { base: '4', md: '6' } : '0'}>
-        {content}
+        {padded ? <Box maxW="1200px" mx="auto">{content}</Box> : content}
       </Box>
     </Flex>
   )
@@ -158,11 +159,10 @@ function TopBar({ groups, path }: { groups: NavGroup[]; path: string }) {
     document.title = label ? `${label} - ${title}` : title
     return () => void (document.title = title) // signed out
   }, [label, title])
-  // Inside an app the whole bar wears its colour, so it is clear which system this is.
   return (
     <Flex
-      as="header" h="52px" px={{ base: '2', md: '4' }} gap="2" align="center" bg="bg" borderBottomWidth="2px"
-      style={here?.hue === undefined ? undefined : { background: appTint(here.hue), borderColor: appColor(here.hue) }}
+      as="header" h="52px" px={{ base: '2', md: '4' }} gap="2" align="center" bg="bg" borderBottomWidth="1px"
+      style={here?.hue === undefined ? undefined : { background: appTint(here.hue) }}
       position="sticky" top="0" zIndex="sticky"
     >
       <Link href="/" onClick={go('/')} display="flex" alignItems="center" gap="2" textDecoration="none" color="fg" mr="2">
@@ -171,8 +171,9 @@ function TopBar({ groups, path }: { groups: NavGroup[]; path: string }) {
           {title}
         </Text>
       </Link>
-      {groups.length > 0 && <NavPanel groups={groups} path={path} />}
-      <Box flex="1" />
+      {groups.length > 0 && <NavPanel groups={groups} here={here} />}
+      {here && <NavTabs group={here} />}
+      <Box flex={here ? { base: '1', md: 'none' } : '1'} />
       <Menu.Root positioning={{ placement: 'bottom-end' }}>
         <Menu.Trigger asChild>
           <Button colorPalette="gray" variant="ghost" size="sm" px="1.5" aria-label={t('account')}>

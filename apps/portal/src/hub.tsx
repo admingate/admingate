@@ -1,5 +1,5 @@
 import {
-  Alert, Box, Button, Center, Checkbox, CloseButton, createToaster, Switch, Dialog, EmptyState, Portal, Spinner, Stack, Text, Toast, Toaster,
+  Alert, Box, Button, Center, Checkbox, CloseButton, createToaster, Switch, Dialog, EmptyState, HStack, Input, NativeSelect, Portal, Spinner, Stack, Text, Toast, Toaster,
 } from '@chakra-ui/react'
 import { fail, type Page, type PortalConfig, type Profile, type Session } from 'admingate'
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
@@ -19,6 +19,7 @@ export interface App {
   api_base: string
   pages: Page[]
   sort: number
+  group: string
 }
 
 export interface Hub {
@@ -276,6 +277,48 @@ export function Icon({ name, size = 16 }: { name?: string; size?: number }) {
       <path d={d} />
     </svg>
   )
+}
+
+// ---- filters ----
+
+/** The filters above a list, and what is left after them. */
+export function Toolbar({ children, count, onClear }: { children: ReactNode; count?: string; onClear?: () => void }) {
+  const { t } = useHub()
+  return (
+    <HStack gap="2" mb="3" wrap="wrap">
+      {children}
+      {onClear && <Button size="sm" variant="ghost" colorPalette="gray" onClick={onClear}>{t('clear')}</Button>}
+      {count && <Text textStyle="sm" color="fg.muted" ms="auto" role="status">{count}</Text>}
+    </HStack>
+  )
+}
+
+export function Search({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
+  return (
+    <Input
+      size="sm" w={{ base: 'full', sm: '220px' }} bg="bg" type="search" autoComplete="off" placeholder={label} aria-label={label}
+      value={value} onChange={(e) => onChange(e.target.value)}
+    />
+  )
+}
+
+/** A filter; its empty choice carries its name. */
+export function Select({ label, value, onChange, children }: { label: string; value: string; onChange(v: string): void; children: ReactNode }) {
+  const { t } = useHub()
+  return (
+    <NativeSelect.Root size="sm" w="auto" minW="124px">
+      <NativeSelect.Field bg="bg" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+        <option value="">{t('any', { what: label })}</option>
+        {children}
+      </NativeSelect.Field>
+      <NativeSelect.Indicator />
+    </NativeSelect.Root>
+  )
+}
+
+export const contains = (q: string, ...texts: string[]) => {
+  const needle = q.trim().toLowerCase()
+  return !needle || texts.some((s) => s.toLowerCase().includes(needle))
 }
 
 // ---- form controls ----

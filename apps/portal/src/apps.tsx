@@ -1,10 +1,13 @@
 import { Alert, Badge, Box, Button, Code, DataList, Field, HStack, Input, Link, NativeSelect, SimpleGrid, Stack, Table, Tabs, Text } from '@chakra-ui/react'
 import { isSuperOf, navigate } from 'admingate'
-import { useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { Permissions } from './admin'
 import { Members } from './members'
 import { Roles } from './roles'
-import { Empty, ErrorBox, errorText, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, TableBox, Toggle, useHub, useLoad, type App } from './hub'
+import { contains, Empty, ErrorBox, errorText, fmtTime, FormDialog, ListView, Loading, notify, PageHeader, Search, TableBox, Toggle, Toolbar, useHub, useLoad, type App } from './hub'
+import { go } from './nav'
+import { ACCESS, byGroup } from './route'
+import { Mark, SectionRow, useSystems } from './systems'
 
 interface AppAdmin extends Omit<App, 'entry' | 'version' | 'protocol'> {
   entry: string | null
@@ -42,69 +45,85 @@ interface Key {
 const CODE = /^[a-z][a-z0-9-]{1,31}$/
 const RESERVED = ['admingate', 'api', 'apps', 'assets', 'login']
 
+/** Every app, under its heading. */
 export function Apps() {
-  const { api, t, can, locale } = useHub()
+  const { api, t, can, locale, profile } = useHub()
   const list = useLoad(() => api<{ items: AppAdmin[] }>('/v1/admin/apps'))
+  const { find } = useSystems()
+  const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
   const open = (code: string) => navigate(`/_admin/apps/${code}`)
+  const shown = list.data?.items.filter((a) => contains(q, a.name, a.code, a.group))
   return (
     <>
-      <PageHeader title={t('admin.apps')}>
+      <PageHeader title={t('admin.apps')} note={t('apps.note')}>
         {can('admingate/apps:write') && <Button size="sm" onClick={() => setCreating(true)}>{t('apps.new')}</Button>}
       </PageHeader>
-      <ListView load={list}>
-        {(items) => (
+      <Toolbar count={shown && t('apps.count', { n: shown.length })}>
+        <Search label={t('apps.search')} value={q} onChange={setQ} />
+      </Toolbar>
+      <ListView load={{ ...list, data: shown && { items: byGroup(shown) } }} empty={list.data?.items.length ? t('apps.noMatch') : undefined}>
+        {(parts) => (
           <TableBox>
-            <Table.Root size="sm" interactive>
+            <Table.Root size="sm">
               <Table.Header>
                 <Table.Row>
-                  <Table.ColumnHeader>{t('apps.code')}</Table.ColumnHeader>
-                  <Table.ColumnHeader>{t('name')}</Table.ColumnHeader>
-                  <Table.ColumnHeader>{t('apps.version')}</Table.ColumnHeader>
+                  <Table.ColumnHeader w="34%">{t('system')}</Table.ColumnHeader>
                   <Table.ColumnHeader>{t('status')}</Table.ColumnHeader>
-                  <Table.ColumnHeader textAlign="end">{t('apps.sort')}</Table.ColumnHeader>
+                  <Table.ColumnHeader>{t('apps.version')}</Table.ColumnHeader>
                   <Table.ColumnHeader>{t('apps.published')}</Table.ColumnHeader>
+                  <Table.ColumnHeader w="1" />
                 </Table.Row>
               </Table.Header>
               <Table.Body>
-                {items.map((a) => (
-                  <Table.Row key={a.code} cursor="pointer" onClick={() => open(a.code)}>
-                    <Table.Cell>
-                      <Link fontFamily="mono" fontWeight="medium" color="brand.fg" href={`/_admin/apps/${a.code}`} onClick={(e) => e.preventDefault()}>
-                        {a.code}
-                      </Link>
-                    </Table.Cell>
-                    <Table.Cell>{a.name}</Table.Cell>
-                    <Table.Cell fontFamily="mono" textStyle="xs">{a.version ?? '—'}</Table.Cell>
-                    <Table.Cell>
-                      <AppStatus app={a} />
-                    </Table.Cell>
-                    <Table.Cell textAlign="end">{a.sort}</Table.Cell>
-                    <Table.Cell color="fg.muted" whiteSpace="nowrap">
-                      {a.published_at ? `${fmtTime(locale, a.published_at)} · ${a.published_by ?? ''}` : '—'}
-                    </Table.Cell>
-                  </Table.Row>
+                {parts.map((part) => (
+                  <Fragment key={part.name}>
+                    {(parts.length > 1 || part.name) && <SectionRow cols={5} title={part.name || t('nav.other')} count={part.items.length} />}
+                    {part.items.map((a) => (
+                      <Table.Row key={a.code} _hover={{ bg: 'bg.subtle' }}>
+                        <Table.Cell whiteSpace="nowrap">
+                          <HStack gap="2">
+                            <Mark label={a.name} hue={find(a.code)?.hue} />
+                            <Link fontWeight="medium" color="fg" href={`/_admin/apps/${a.code}`} onClick={go(`/_admin/apps/${a.code}`)}>{a.name}</Link>
+                            <Text fontFamily="mono" textStyle="xs" color="fg.muted">{a.code}</Text>
+                          </HStack>
+                        </Table.Cell>
+                        <Table.Cell whiteSpace="nowrap"><AppStatus app={a} /></Table.Cell>
+                        <Table.Cell whiteSpace="nowrap" fontFamily="mono" textStyle="xs">{a.version ?? '—'}</Table.Cell>
+                        <Table.Cell color="fg.muted" whiteSpace="nowrap">{a.published_at ? `${fmtTime(locale, a.published_at)}, ${a.published_by ?? ''}` : '—'}</Table.Cell>
+                        <Table.Cell whiteSpace="nowrap" textAlign="end">
+                          {isSuperOf(profile, a.code) && <RowLink href={`/${a.code}/${ACCESS}`}>{t('members.manage')}</RowLink>}
+                          <RowLink href={`/_admin/apps/${a.code}`}>{t('apps.settings')}</RowLink>
+                        </Table.Cell>
+                      </Table.Row>
+                    ))}
+                  </Fragment>
                 ))}
               </Table.Body>
             </Table.Root>
           </TableBox>
         )}
       </ListView>
-      {creating && <CreateApp onClose={() => setCreating(false)} onDone={(code) => open(code)} />}
+      {creating && <CreateApp groups={groupNames(list.data?.items)} onClose={() => setCreating(false)} onDone={(code) => open(code)} />}
     </>
   )
 }
+
+const RowLink = ({ href, children }: { href: string; children: ReactNode }) => (
+  <Button asChild colorPalette="gray" size="xs" variant="ghost"><a href={href} onClick={go(href)}>{children}</a></Button>
+)
+const groupNames = (apps: AppAdmin[] = []) => [...new Set(apps.map((a) => a.group).filter(Boolean))]
 
 function AppStatus({ app }: { app: AppAdmin }) {
   const { t } = useHub()
   if (!app.enabled) return <Badge colorPalette="gray">{t('disabled')}</Badge>
   if (!app.version) return <Badge colorPalette="orange">{t('apps.unpublished')}</Badge>
-  return <Badge colorPalette="green">{t('enabled')}</Badge>
+  return <Text color="fg.muted">{t('enabled')}</Text>
 }
 
-function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string): void }) {
+function CreateApp({ groups, onClose, onDone }: { groups: string[]; onClose(): void; onDone(code: string): void }) {
   const { api, t } = useHub()
-  const [f, setF] = useState({ code: '', name: '', sort: '0', api_base: '' })
+  const [f, setF] = useState({ code: '', name: '', group: '', sort: '0', api_base: '' })
   const bad = f.code !== '' && (!CODE.test(f.code) || RESERVED.includes(f.code))
   return (
     <FormDialog
@@ -112,7 +131,7 @@ function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string):
       onClose={onClose}
       onSubmit={async () => {
         if (bad) throw new Error(t('apps.codeInvalid'))
-        const { super_admin } = await api<{ super_admin: string }>('/v1/admin/apps', 'POST', { code: f.code, name: f.name, sort: Number(f.sort) || 0, api_base: f.api_base })
+        const { super_admin } = await api<{ super_admin: string }>('/v1/admin/apps', 'POST', { code: f.code, name: f.name, group: f.group, sort: Number(f.sort) || 0, api_base: f.api_base })
         notify(t('apps.adminCreated', { user: super_admin }))
         onDone(f.code)
       }}
@@ -123,25 +142,32 @@ function CreateApp({ onClose, onDone }: { onClose(): void; onDone(code: string):
         <Field.HelperText>{t('apps.codeHint')}</Field.HelperText>
         <Field.ErrorText>{t('apps.codeInvalid')}</Field.ErrorText>
       </Field.Root>
-      <AppFields f={f} setF={(v) => setF({ ...f, ...v })} />
+      <AppFields f={f} groups={groups} setF={(v) => setF({ ...f, ...v })} />
       <Text textStyle="sm" color="fg.muted">{t('apps.adminHint')}</Text>
     </FormDialog>
   )
 }
 
-type Editable = { name: string; sort: string; api_base: string }
-function AppFields({ f, setF, readOnly }: { f: Editable; setF(v: Partial<Editable>): void; readOnly?: boolean }) {
+type Editable = { name: string; group: string; sort: string; api_base: string }
+function AppFields({ f, groups, setF, readOnly }: { f: Editable; groups: string[]; setF(v: Partial<Editable>): void; readOnly?: boolean }) {
   const { t } = useHub()
   return (
     <>
-      <SimpleGrid columns={{ base: 1, sm: 3 }} gap="4">
-        <Field.Root required gridColumn={{ sm: 'span 2' }} readOnly={readOnly}>
-          <Field.Label>{t('name')}</Field.Label>
-          <Input value={f.name} onChange={(e) => setF({ name: e.target.value })} />
+      <Field.Root required readOnly={readOnly}>
+        <Field.Label>{t('name')}</Field.Label>
+        <Input value={f.name} onChange={(e) => setF({ name: e.target.value })} />
+      </Field.Root>
+      <SimpleGrid columns={{ base: 1, sm: 2 }} gap="4">
+        <Field.Root readOnly={readOnly}>
+          <Field.Label>{t('apps.group')}</Field.Label>
+          <Input value={f.group} list="app-groups" autoComplete="off" onChange={(e) => setF({ group: e.target.value })} />
+          <datalist id="app-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
+          <Field.HelperText>{t('apps.groupHint')}</Field.HelperText>
         </Field.Root>
         <Field.Root readOnly={readOnly}>
           <Field.Label>{t('apps.sort')}</Field.Label>
           <Input type="number" value={f.sort} onChange={(e) => setF({ sort: e.target.value })} />
+          <Field.HelperText>{t('apps.sortHint')}</Field.HelperText>
         </Field.Root>
       </SimpleGrid>
       <Field.Root readOnly={readOnly}>
@@ -153,72 +179,73 @@ function AppFields({ f, setF, readOnly }: { f: Editable; setF(v: Partial<Editabl
   )
 }
 
-/** One app under Admin > Apps, or with `inApp` only its members, roles and permissions, shown inside the app itself. */
-export function AppDetail({ code, inApp }: { code: string; inApp?: boolean }) {
-  const { api, t, can, profile } = useHub()
-  const read = !inApp && can('admingate/apps:read') // settings, versions and keys belong to the top level
-  const apps = useLoad(() => (read ? api<{ items: AppAdmin[] }>('/v1/admin/apps') : Promise.resolve({ items: [] as AppAdmin[] })), [code, read])
+/** One app under Admin > Apps: what belongs to the top level. Its people are managed inside the app (AppAccess). */
+export function AppDetail({ code }: { code: string }) {
+  const { api, t, profile } = useHub()
+  const apps = useLoad(() => api<{ items: AppAdmin[] }>('/v1/admin/apps'), [code])
+  const { find } = useSystems()
   if (apps.error) return <ErrorBox error={apps.error} retry={apps.reload} />
   if (!apps.data) return <Loading />
   const app = apps.data.items.find((a) => a.code === code)
-  const own = isSuperOf(profile, code)
-  const name = inApp ? t('members.manage') : app?.name
-  if (!name) return <Empty title={t('notFound')} />
+  if (!app) return <Empty title={t('notFound')} />
   return (
     <>
-      {!inApp && (
-        <Link href="/_admin/apps" onClick={(e) => (e.preventDefault(), navigate('/_admin/apps'))} textStyle="sm" color="fg.muted" mb="2">
-          ← {t('admin.apps')}
-        </Link>
-      )}
-      <PageHeader title={name}>
-        {!inApp && (
-          <HStack>
-            <Code>{code}</Code>
-            {app && <AppStatus app={app} />}
-          </HStack>
+      <Link href="/_admin/apps" onClick={go('/_admin/apps')} textStyle="sm" color="fg.muted" mb="2">{t('apps.back')}</Link>
+      <HStack gap="3" mb="4" wrap="wrap">
+        <Mark label={app.name} hue={find(code)?.hue} size="8" />
+        <Text as="h1" textStyle="xl" fontWeight="semibold">{app.name}</Text>
+        <Code>{code}</Code>
+        <AppStatus app={app} />
+        <Box flex="1" />
+        {isSuperOf(profile, code) && (
+          <Button asChild size="sm" variant="outline" colorPalette="gray"><a href={`/${code}/${ACCESS}`} onClick={go(`/${code}/${ACCESS}`)}>{t('members.manage')}</a></Button>
         )}
-      </PageHeader>
-      <Tabs.Root key={code} defaultValue={own ? 'members' : 'settings'} variant="line" lazyMount unmountOnExit>
-        <Tabs.List mb="4" whiteSpace="nowrap" overflowX="auto" overflowY="hidden">
-          {own && (
-            <>
-              <Tabs.Trigger value="members">{t('members')}</Tabs.Trigger>
-              <Tabs.Trigger value="roles">{t('admin.roles')}</Tabs.Trigger>
-              <Tabs.Trigger value="permissions">{t('admin.permissions')}</Tabs.Trigger>
-            </>
-          )}
-          {app && (
-            <>
-              <Tabs.Trigger value="settings">{t('apps.settings')}</Tabs.Trigger>
-              <Tabs.Trigger value="versions">{t('apps.versions')}</Tabs.Trigger>
-              <Tabs.Trigger value="keys">{t('apps.keys')}</Tabs.Trigger>
-            </>
-          )}
-        </Tabs.List>
-        {own && (
-          <>
-            <Tabs.Content value="members"><Members app={code} /></Tabs.Content>
-            <Tabs.Content value="roles"><Roles app={code} /></Tabs.Content>
-            <Tabs.Content value="permissions"><Permissions scope={code} /></Tabs.Content>
-          </>
-        )}
-        {app && (
-          <>
-            <Tabs.Content value="settings"><Settings app={app} onDone={apps.reload} /></Tabs.Content>
-            <Tabs.Content value="versions"><Versions app={app} onDone={apps.reload} /></Tabs.Content>
-            <Tabs.Content value="keys"><Keys app={app} /></Tabs.Content>
-          </>
-        )}
-      </Tabs.Root>
+      </HStack>
+      <Sections
+        key={code}
+        tabs={[
+          [t('apps.settings'), <Settings app={app} groups={groupNames(apps.data.items)} onDone={apps.reload} />],
+          [t('apps.versions'), <Versions app={app} onDone={apps.reload} />],
+          [t('apps.keys'), <Keys app={app} />],
+        ]}
+      />
     </>
   )
 }
 
-function Settings({ app, onDone }: { app: AppAdmin; onDone(): void }) {
+/** /<code>/_access: who may do what in one app, for its super admins. */
+export function AppAccess({ code }: { code: string }) {
+  const { t } = useHub()
+  return (
+    <>
+      <PageHeader title={t('members.manage')} />
+      <Sections
+        key={code}
+        tabs={[
+          [t('members'), <Members app={code} />],
+          [t('admin.roles'), <Roles app={code} />],
+          [t('admin.permissions'), <Permissions scope={code} />],
+        ]}
+      />
+    </>
+  )
+}
+
+function Sections({ tabs }: { tabs: [string, ReactNode][] }) {
+  return (
+    <Tabs.Root defaultValue={tabs[0]![0]} variant="line" lazyMount unmountOnExit>
+      <Tabs.List mb="4" whiteSpace="nowrap" overflowX="auto" overflowY="hidden">
+        {tabs.map(([name]) => <Tabs.Trigger key={name} value={name}>{name}</Tabs.Trigger>)}
+      </Tabs.List>
+      {tabs.map(([name, content]) => <Tabs.Content key={name} value={name} pt="0">{content}</Tabs.Content>)}
+    </Tabs.Root>
+  )
+}
+
+function Settings({ app, groups, onDone }: { app: AppAdmin; groups: string[]; onDone(): void }) {
   const { api, t, can, locale, reloadApps } = useHub()
   const write = can('admingate/apps:write')
-  const [f, setF] = useState({ name: app.name, sort: String(app.sort), api_base: app.api_base, enabled: app.enabled })
+  const [f, setF] = useState({ name: app.name, group: app.group, sort: String(app.sort), api_base: app.api_base, enabled: app.enabled })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const save = async () => {
@@ -244,7 +271,7 @@ function Settings({ app, onDone }: { app: AppAdmin; onDone(): void }) {
             <Alert.Title>{error}</Alert.Title>
           </Alert.Root>
         )}
-        <AppFields f={f} setF={(v) => setF({ ...f, ...v })} readOnly={!write} />
+        <AppFields f={f} groups={groups} setF={(v) => setF({ ...f, ...v })} readOnly={!write} />
         {write && (
           <>
             <Toggle checked={f.enabled} onChange={(v) => setF({ ...f, enabled: v })}>

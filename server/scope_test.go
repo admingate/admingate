@@ -59,6 +59,19 @@ func TestAppScope(t *testing.T) {
 	expect(t, r, 201, "")
 	topClerk := int64(r.body["id"].(float64))
 	expect(t, as(alice, "POST", o+"/roles", map[string]any{"name": "Clerk"}), 409, "conflict")
+	// The top level lists every role, its own first; a system only its own.
+	owners := func(r resp) (out []any) {
+		for _, x := range r.body["items"].([]any) {
+			out = append(out, x.(map[string]any)["app_code"])
+		}
+		return out
+	}
+	if got := owners(as(root, "GET", "/v1/admin/roles", nil)); fmt.Sprint(got) != "[ billing orders]" {
+		t.Fatal(got)
+	}
+	if got := owners(as(alice, "GET", o+"/roles", nil)); fmt.Sprint(got) != "[orders]" {
+		t.Fatal(got)
+	}
 
 	// Other systems, the top level and appointing super admins are out of reach, also through foreign ids.
 	for _, c := range []struct{ method, path string }{

@@ -170,13 +170,19 @@ func TestAppsAndKeys(t *testing.T) {
 	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "login", "name": "x"}), 400, "invalid_app_code") // portal route /login
 	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "Orders", "name": "x"}), 400, "invalid_app_code")
 	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "orders"}), 400, "bad_request")
-	r := call("POST", "/v1/admin/apps", map[string]any{"code": "orders", "name": "Orders", "sort": 5, "api_base": "https://o.test"})
-	if r.code != 201 || r.body["entry"] != nil || r.body["enabled"] != true || r.body["sort"] != 5.0 || fmt.Sprint(r.body["styles"]) != "[]" {
+	r := call("POST", "/v1/admin/apps", map[string]any{"code": "orders", "name": "Orders", "sort": 5, "group": " Trade ", "api_base": "https://o.test"})
+	if r.code != 201 || r.body["group"] != "Trade" || r.body["entry"] != nil || r.body["enabled"] != true || r.body["sort"] != 5.0 || fmt.Sprint(r.body["styles"]) != "[]" {
 		t.Fatal(r.raw)
 	}
 	expect(t, call("POST", "/v1/admin/apps", map[string]any{"code": "orders", "name": "Orders"}), 409, "conflict")
 	r = call("PATCH", "/v1/admin/apps/orders", map[string]any{"name": "Orders 2", "enabled": false})
 	if r.code != 200 || r.body["name"] != "Orders 2" || r.body["enabled"] != false || r.body["api_base"] != "https://o.test" {
+		t.Fatal(r.raw)
+	}
+	if r.body["group"] != "Trade" { // left alone unless sent
+		t.Fatal(r.raw)
+	}
+	if r = call("PATCH", "/v1/admin/apps/orders", map[string]any{"group": ""}); r.code != 200 || r.body["group"] != "" {
 		t.Fatal(r.raw)
 	}
 	expect(t, call("PATCH", "/v1/admin/apps/missing", map[string]any{"name": "x"}), 404, "not_found")
