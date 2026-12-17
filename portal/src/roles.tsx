@@ -1,10 +1,9 @@
-import { Box, Button, Center, Stack, Text } from '@chakra-ui/react'
-import { ShieldCheck } from 'lucide-react'
+import { Box, Button, Stack, Text } from '@chakra-ui/react'
 import { useState } from 'react'
 import { api } from './api'
 import { list, t } from './i18n'
 import { contains } from './route'
-import { Confirm, Empty, Loaded, notify, PageHead, Panel, Problem, Row, Rows, Search, TextLine, Tick, toggled, useLoad } from './ui'
+import { Confirm, Empty, Loaded, notify, PageHead, Panel, Problem, Row, Search, Table, TextLine, Tick, toggled, useLoad } from './ui'
 
 export interface Role {
   id: number
@@ -29,17 +28,18 @@ export function Roles({ code = '' }: { code?: string }) {
   }
   return (
     <>
-      <PageHead title={t('roles')}>{!!load.data?.roles.length && <Button size="lg" onClick={() => setOpen('new')}>{t('roles.new')}</Button>}</PageHead>
+      <PageHead title={t('roles')}>{!!load.data?.roles.length && <Button onClick={() => setOpen('new')}>{t('roles.new')}</Button>}</PageHead>
       <Loaded load={load}>
         {({ roles, stale }) => (
           <Stack gap="5">
             {stale && <Problem text={t('roles.stale')} retry={load.reload} />}
-            {!roles.length && <Empty title={t('roles.empty')} text={t('roles.emptyDesc')}><Button size="lg" onClick={() => setOpen('new')}>{t('roles.new')}</Button></Empty>}
-            <Rows>
+            {!roles.length ? <Empty title={t('roles.empty')} text={t('roles.emptyDesc')}><Button size="lg" onClick={() => setOpen('new')}>{t('roles.new')}</Button></Empty> : (
+            <Table columns="minmax(0, 5fr) minmax(0, 6fr) minmax(0, 3fr)" heads={[t('roles.name'), t('roles.perms'), t('users')]}>
               {roles.map((r) => (
-                <Row key={r.id} mark={<Center boxSize="10" borderRadius="full" bg="bg.muted" color="fg.muted" flexShrink={0}><ShieldCheck size={20} strokeWidth={1.8} /></Center>} title={r.name} note={t('roles.users', { n: r.users })} side={summary(r)} onOpen={() => setOpen(r.id)} />
+                <Row key={r.id} title={r.name} cells={[summary(r), t('roles.users', { n: r.users })]} onOpen={() => setOpen(r.id)} />
               ))}
-            </Rows>
+            </Table>
+            )}
           </Stack>
         )}
       </Loaded>

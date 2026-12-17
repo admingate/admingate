@@ -1,11 +1,11 @@
-import { Box, Button, Flex, HStack, RadioCard, Stack, Text } from '@chakra-ui/react'
+import { Box, Button, Flex, Grid, HStack, RadioCard, Stack, Text } from '@chakra-ui/react'
 import { useState } from 'react'
 import { api, type Me } from './api'
-import { errorText, t } from './i18n'
+import { errorText, list, t, time } from './i18n'
 import { Mark } from './mark'
 import { contains } from './route'
 import type { System } from './systems'
-import { Account, Confirm, Face, FormError, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Rows, Search, Switcher, Tag, TextLine, Tick, toggled, useLoad } from './ui'
+import { Account, Confirm, Face, FormError, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Search, Switcher, Table, Tag, TextLine, Tick, toggled, useLoad } from './ui'
 
 interface Admin {
   id: number
@@ -32,25 +32,25 @@ export function Admins({ me }: { me?: Me }) {
   const current = load.data?.admins.find((a) => a.id === open)
   return (
     <>
-      <PageHead title={t('admins')}><Button size="lg" onClick={() => setOpen('new')}>{t('admins.new')}</Button></PageHead>
+      <PageHead title={t('admins')} search={<Search label={t('admins.search')} value={query} onChange={setQuery} />}><Button onClick={() => setOpen('new')}>{t('admins.new')}</Button></PageHead>
       <Loaded load={load}>
         {({ admins, systems }) => {
           const shown = admins.filter((a) => (kind === 'all' || kindOf(a) === kind) && contains(query, a.name, a.username, ...systems.filter((s) => a.systems.some((x) => x.system === s.code)).map((s) => s.name)))
           return (
             <>
-              <Flex gap="3" justify="space-between" wrap="wrap" mb="5">
+              <Box mb="4">
                 <Switcher label={t('admins')} value={kind} onChange={setKind} choices={[{ value: 'all', label: t('admins.all') }, { value: 'top', label: t('admins.top') }, { value: 'system', label: t('admins.system') }, { value: 'shared', label: t('admins.shared') }]} />
-                <Search label={t('admins.search')} value={query} onChange={setQuery} />
-              </Flex>
-              {!shown.length && <Text color="fg.muted">{t('noMatch')}</Text>}
-              <Rows>
+              </Box>
+              {!shown.length ? <Text color="fg.muted">{t('noMatch')}</Text> : (
+              <Table columns="minmax(0, 5fr) minmax(0, 6fr) minmax(155px, 3fr)" heads={[t('name'), t('systems'), t('signedIn')]}>
                 {shown.map((a) => (
                   <Row
-                    key={a.id} mark={<Face name={a.name} off={!a.enabled} />} title={a.name} note={a.username} side={<Where admin={a} systems={systems} />} onOpen={() => setOpen(a.id)}
+                    key={a.id} mark={<Face name={a.name} off={!a.enabled} />} title={a.name} note={a.username} cells={[<Where admin={a} systems={systems} />, a.last_login_at ? time(a.last_login_at) : t('never')]} onOpen={() => setOpen(a.id)}
                     badge={<>{String(a.id) === me?.id && <Tag tone="brand">{t('admins.you')}</Tag>}{!a.enabled && <Tag tone="red">{t('disabled')}</Tag>}{a.locked && <Tag tone="orange">{t('locked')}</Tag>}</>}
                   />
                 ))}
-              </Rows>
+              </Table>
+              )}
             </>
           )
         }}
@@ -61,17 +61,24 @@ export function Admins({ me }: { me?: Me }) {
   )
 }
 
+const SHOWN = 7
 /** The systems an account runs, then those it only enters. */
 function Where({ admin, systems }: { admin: Admin; systems: System[] }) {
   if (admin.top) return t('admins.topOne')
   if (!admin.systems.length) return t('admins.nowhere')
   const of = (runs: boolean) => systems.filter((s) => admin.systems.some((x) => x.system === s.code && x.admin === runs))
   return (
-    <Flex gap="4" rowGap="1.5" wrap="wrap">
+    <Flex gap="5" rowGap="1" wrap={{ base: 'wrap', md: 'nowrap' }}>
       {([['admins.runs', of(true)], ['admins.enters', of(false)]] as const).map(([label, items]) => !!items.length && (
-        <HStack key={label} gap="2" rowGap="1.5" wrap="wrap">
+        <HStack key={label} gap="2" minW="0">
           {t(label)}
-          {items.map((s) => <HStack key={s.code} gap="1.5" color="fg"><Mark {...s} size={20} />{s.name}</HStack>)}
+          {/* Two can be named; of more, the marks say it. */}
+          {items.length > 2 ? (
+            <HStack gap="1" wrap={{ base: 'wrap', md: 'nowrap' }} role="img" aria-label={list(items.map((s) => s.name))} title={list(items.map((s) => s.name))}>
+              {items.slice(0, SHOWN).map((s) => <Mark key={s.code} {...s} size={22} />)}
+              {items.length > SHOWN && `+${items.length - SHOWN}`}
+            </HStack>
+          ) : items.map((s) => <HStack key={s.code} gap="1.5" color="fg" minW="0"><Mark {...s} size={22} /><Text truncate>{s.name}</Text></HStack>)}
         </HStack>
       ))}
     </Flex>
@@ -82,7 +89,9 @@ function PickSystems({ systems, value, onChange, hint }: { systems: System[]; va
   return (
     <Box as="fieldset">
       <Text as="legend" fontWeight="medium" textStyle="sm" mb="1.5">{t('admins.adminOf')}</Text>
-      {systems.map((s) => <Tick key={s.code} checked={value.includes(s.code)} onChange={(on) => onChange(toggled(value, s.code, on))}><HStack gap="2"><Mark {...s} size={22} />{s.name}</HStack></Tick>)}
+      <Grid templateColumns={{ sm: 'repeat(2, minmax(0, 1fr))' }} columnGap="4">
+        {systems.map((s) => <Tick key={s.code} checked={value.includes(s.code)} onChange={(on) => onChange(toggled(value, s.code, on))}><HStack gap="2"><Mark {...s} size={22} />{s.name}</HStack></Tick>)}
+      </Grid>
       {!systems.length && <Text color="fg.muted">{t('systems.empty')}</Text>}
       {hint && <Text color="fg.muted" textStyle="xs" mt="1">{hint}</Text>}
     </Box>
@@ -98,7 +107,7 @@ function NewAdmin({ systems, onClose, onAdded }: { systems: System[]; onClose():
   const [created, setCreated] = useState<string | null>(null)
   if (created)
     return (
-      <Panel title={t('admins.created')} onClose={onClose} footer={<Button size="lg" type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
+      <Panel title={t('admins.created')} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
         <HandOver text={t('users.resetDone')} username={created} password={password} />
       </Panel>
     )

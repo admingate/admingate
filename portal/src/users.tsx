@@ -1,11 +1,11 @@
-import { Box, Button, Flex, Text } from '@chakra-ui/react'
+import { Box, Button, Text } from '@chakra-ui/react'
 import { useState } from 'react'
 import { ResetPassword } from './admins'
 import { api } from './api'
-import { errorText, list, t } from './i18n'
+import { errorText, list, t, time } from './i18n'
 import type { Role } from './roles'
 import { contains } from './route'
-import { Account, Confirm, Empty, Face, HandOver, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Rows, Search, Switcher, Tag, TextLine, Tick, toggled, useLoad } from './ui'
+import { Account, Confirm, Empty, Face, HandOver, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Search, Switcher, Table, Tag, TextLine, Tick, toggled, useLoad } from './ui'
 
 interface User {
   id: number
@@ -34,25 +34,25 @@ export function Users({ code = '' }: { code?: string }) {
   const current = load.data?.users.find((u) => u.id === open)
   return (
     <>
-      <PageHead title={t('users')}><Button size="lg" onClick={() => setOpen('new')}>{t('users.add')}</Button></PageHead>
+      <PageHead title={t('users')} search={<Search label={t('admins.search')} value={query} onChange={setQuery} />}><Button onClick={() => setOpen('new')}>{t('users.add')}</Button></PageHead>
       <Loaded load={load}>
         {({ users, roles }) => {
           const shown = users.filter((u) => (!role || u.role_ids.includes(Number(role))) && contains(query, u.name, u.username, rolesOf(u)))
           return (
             <>
-              <Flex gap="3" justify="space-between" wrap="wrap" mb="5">
-                {roles.length > 0 && roles.length <= 6 ? <Switcher label={t('roles')} value={role} onChange={setRole} choices={[{ value: '', label: t('admins.all') }, ...roles.map((r) => ({ value: String(r.id), label: r.name }))]} /> : <Box />}
-                <Search label={t('admins.search')} value={query} onChange={setQuery} />
-              </Flex>
-              {!shown.length && (query || role ? <Text color="fg.muted">{t('noMatch')}</Text> : <Empty title={t('users.empty')} />)}
-              <Rows>
+              {roles.length > 0 && roles.length <= 6 && (
+                <Box mb="4"><Switcher label={t('roles')} value={role} onChange={setRole} choices={[{ value: '', label: t('admins.all') }, ...roles.map((r) => ({ value: String(r.id), label: r.name }))]} /></Box>
+              )}
+              {!shown.length ? (query || role ? <Text color="fg.muted">{t('noMatch')}</Text> : <Empty title={t('users.empty')} />) : (
+              <Table columns="minmax(0, 6fr) minmax(0, 5fr) minmax(155px, 3fr)" heads={[t('name'), t('roles'), t('signedIn')]}>
                 {shown.map((u) => (
                   <Row
-                    key={u.id} mark={<Face name={u.name} off={!u.enabled} />} title={u.name} note={u.username} side={rolesOf(u)} onOpen={() => setOpen(u.id)}
+                    key={u.id} mark={<Face name={u.name} off={!u.enabled} />} title={u.name} note={u.username} cells={[rolesOf(u), u.last_login_at ? time(u.last_login_at) : t('never')]} onOpen={() => setOpen(u.id)}
                     badge={<>{u.admin && <Tag tone="brand">{t('users.adminBadge')}</Tag>}{!u.own && !u.admin && <Tag>{t('users.sharedBadge')}</Tag>}{!u.enabled && <Tag tone="red">{t('disabled')}</Tag>}{u.locked && <Tag tone="orange">{t('locked')}</Tag>}</>}
                   />
                 ))}
-              </Rows>
+              </Table>
+              )}
             </>
           )
         }}
@@ -82,7 +82,7 @@ function NewUser({ at, roles, onClose, onAdded }: { at: string; roles: Role[]; o
   const [created, setCreated] = useState<string | null>(null)
   if (created)
     return (
-      <Panel title={t('admins.created')} onClose={onClose} footer={<Button size="lg" type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
+      <Panel title={t('admins.created')} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
         <HandOver text={t('users.resetDone')} username={created} password={password} />
       </Panel>
     )

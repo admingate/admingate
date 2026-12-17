@@ -9,6 +9,8 @@ const MIX: Record<string, string> = {
 const brand: Record<string, { value: string }> = { 500: { value: INK } }
 for (const [k, m] of Object.entries(MIX)) brand[k] = { value: `color-mix(in srgb, ${INK}, ${m})` }
 
+const FONT = "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif"
+
 export const system = createSystem(
   defaultConfig,
   defineConfig({
@@ -16,9 +18,14 @@ export const system = createSystem(
       html: { colorPalette: 'brand' },
       body: { bg: 'white', color: 'fg', fontSize: '15px' },
       'button, a': { WebkitTapHighlightColor: 'transparent' },
+      '::selection': { bg: 'brand.200' },
+      // What is under something open must stand still. Nothing there gets the wheel or a finger: a backdrop takes them,
+      // and for a menu, which has none, a clear sheet over the page. (A frame would not even tell us it was clicked.)
+      '[data-part=backdrop]': { pointerEvents: 'auto' },
+      'body:has([data-scope=menu][data-part=content][data-state=open])::after': { content: '""', position: 'fixed', inset: 0, zIndex: 900 },
     },
     theme: {
-      tokens: { colors: { brand } },
+      tokens: { colors: { brand }, fonts: { body: { value: FONT }, heading: { value: FONT } } },
       semanticTokens: {
         colors: {
           brand: {

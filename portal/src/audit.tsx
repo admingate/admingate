@@ -2,7 +2,7 @@ import { Box, Button, Center, Stack, Text } from '@chakra-ui/react'
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { list, maybe, t, time } from './i18n'
-import { Empty, Facts, notify, PageHead, Panel, Problem, Row, Rows, Search, Loading } from './ui'
+import { Empty, Facts, notify, PageHead, Panel, Problem, Row, Search, Table, Loading } from './ui'
 import { errorText } from './i18n'
 
 interface Entry {
@@ -39,15 +39,14 @@ export function Audit({ code }: { code?: string }) {
   const label = (e: Entry) => maybe(`action.${e.action}`) ?? e.action
   return (
     <>
-      <PageHead title={t('audit')} />
-      <Box mb="5"><Search label={t('audit.search')} value={query} onChange={setQuery} /></Box>
+      <PageHead title={t('audit')} search={<Search label={t('audit.search')} value={query} onChange={setQuery} />} />
       {error ? <Problem text={error} /> : !items ? <Loading /> : !items.length ? (query ? <Text color="fg.muted">{t('noMatch')}</Text> : <Empty title={t('audit.empty')} />) : (
         <Stack gap="6">
-          <Rows>
+          <Table columns="minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr) minmax(155px, 4fr)" heads={[t('audit.by'), t('audit.action'), t('audit.target'), t('audit.at')]}>
             {items.map((e) => (
-              <Row key={e.id} title={e.actor === e.target ? `${e.actor} ${label(e)}` : `${e.actor} ${label(e)} ${e.target}`} note={time(e.at)} onOpen={() => setOpen(e)} />
+              <Row key={e.id} title={e.actor} cells={[label(e), e.target, time(e.at)]} onOpen={() => setOpen(e)} />
             ))}
-          </Rows>
+          </Table>
           {more && (
             <Center>
               <Button variant="outline" onClick={() => read(items.at(-1)!.id).then((r) => (setItems([...items, ...r.items]), setMore(r.more)), (e) => notify(errorText(e), 'error'))}>{t('more')}</Button>

@@ -1,10 +1,10 @@
-import { Box, Button, Center, Flex, Grid, HStack, Stack, Status, Text } from '@chakra-ui/react'
-import { useCallback, useEffect, useState } from 'react'
+import { Box, Button, Center, Grid, HStack, Stack, Status, Text } from '@chakra-ui/react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import { errorText, list, maybe, t } from './i18n'
 import { colorOf, ICONS, Mark } from './mark'
 import { byGroup, contains } from './route'
-import { Confirm, Empty, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Rows, Search, TextLine, useLoad } from './ui'
+import { Confirm, Empty, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, PartName, randomPassword, Row, Search, Table, TextLine, useLoad } from './ui'
 
 export interface System {
   code: string
@@ -40,26 +40,24 @@ export function Systems() {
   const current = items?.find((s) => s.code === open)
   return (
     <>
-      <PageHead title={t('systems')}>{!!items?.length && <Button size="lg" onClick={() => setOpen('new')}>{t('systems.new')}</Button>}</PageHead>
+      <PageHead title={t('systems')} search={!!items && items.length > 8 && <Search label={t('nav.search')} value={query} onChange={setQuery} />}>{!!items?.length && <Button onClick={() => setOpen('new')}>{t('systems.new')}</Button>}</PageHead>
       <Loaded load={load}>
         {({ items }) =>
           !items.length ? (
             <Empty title={t('systems.empty')} text={t('systems.emptyDesc')}><Button size="lg" onClick={() => setOpen('new')}>{t('systems.new')}</Button></Empty>
           ) : (
-            <Stack gap="7">
-              {items.length > 8 && <Search label={t('nav.search')} value={query} onChange={setQuery} />}
-              {!shown.length && <Text color="fg.muted">{t('noMatch')}</Text>}
-              {parts.map((part) => (
-                <Box key={part.name}>
-                  {(parts.length > 1 || part.name) && <Text color="fg.muted" fontWeight="medium" mb="2" px={{ md: '3' }}>{part.name || t('nav.other')}</Text>}
-                  <Rows>
+            !shown.length ? <Text color="fg.muted">{t('noMatch')}</Text> : (
+              <Table columns="minmax(0, 5fr) minmax(0, 3fr) minmax(0, 5fr)" heads={[t('systems'), t('status'), t('admins')]}>
+                {parts.map((part) => (
+                  <Fragment key={part.name}>
+                    {(parts.length > 1 || part.name) && <PartName>{part.name || t('nav.other')}</PartName>}
                     {part.items.map((s) => (
-                      <Row key={s.code} mark={<Mark {...s} size={44} />} title={s.name} note={s.code} onOpen={() => setOpen(s.code)} side={<Flex gap="4"><Box w="170px" flexShrink={0}><Health system={s} check={checks[s.code]} /></Box><Text truncate>{list(s.admins)}</Text></Flex>} />
+                      <Row key={s.code} mark={<Mark {...s} />} title={s.name} note={s.code} onOpen={() => setOpen(s.code)} cells={[<Health system={s} check={checks[s.code]} />, list(s.admins)]} />
                     ))}
-                  </Rows>
-                </Box>
-              ))}
-            </Stack>
+                  </Fragment>
+                ))}
+              </Table>
+            )
           )
         }
       </Loaded>
@@ -119,7 +117,7 @@ function NewSystem({ groups, onClose, onAdded }: { groups: string[]; onClose(): 
   const [added, setAdded] = useState<{ admin: string } | null>(null)
   if (added)
     return (
-      <Panel title={t('systems.added', { name: fields.name })} onClose={onClose} footer={<Button size="lg" type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
+      <Panel title={t('systems.added', { name: fields.name })} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
         <HandOver text={t('systems.handOver')} username={added.admin} password={password} />
       </Panel>
     )

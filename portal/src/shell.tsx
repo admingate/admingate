@@ -1,5 +1,5 @@
-import { Box, Button, CloseButton, Dialog, Flex, Grid, HStack, Image, Link, Menu as Dropdown, Portal, Stack, Text } from '@chakra-ui/react'
-import { ChevronDown, KeyRound, Languages, LogOut, UsersRound } from 'lucide-react'
+import { Box, Button, Dialog, Flex, Grid, HStack, Image, Link, Menu as Dropdown, Portal, Text } from '@chakra-ui/react'
+import { Check, ChevronDown, KeyRound, Languages, LogOut, UsersRound } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { AccountPassword } from './account'
 import { Admins } from './admins'
@@ -14,7 +14,7 @@ import { Roles } from './roles'
 import { allowed, byGroup, contains, matchPage, parseMenu, safeNext, splitPath, tabs, type Menu, type Page } from './route'
 import { useSession, type Session } from './session'
 import { Systems } from './systems'
-import { Empty, Face, Loading, notify, Search, Siblings, Toasts, useLoad } from './ui'
+import { Empty, Face, Loading, notify, PageHead, Search, Siblings, Toasts, useLoad } from './ui'
 import { Users } from './users'
 
 export function Shell({ title }: { title: string }) {
@@ -53,8 +53,9 @@ const BAR = 60
 
 function Bar({ start, children, end, tint }: { start: ReactNode; children?: ReactNode; end: ReactNode; tint?: string }) {
   return (
-    <Box as="header" borderBottomWidth="1px" flexShrink={0} style={{ background: tint }}>
-      <Flex minH={`${BAR}px`} align="center" px={{ base: '2', md: '5' }} gap={{ base: '1', md: '4' }} wrap={{ base: 'wrap', md: 'nowrap' }}>
+    // Above the sheet that lies under an open menu: one click goes from one menu to the next.
+    <Box as="header" position="relative" zIndex="950" borderBottomWidth="1px" flexShrink={0} bg="white" style={{ background: tint }}>
+      <Flex minH={`${BAR}px`} align="center" px={{ base: '2', md: '6' }} gap={{ base: '1', md: '4' }} wrap={{ base: 'wrap', md: 'nowrap' }}>
         <Flex order={1} align="center" minW="0" flexShrink={{ md: 0 }} h={`${BAR}px`}>{start}</Flex>
         {/* On a phone the pages get a line of their own. */}
         <Flex order={{ base: 3, md: 2 }} as="nav" aria-label={t('nav.pages')} flex={{ base: '1 0 100%', md: '1' }} minW="0" alignSelf="stretch" overflowX="auto" css={{ scrollbarWidth: 'none' }}>{children}</Flex>
@@ -67,7 +68,7 @@ function Bar({ start, children, end, tint }: { start: ReactNode; children?: Reac
 const tabStyle = (active: boolean) =>
   ({
     display: 'flex', alignItems: 'center', gap: '1', px: { base: '3', md: '3.5' }, minH: { base: '11', md: `${BAR}px` }, whiteSpace: 'nowrap', textDecoration: 'none', outlineOffset: '-3px', cursor: 'pointer',
-    color: active ? 'fg' : 'fg.muted', fontWeight: active ? 'semibold' : 'normal', borderBottomWidth: '3px', borderColor: 'transparent', _hover: { color: 'fg' },
+    color: active ? 'fg' : 'fg.muted', fontWeight: active ? 'semibold' : 'normal', borderBlockWidth: '2px', borderColor: 'transparent', _hover: { color: 'fg' },
   }) as const
 
 function TabLink({ href, active, color, go, children }: { href: string; active: boolean; color?: string; go?: () => void; children: ReactNode }) {
@@ -107,8 +108,8 @@ function AccountMenu({ me, session }: { me: Me; session: Session }) {
 }
 
 const Content = ({ children }: { children: ReactNode }) => (
-  <Box as="main" flex="1" overflowY="auto" px={{ base: '4', md: '8' }} py={{ base: '6', md: '10' }}>
-    <Box maxW="1040px" mx="auto">{children}</Box>
+  <Box as="main" flex="1" overflowY="auto" px={{ base: '4', md: '8' }} py={{ base: '5', md: '8' }}>
+    <Box maxW="1200px" mx="auto">{children}</Box>
   </Box>
 )
 const Screen = ({ children }: { children: ReactNode }) => <Flex direction="column" h="100dvh">{children}</Flex>
@@ -144,42 +145,56 @@ function Top({ me, session, title, path }: { me: Me; session: Session; title: st
 
 // ---- for everyone else: their systems ----
 
-function SystemGrid({ systems, here, onPick }: { systems: MySystem[]; here?: string; onPick(s: MySystem): void }) {
-  const [query, setQuery] = useState('')
-  const shown = systems.filter((s) => contains(query, s.name, s.code, s.group))
-  const parts = byGroup(shown)
+/** Every system, a column for each group. Without groups they fill the columns one after the other. */
+function SystemList({ systems, here, found, onPick }: { systems: MySystem[]; here?: string; found?: MySystem; onPick(s: MySystem): void }) {
+  const parts = byGroup(systems)
+  // As many columns as there is room for, from 160 px each, but no more than there are groups (4 to 6).
+  const most = Math.min(Math.max(parts.length, 4), 6)
+  const columns = { base: 'minmax(0, 1fr)', sm: `repeat(auto-fill, minmax(max(160px, (100% - ${(most - 1) * 32}px) / ${most}), 1fr))` }
+  const item = (s: MySystem) => (
+    <Link
+      key={s.code} href={`/${s.code}`} onClick={follow(() => onPick(s))} aria-current={s.code === here ? 'true' : undefined} display="flex" gap="3" h={here ? '12' : '16'} px="2.5" mx="-2.5" borderRadius="xl" color="fg" textDecoration="none"
+      fontWeight={s.code === here ? 'semibold' : 'normal'} bg={s === found ? 'bg.muted' : undefined} style={s.code === here ? { background: tintOf(s.color) } : undefined} transition="background 150ms" _hover={{ bg: 'bg.muted' }}
+    >
+      <Mark {...s} size={here ? 32 : 42} />
+      <Text flex="1" minW="0" lineHeight="1.3" lineClamp={2}>{s.name}</Text>
+      {s.code === here && <Check size={18} color={colorOf(s.color)} aria-hidden />}
+    </Link>
+  )
+  if (!systems.length) return <Text color="fg.muted">{t('noMatch')}</Text>
+  if (parts.length === 1) return <Grid templateColumns={columns} columnGap="8">{systems.map(item)}</Grid>
   return (
-    <Stack gap="7">
-      {systems.length > 8 && (
-        <Box as="form" alignSelf="center" onSubmit={(e) => { e.preventDefault(); if (shown[0]) onPick(shown[0]) }}>
-          <Search label={t('nav.search')} value={query} onChange={setQuery} />
-        </Box>
-      )}
-      {!shown.length && <Text color="fg.muted" textAlign="center">{t('noMatch')}</Text>}
-      <Grid templateColumns={{ lg: parts.length > 1 ? 'repeat(2, minmax(0, 1fr))' : undefined }} columnGap="10" rowGap="7">
+    <Grid templateColumns={columns} columnGap="8" rowGap="7">
       {parts.map((part) => (
-        <Box key={part.name}>
-          {parts.length > 1 && <Text color="fg.muted" fontWeight="medium" mb="2" px="2">{part.name || t('nav.other')}</Text>}
-          <Flex wrap="wrap" rowGap="1" justify={parts.length > 1 ? undefined : 'center'}>
-            {part.items.map((s) => (
-              <Link
-                key={s.code} href={`/${s.code}`} onClick={follow(() => onPick(s))} aria-current={s.code === here ? 'true' : undefined} display="flex" flexDirection="column" gap="3" py="5" px="2" w={{ base: '33.33%', sm: '120px' }} borderRadius="2xl"
-                color="fg" textDecoration="none" bg={s.code === here ? 'bg.muted' : undefined} _hover={{ bg: 'bg.muted' }}
-              >
-                <Mark {...s} size={56} />
-                <Text textAlign="center" lineClamp={2}>{s.name}</Text>
-              </Link>
-            ))}
-          </Flex>
+        <Box key={part.name} as="section">
+          <Text as="h2" color="fg.muted" textStyle="sm" fontWeight="medium" mb="2">{part.name || t('nav.other')}</Text>
+          {part.items.map(item)}
         </Box>
       ))}
-      </Grid>
-    </Stack>
+    </Grid>
   )
 }
 
+/** The list and what searches it; Enter opens the first that fits. */
+function useSystems(systems: MySystem[], onPick: (s: MySystem) => void, here?: string) {
+  const [query, setQuery] = useState('')
+  const shown = systems.filter((s) => contains(query, s.name, s.code, s.group))
+  const found = query.trim() ? byGroup(shown)[0]?.items[0] : undefined
+  return {
+    clear: () => setQuery(''),
+    search: systems.length > 8 && <form onSubmit={(e) => { e.preventDefault(); if (found) onPick(found) }}><Search label={t('nav.search')} value={query} onChange={setQuery} /></form>,
+    list: <SystemList systems={shown} here={here} found={found} onPick={onPick} />,
+  }
+}
+
+/** The name of the system one is in. It opens a panel under the bar with all the others. */
 function Switch({ systems, here }: { systems: MySystem[]; here: MySystem }) {
   const [open, setOpen] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
+  const { search, list, clear } = useSystems(systems, (s) => {
+    setOpen(false)
+    if (s.code !== here.code) navigate(`/${s.code}`)
+  }, here.code)
   const name = (
     <>
       <Mark {...here} size={30} />
@@ -188,28 +203,39 @@ function Switch({ systems, here }: { systems: MySystem[]; here: MySystem }) {
   )
   if (systems.length < 2) return <HStack px="2" gap="2.5" minW="0">{name}</HStack>
   return (
-    <Dialog.Root open={open} onOpenChange={(d) => setOpen(d.open)} placement="top" size="full" scrollBehavior="inside">
+    <Dialog.Root
+      open={open} onOpenChange={(d) => setOpen(d.open)} onExitComplete={clear} size="full" scrollBehavior="inside"
+      initialFocusEl={() => (matchMedia('(pointer: coarse)').matches ? panel.current : null)} // no keyboard over the list on a phone
+    >
       <Dialog.Trigger asChild>
-        <Button variant="ghost" colorPalette="gray" px="2" gap="2.5" minW="0" maxW="full" title={t('nav.switch')}>
+        <Button variant="ghost" colorPalette="gray" px="2" gap="2.5" minW="0" maxW="full" borderRadius="lg" _hover={{ bg: 'blackAlpha.100' }} _expanded={{ bg: 'blackAlpha.100' }} title={t('nav.switch')}>
           {name}
-          <ChevronDown size={16} />
+          <ChevronDown size={16} style={{ transition: 'transform 200ms', transform: open ? 'rotate(180deg)' : undefined }} />
         </Button>
       </Dialog.Trigger>
       <Portal>
-        <Dialog.Backdrop />
-        <Dialog.Positioner>
-          <Dialog.Content minH="0" maxH="100dvh" borderRadius="0" borderBottomRadius="2xl">
-            <Dialog.Header px={{ base: '5', md: '8' }} pt="6" pb="2"><Box w="full" maxW="1040px" mx="auto"><Dialog.Title textStyle="xl" px="2">{t('nav.switch')}</Dialog.Title></Box></Dialog.Header>
-            <Dialog.Body px={{ base: '3', md: '8' }} pb="10">
-              <Box maxW="1040px" mx="auto">
-                <SystemGrid systems={systems} here={here.code} onPick={(s) => { setOpen(false); if (s.code !== here.code) navigate(`/${s.code}`) }} />
-              </Box>
+        <Dialog.Backdrop top={`${BAR}px`} bg="blackAlpha.400" />
+        <Dialog.Positioner top={`${BAR}px`} h={`calc(100dvh - ${BAR}px)`}>
+          <Dialog.Content ref={panel} aria-label={t('nav.switch')} minH="0" maxH="full" borderRadius="0" borderBottomRadius="2xl" boxShadow="lg" outline="none" _open={{ animationName: 'slide-from-top, fade-in', animationDuration: '200ms' }} _closed={{ animationName: 'fade-out', animationDuration: '120ms' }}>
+            <Dialog.Body px={{ base: '4', md: '8' }} pt={{ base: '4', md: '6' }} pb={{ base: '6', md: '8' }} overscrollBehavior="contain">
+              {search && <Box w={{ base: 'full', md: '320px' }} mb="6">{search}</Box>}
+              {list}
             </Dialog.Body>
-            <Dialog.CloseTrigger asChild><CloseButton size="lg" aria-label={t('close')} /></Dialog.CloseTrigger>
           </Dialog.Content>
         </Dialog.Positioner>
       </Portal>
     </Dialog.Root>
+  )
+}
+
+/** Where someone with several systems starts. */
+function Home({ systems }: { systems: MySystem[] }) {
+  const { search, list } = useSystems(systems, (s) => navigate(`/${s.code}`))
+  return (
+    <>
+      <PageHead title={t('nav.where')} search={search} />
+      <Box mt="8">{list}</Box>
+    </>
   )
 }
 
@@ -225,13 +251,7 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
   let body: ReactNode
   if (code) body = <Empty title={t('notFound')} text={t('notFound.desc')}><Button onClick={() => navigate('/')}>{t('nav.where')}</Button></Empty>
   else if (!me.systems.length) body = <Empty title={t('noSystem')} text={t('noSystem.desc')} />
-  else
-    body = (
-      <>
-        <Text as="h1" textStyle={{ base: '3xl', md: '4xl' }} fontWeight="semibold" textAlign="center" mt={{ md: '4' }} mb="8">{t('nav.where')}</Text>
-        <SystemGrid systems={me.systems} onPick={(s) => navigate(`/${s.code}`)} />
-      </>
-    )
+  else body = <Home systems={me.systems} />
   return (
     <Screen>
       <Bar start={<Brand title={title} />} end={<AccountMenu me={me} session={session} />} />
@@ -289,11 +309,11 @@ function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; se
     <Screen>
       <Bar
         tint={tintOf(sys.color)}
-        start={<Switch systems={me.systems} here={sys} />}
+        start={<><Switch systems={me.systems} here={sys} /><Box hideBelow="md" ms="4" h="5" borderInlineEndWidth="1px" borderColor="blackAlpha.300" /></>}
         end={
           <>
             {sys.admin && (
-              <Button asChild variant={Manage ? 'subtle' : 'ghost'} colorPalette="gray" px="3">
+              <Button asChild variant="ghost" colorPalette="gray" px="3" borderRadius="lg" bg={Manage ? 'blackAlpha.100' : undefined} _hover={{ bg: 'blackAlpha.100' }}>
                 <a href={`/${sys.code}/_users`} onClick={follow(() => navigate(`/${sys.code}/_users`))} aria-label={t('nav.manage')}><UsersRound size={18} /><Text hideBelow="lg">{t('nav.manage')}</Text></a>
               </Button>
             )}

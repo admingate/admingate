@@ -3,7 +3,7 @@ import { ApiError } from './api'
 const en = {
   cancel: 'Cancel', close: 'Close', save: 'Save', saved: 'Saved', retry: 'Retry', copy: 'Copy', copied: 'Copied', done: 'Done', clear: 'Clear', more: 'Load more', none: 'None',
   username: 'Username', password: 'Password', name: 'Name', status: 'Status', optional: 'optional', generate: 'Generate', showPassword: 'Show password',
-  'password.min': 'At least 10 characters.', disabled: 'Disabled', locked: 'Locked', never: 'Never signed in', lastLogin: 'Last sign-in {at}',
+  'password.min': 'At least 10 characters.', disabled: 'Disabled', locked: 'Locked', never: 'Never signed in', lastLogin: 'Last sign-in {at}', signedIn: 'Last sign-in',
   noMatch: 'Nothing matches', notFound: 'There is no such page', 'notFound.desc': 'Check the address, or pick a page above.',
   denied: 'You may not open this page', 'denied.desc': 'Ask the admin of this system for the permission.',
   noSystem: 'No system yet', 'noSystem.desc': 'Ask an admin to let you into one.', noPages: 'Nothing here for you yet', 'noPages.desc': 'Ask the admin of this system for a role.',
@@ -11,7 +11,7 @@ const en = {
   offline: 'AdminGate cannot be reached', 'offline.desc': 'Check the connection. This page tries again by itself.',
 
   'login.title': 'Sign in', 'login.slogan': 'One account for all your systems', 'login.remember': 'Remember username and password', 'login.forgot': 'Forgot your password? Ask an admin to reset it.',
-  'nav.where': 'Where to?', 'nav.switch': 'Switch system', 'nav.search': 'Search systems', 'nav.other': 'Other', 'nav.manage': 'Users and roles', 'nav.account': 'Account', 'nav.pages': 'Pages',
+  'nav.where': 'Choose a system', 'nav.switch': 'Switch system', 'nav.search': 'Search systems', 'nav.other': 'Other', 'nav.manage': 'Users and roles', 'nav.account': 'Account', 'nav.pages': 'Pages',
   'account.password': 'Change password', 'account.logout': 'Sign out', 'account.old': 'Current password', 'account.new': 'New password', 'account.again': 'New password again',
   'account.mismatch': 'The two do not match.', 'account.changed': 'Password changed. Your other devices are signed out.',
 
@@ -47,7 +47,7 @@ const en = {
   'roles.noPerms': 'The backend declares no permissions yet.', 'roles.gone': 'No longer in the code', 'roles.stale': 'The backend does not answer. These are the permissions read last time.',
   'roles.delete': 'Delete role', 'roles.deleteBody': 'Whoever has the role "{name}" loses what it grants.', 'roles.name': 'Role name',
 
-  audit: 'Activity', 'audit.search': 'Search who or what', 'audit.empty': 'Nothing has happened yet', 'audit.ip': 'Address', 'audit.by': 'By', 'audit.at': 'Time', 'audit.target': 'Concerning', 'audit.from': 'before', 'audit.to': 'after',
+  audit: 'Activity', 'audit.search': 'Search who or what', 'audit.empty': 'Nothing has happened yet', 'audit.ip': 'Address', 'audit.by': 'Who', 'audit.action': 'What', 'audit.at': 'Time', 'audit.target': 'Concerning', 'audit.from': 'before', 'audit.to': 'after',
   'action.login': 'Signed in', 'action.login.failed': 'Failed to sign in', 'action.logout': 'Signed out', 'action.password.changed': 'Changed the password',
   'action.system.created': 'Added a system', 'action.system.updated': 'Changed a system', 'action.system.deleted': 'Deleted a system', 'action.admin.created': 'Created an account', 'action.admin.updated': 'Changed an account',
   'action.user.created': 'Created a user', 'action.user.added': 'Let an account in', 'action.user.updated': 'Changed a user', 'action.user.removed': 'Removed a user', 'action.role.created': 'Created a role', 'action.role.updated': 'Changed a role', 'action.role.deleted': 'Deleted a role',
@@ -67,7 +67,7 @@ export type Key = keyof typeof en
 const zh: Record<Key, string> = {
   cancel: '取消', close: '关闭', save: '保存', saved: '已保存', retry: '重试', copy: '复制', copied: '已复制', done: '完成', clear: '清除', more: '加载更多', none: '无',
   username: '用户名', password: '密码', name: '姓名', status: '状态', optional: '选填', generate: '换一个', showPassword: '显示密码',
-  'password.min': '至少 10 位。', disabled: '已停用', locked: '已锁定', never: '从未登录', lastLogin: '最近登录 {at}',
+  'password.min': '至少 10 位。', disabled: '已停用', locked: '已锁定', never: '从未登录', lastLogin: '最近登录 {at}', signedIn: '最近登录',
   noMatch: '没有匹配的结果', notFound: '没有这个页面', 'notFound.desc': '请检查地址，或从上方选择页面。',
   denied: '你没有这个页面的权限', 'denied.desc': '需要的话，请联系本系统的管理员。',
   noSystem: '还没有可以进入的系统', 'noSystem.desc': '请联系管理员把你加进系统。', noPages: '这里还没有你能用的页面', 'noPages.desc': '请联系本系统的管理员分配角色。',
@@ -75,7 +75,7 @@ const zh: Record<Key, string> = {
   offline: '暂时连不上服务器', 'offline.desc': '请检查网络，恢复后会自动继续。',
 
   'login.title': '登录', 'login.slogan': '一个账号，进入所有系统', 'login.remember': '记住账号密码', 'login.forgot': '忘记密码？请联系管理员重置。',
-  'nav.where': '去哪个系统？', 'nav.switch': '切换系统', 'nav.search': '搜索系统', 'nav.other': '其他', 'nav.manage': '用户与角色', 'nav.account': '账号', 'nav.pages': '页面',
+  'nav.where': '选择系统', 'nav.switch': '切换系统', 'nav.search': '搜索系统', 'nav.other': '其他', 'nav.manage': '用户与角色', 'nav.account': '账号', 'nav.pages': '页面',
   'account.password': '修改密码', 'account.logout': '退出登录', 'account.old': '当前密码', 'account.new': '新密码', 'account.again': '再输一次新密码',
   'account.mismatch': '两次输入的不一样。', 'account.changed': '密码已修改，其他设备已退出登录',
 
@@ -111,7 +111,7 @@ const zh: Record<Key, string> = {
   'roles.noPerms': '后端还没有声明任何权限。', 'roles.gone': '代码里已经没有', 'roles.stale': '现在连不上后端，显示的是上次读到的权限。',
   'roles.delete': '删除角色', 'roles.deleteBody': '持有角色“{name}”的人会失去它带来的权限。', 'roles.name': '角色名称',
 
-  audit: '操作记录', 'audit.search': '搜索操作人或对象', 'audit.empty': '还没有记录', 'audit.ip': 'IP 地址', 'audit.by': '操作人', 'audit.at': '时间', 'audit.target': '对象', 'audit.from': '之前', 'audit.to': '之后',
+  audit: '操作记录', 'audit.search': '搜索操作人或对象', 'audit.empty': '还没有记录', 'audit.ip': 'IP 地址', 'audit.by': '操作人', 'audit.action': '操作', 'audit.at': '时间', 'audit.target': '对象', 'audit.from': '之前', 'audit.to': '之后',
   'action.login': '登录', 'action.login.failed': '登录失败', 'action.logout': '退出登录', 'action.password.changed': '修改了密码',
   'action.system.created': '添加了系统', 'action.system.updated': '修改了系统', 'action.system.deleted': '删除了系统', 'action.admin.created': '新建了账号', 'action.admin.updated': '修改了账号',
   'action.user.created': '新建了用户', 'action.user.added': '加入了账号', 'action.user.updated': '修改了用户', 'action.user.removed': '移出了用户', 'action.role.created': '新建了角色', 'action.role.updated': '修改了角色', 'action.role.deleted': '删除了角色',
@@ -152,7 +152,7 @@ export function t(key: Key, vars: Record<string, string | number> = {}): string 
 export const maybe = (key: string): string | undefined => table[key]
 
 export const list = (items: string[]) => items.join(locale === 'en' ? ', ' : '、')
-export const time = (at: string) => new Date(at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
+export const time = (at: string) => new Date(at).toLocaleString(locale, { dateStyle: locale === 'en' ? 'medium' : 'short', timeStyle: 'short' })
 
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) return maybe(`err.${e.code}`) ?? e.message

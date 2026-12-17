@@ -1,5 +1,5 @@
 import {
-  Alert, Avatar, Badge, Box, Button, Center, Checkbox, CloseButton, createToaster, Dialog, Drawer, Field, Flex, HStack, IconButton, Input, InputGroup, Link, Portal, Spinner, Stack, Text, Toast, Toaster,
+  Alert, Avatar, Badge, Box, Button, Center, Checkbox, CloseButton, createToaster, Dialog, Drawer, Field, Flex, Grid, HStack, IconButton, Input, InputGroup, Link, Portal, Skeleton, Spinner, Stack, Text, Toast, Toaster,
 } from '@chakra-ui/react'
 import { ChevronRight, Copy, Eye, EyeOff, RefreshCw, Search as SearchIcon } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react'
@@ -33,7 +33,7 @@ export function Loaded<D>({ load, children }: { load: Load<D>; children(data: D)
   return (
     <>
       {load.error !== undefined && <Box mb="5"><Problem text={errorText(load.error)} retry={load.reload} /></Box>}
-      {load.data !== undefined ? children(load.data) : load.error === undefined && <Loading />}
+      {load.data !== undefined ? children(load.data) : load.error === undefined && <Stack gap="3" aria-busy>{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} h="14" borderRadius="lg" />)}</Stack>}
     </>
   )
 }
@@ -79,20 +79,31 @@ export const Toasts = () => (
   </Portal>
 )
 
-// ---- a page: a title, one button, one list ----
+// ---- a page: a line with its title, a search and one button, then a table ----
 
-/** Pages that belong together: their titles stand in one line, and the others are links. */
+/** Pages that belong together: their titles are tabs. */
 export const Siblings = createContext<{ title: string; href: string }[]>([])
 
-export function PageHead({ title, children }: { title: string; children?: ReactNode }) {
+export function PageHead({ title, search, children }: { title: string; search?: ReactNode; children?: ReactNode }) {
   const siblings = useContext(Siblings)
   return (
-    <Flex align="center" justify="space-between" gap="4" wrap="wrap" mb={{ base: '5', md: '7' }} minH="11">
-      <HStack gap={{ base: '5', md: '7' }} textStyle={{ base: '2xl', md: '3xl' }} fontWeight="semibold" letterSpacing="-0.01em">
-        {(siblings.length ? siblings : [{ title, href: '' }]).map((s) =>
-          s.title === title ? <h1 key={s.title}>{title}</h1> : <Link key={s.title} href={s.href} onClick={follow(() => navigate(s.href))} color="gray.500" textDecoration="none" _hover={{ color: 'fg' }}>{s.title}</Link>,
-        )}
-      </HStack>
+    <Flex align="center" gap="3" wrap={{ base: 'wrap', md: 'nowrap' }} mb="5" borderBottomWidth={siblings.length ? { md: '1px' } : undefined}>
+      {siblings.length ? (
+        <HStack as="nav" aria-label={t('nav.manage')} gap="7" flex="1" minW="0" alignSelf="stretch">
+          {siblings.map((s) => {
+            const here = s.title === title
+            return (
+              <Link
+                key={s.title} href={s.href} onClick={follow(() => navigate(s.href))} aria-current={here ? 'page' : undefined} h={{ base: '11', md: '14' }} mb="-1px" textStyle="lg" whiteSpace="nowrap" textDecoration="none"
+                fontWeight={here ? 'semibold' : 'normal'} color={here ? 'fg' : 'fg.muted'} borderBottomWidth="2px" borderColor={here ? 'brand.solid' : 'transparent'} _hover={{ color: 'fg' }}
+              >
+                {here ? <h1>{s.title}</h1> : s.title}
+              </Link>
+            )
+          })}
+        </HStack>
+      ) : <Text as="h1" textStyle="2xl" fontWeight="semibold" flex="1" minW="0">{title}</Text>}
+      {search && <Box order={{ base: 1, md: 0 }} w={{ base: 'full', md: '260px' }}>{search}</Box>}
       {children}
     </Flex>
   )
@@ -100,36 +111,57 @@ export function PageHead({ title, children }: { title: string; children?: ReactN
 
 export function Search({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
   return (
-    <InputGroup startElement={<SearchIcon size={17} />} w={{ base: 'full', sm: '300px' }}>
-      <Input type="search" size="lg" autoComplete="off" placeholder={label} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
+    <InputGroup startElement={<SearchIcon size={16} />}>
+      <Input type="search" autoComplete="off" placeholder={label} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
     </InputGroup>
   )
 }
 
-/** A row of a list: the whole of it opens the details. */
-export function Row({ mark, title, note, side, badge, onOpen }: { mark?: ReactNode; title: string; note?: ReactNode; side?: ReactNode; badge?: ReactNode; onOpen(): void }) {
+/** The rows of a list under the names of their columns. On a phone a row stacks its cells, and the names go. */
+export function Table({ columns, heads, children }: { columns: string; heads: string[]; children: ReactNode }) {
   return (
-    <Box as="li" listStyleType="none" borderTopWidth="1px" _last={{ borderBottomWidth: '1px' }}>
-      <Flex
-        as="button" onClick={onOpen} w="full" textAlign="start" align="center" gap="4" py="4" px={{ base: '1', md: '3' }} cursor="pointer"
-        _hover={{ bg: 'bg.subtle' }} _focusVisible={{ outline: '2px solid', outlineColor: 'brand.focusRing', outlineOffset: '-2px', borderRadius: 'md' }}
-      >
-        {mark}
-        <Box flex="1" minW="0">
-          <HStack gap="2" minW="0">
-            <Text fontWeight="semibold" truncate>{title}</Text>
-            {badge}
-          </HStack>
-          {note && <Text color="fg.muted" textStyle="sm" truncate>{note}</Text>}
-          {side && <Box color="fg.muted" textStyle="sm" mt="1.5" hideFrom="md">{side}</Box>}
-        </Box>
-        {side && <Box color="fg.muted" w="44%" textStyle="sm" hideBelow="md">{side}</Box>}
-        <Box color="fg.subtle" flexShrink={0}><ChevronRight size={18} /></Box>
+    <Box borderWidth="1px" borderRadius="xl" overflow="hidden" css={{ '--columns': columns }}>
+      <Flex hideBelow="md" px="5" h="11" align="center" bg="bg.subtle" color="fg.muted" textStyle="sm" aria-hidden>
+        <Grid flex="1" templateColumns="var(--columns)" gap="6">{heads.map((h) => <span key={h}>{h}</span>)}</Grid>
+        <Box w="22px" />
       </Flex>
+      <Box as="ul" m="0" p="0" listStyleType="none" css={{ '& > li': { borderTopWidth: '1px' }, '& > li:first-of-type': { borderTopWidth: { base: '0', md: '1px' } }, '& > li[data-part-name] + li': { borderTopWidth: '0' } }}>{children}</Box>
     </Box>
   )
 }
-export const Rows = ({ children }: { children: ReactNode }) => <Box as="ul" m="0" p="0">{children}</Box>
+
+/** The name of the rows below it. */
+export const PartName = ({ children }: { children: ReactNode }) => <Box as="li" data-part-name="" px={{ base: '4', md: '5' }} pt="4" pb="1" color="fg.muted" textStyle="sm" fontWeight="medium">{children}</Box>
+
+/** A row of a table: the whole of it opens the details. The title is its first cell. */
+export function Row({ mark, title, note, cells = [], badge, onOpen }: { mark?: ReactNode; title: string; note?: ReactNode; cells?: ReactNode[]; badge?: ReactNode; onOpen(): void }) {
+  return (
+    <li>
+      <Flex
+        as="button" onClick={onOpen} w="full" textAlign="start" align="center" gap="1" py="3" px={{ base: '4', md: '5' }} cursor="pointer" transition="background 150ms"
+        _hover={{ bg: 'bg.subtle' }} _focusVisible={{ outline: '2px solid', outlineColor: 'brand.focusRing', outlineOffset: '-2px' }}
+      >
+        <Grid flex="1" minW="0" templateColumns={{ base: 'minmax(0, 1fr)', md: 'var(--columns)' }} columnGap="6" rowGap="1.5" alignItems="center" minH="10">
+          <HStack gap="3" minW="0">
+            {mark}
+            <Box minW="0">
+              <HStack gap="2" minW="0">
+                <Text fontWeight="medium" truncate>{title}</Text>
+                {badge}
+              </HStack>
+              {note && <Text color="fg.muted" textStyle="sm" lineHeight="1.4" truncate>{note}</Text>}
+            </Box>
+          </HStack>
+          {/* On a phone they go in a line under the name, beside the mark of 40 px. */}
+          <Flex display={{ base: 'flex', md: 'contents' }} wrap="wrap" columnGap="4" rowGap="1" ps={mark ? '52px' : undefined}>
+            {cells.map((c, i) => <Box key={i} minW="0" color="fg.muted" textStyle="sm" truncate>{c}</Box>)}
+          </Flex>
+        </Grid>
+        <Box color="fg.subtle" flexShrink={0}><ChevronRight size={18} /></Box>
+      </Flex>
+    </li>
+  )
+}
 
 export const Face = ({ name, off }: { name: string; off?: boolean }) => (
   <Avatar.Root size="md" colorPalette={off ? 'gray' : 'brand'} flexShrink={0} aria-hidden><Avatar.Fallback>{[...name][0]?.toUpperCase()}</Avatar.Fallback></Avatar.Root>
@@ -140,9 +172,9 @@ export interface Choice<V> { value: V; label: string }
 /** A few choices, one of them taken. */
 export function Switcher<V extends string>({ label, value, choices, onChange }: { label: string; value: V; choices: Choice<NoInfer<V>>[]; onChange(v: NoInfer<V>): void }) {
   return (
-    <HStack role="group" aria-label={label} gap="1" wrap="wrap">
+    <HStack role="group" aria-label={label} gap="1" overflowX="auto" p="0.5" m="-0.5" css={{ scrollbarWidth: 'none' }}>
       {choices.map((c) => (
-        <Button key={c.value} variant={c.value === value ? 'subtle' : 'ghost'} color={c.value === value ? undefined : 'fg.muted'} aria-pressed={c.value === value} onClick={() => onChange(c.value)}>
+        <Button key={c.value} size="sm" flexShrink={0} colorPalette={c.value === value ? 'brand' : 'gray'} variant={c.value === value ? 'subtle' : 'ghost'} color={c.value === value ? undefined : 'fg.muted'} aria-pressed={c.value === value} onClick={() => onChange(c.value)}>
           {c.label}
         </Button>
       ))}
@@ -182,13 +214,13 @@ export function Panel({ title, onClose, onSubmit, submit, children, footer }: {
         <Drawer.Positioner>
           <Drawer.Content asChild>
             <form onSubmit={send}>
-              <Drawer.Header px={{ base: '5', md: '8' }} pt="7" pb="2"><Drawer.Title textStyle="2xl">{title}</Drawer.Title></Drawer.Header>
+              <Drawer.Header px={{ base: '5', md: '8' }} pt="7" pb="2"><Drawer.Title textStyle="xl">{title}</Drawer.Title></Drawer.Header>
               <Drawer.Body px={{ base: '5', md: '8' }} py="5"><Stack gap="6">{children}</Stack></Drawer.Body>
               {(onSubmit || footer) && (
                 <Drawer.Footer px={{ base: '5', md: '8' }} py="5" borderTopWidth="1px" flexDirection="column" alignItems="stretch" gap="3">
                   {error && <Text color="fg.error" role="alert">{error}</Text>}
                   <HStack gap="2">
-                    {onSubmit && <Button type="submit" size="lg" loading={busy} flex="1">{submit ?? t('save')}</Button>}
+                    {onSubmit && <Button type="submit" loading={busy} flex="1">{submit ?? t('save')}</Button>}
                     {footer}
                   </HStack>
                 </Drawer.Footer>
