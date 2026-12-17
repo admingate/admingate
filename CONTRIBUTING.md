@@ -1,34 +1,34 @@
 # Contributing
 
-Thanks for helping! Before you start:
-
-1. Read `docs/spec.md`. It is the contract between the server, SDKs, CLI, shell and
-   portal. A change to a contract updates the spec in the same pull request.
-2. Keep it light: every feature in scope, the fewest lines and dependencies. Standard
-   library first; a new dependency needs a sentence in the PR saying why the standard
-   library or existing code cannot do it.
-3. Compatibility: `/v1`, the declaration file format, the `X-Admingate-*` gateway headers
-   and sub-app protocol 1 only change in backwards-compatible ways.
+AdminGate is meant to stay small. A change that makes connecting or running a system simpler is welcome; for a new feature or setting, please open an issue first. The standard library comes before a dependency.
 
 ## Development
 
-- Go: `go vet ./...`, `go test ./...` (server tests need PostgreSQL; see `server/README.md`).
-- JavaScript: we use [bun](https://bun.sh): `bun install`, `bun run build`, `bun test`.
+You need Go 1.25, [bun](https://bun.sh) and Docker.
 
-## New language SDKs and framework adapters
+```bash
+bun install
+docker compose -f deploy/docker-compose.yml up -d --build   # AdminGate and the examples on :8000
 
-- An SDK is accepted when it passes the suite in `conformance/`.
-- A framework adapter is accepted with an example sub-app that runs in the same portal
-  as the existing examples.
+bun run --cwd portal dev       # the shell with hot reload, on top of the AdminGate on :8000
+bun run typecheck && bun run test
 
-## Releasing
+docker run -d --rm -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test postgres:17-alpine
+export ADMINGATE_TEST_DATABASE_URL='postgres://postgres:test@localhost:55432/postgres?sslmode=disable'
+go vet ./... && go test ./...  # each test makes its own schema
+(cd sdk/go && go test ./...)
 
-Push an annotated tag `vX.Y.Z` (or `vX.Y.Z-rc.N`) on `main`. `.github/workflows/release.yml` builds
-the binaries and the GitHub release, publishes both npm packages (`latest`, or `next` for a
-pre-release) and pushes the images. A failed run can be re-run. The Go SDK has its own tag,
-`sdk/go/vX.Y.Z`. No version number is edited by hand.
+scripts/e2e.sh                 # everything from nothing, in containers of its own
+```
+
+The server embeds the shell: run `bun run build` before `go build ./server`.
+
+[Design](docs/design.md) explains how the parts fit together. What systems rely on, which is the addresses under `/app/<code>/`, `admin.json`, the identity and the two `/_admingate/` endpoints, changes only in compatible ways once 1.0.0 is out.
 
 ## Pull requests
 
-Small, focused PRs with tests. Describe user-visible changes in `CHANGELOG.md`.
-By contributing you agree that your contributions are licensed under Apache-2.0.
+Small ones, with a test where there is logic. Update both languages of the documentation, and `CHANGELOG.md` if users will notice. Contributions are licensed under Apache-2.0.
+
+## Releasing
+
+Push a tag on `main`: `vX.Y.Z` or `vX.Y.Z-rc.N` publishes the image and the binaries, `sdk/go/vX.Y.Z` the Go SDK.

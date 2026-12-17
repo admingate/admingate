@@ -3,7 +3,7 @@ name: Bug report
 about: Something does not work as documented
 ---
 
-**Versions** (server, portal, shell, SDK/CLI):
+**Version** (`admingate version`), and that of the SDK if it matters:
 
 **What you did**
 

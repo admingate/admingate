@@ -1,7 +1,7 @@
 import { Box, Button, Center, Flex, Grid, HStack, Stack, Status, Text } from '@chakra-ui/react'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
-import { list, maybe, t } from './i18n'
+import { errorText, list, maybe, t } from './i18n'
 import { colorOf, ICONS, Mark } from './mark'
 import { byGroup, contains } from './route'
 import { Confirm, Empty, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Rows, Search, TextLine, useLoad } from './ui'
@@ -158,7 +158,7 @@ function Details({ system: s, groups, check, recheck, onClose, onChanged }: { sy
           <Confirm label={t('systems.disable')} text={t('systems.disableBody', { name: s.name })} danger run={() => patch({ enabled: false })} />
         ) : (
           <>
-            <Button type="button" variant="outline" onClick={() => void patch({ enabled: true }).catch(() => notify(t('err.unknown'), 'error'))}>{t('systems.enable')}</Button>
+            <Button type="button" variant="outline" onClick={() => void patch({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('systems.enable')}</Button>
             <Confirm
               label={t('systems.delete')} text={t('systems.deleteBody', { name: s.name })} danger
               run={async () => {

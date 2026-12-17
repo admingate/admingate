@@ -2,10 +2,10 @@ import { Box, Button, Flex, Text } from '@chakra-ui/react'
 import { useState } from 'react'
 import { ResetPassword } from './admins'
 import { api } from './api'
-import { list, t, time } from './i18n'
+import { errorText, list, t } from './i18n'
 import type { Role } from './roles'
 import { contains } from './route'
-import { Confirm, Empty, Face, HandOver, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Rows, Search, Switcher, Tag, TextLine, Tick, toggled, useLoad } from './ui'
+import { Account, Confirm, Empty, Face, HandOver, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Rows, Search, Switcher, Tag, TextLine, Tick, toggled, useLoad } from './ui'
 
 interface User {
   id: number
@@ -110,19 +110,20 @@ function Details({ at, user: u, roles, onClose, onChanged }: { at: string; user:
   const [name, setName] = useState(u.name)
   const [role_ids, setRoles] = useState(u.role_ids)
   const path = `${at}/users/${u.id}`
-  const patch = async (body: object) => {
-    await api(path, 'PATCH', body)
-    onChanged()
+  const patch = (body: object) => api(path, 'PATCH', body).then(onChanged)
+  const save = async (body: object) => {
+    await patch(body)
     notify(t('saved'))
+    onClose()
   }
-  const about = <Text color="fg.muted">{u.username}, {u.last_login_at ? t('lastLogin', { at: time(u.last_login_at) }) : t('never')}</Text>
+  const about = <Account username={u.username} at={u.last_login_at} />
   if (u.admin) return <Panel title={u.name} onClose={onClose}>{about}<Text>{t('users.adminNote')}</Text></Panel>
   return (
     <Panel
-      title={u.name} onClose={onClose} onSubmit={() => patch(u.own ? { name, role_ids } : { role_ids })}
+      title={u.name} onClose={onClose} onSubmit={() => save(u.own ? { name, role_ids } : { role_ids })}
       footer={
         <>
-          {u.enabled ? <Confirm label={t('users.disable')} text={t('users.disableBody', { name: u.name })} danger run={() => patch({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void patch({ enabled: true }).catch(() => notify(t('err.unknown'), 'error'))}>{t('users.enable')}</Button>}
+          {u.enabled ? <Confirm label={t('users.disable')} text={t('users.disableBody', { name: u.name })} danger run={() => save({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void save({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('users.enable')}</Button>}
           <Confirm
             label={t('users.remove')} text={t('users.removeBody', { name: u.name })} danger
             run={async () => {

@@ -1,0 +1,70 @@
+# Design
+
+[中文](zh/design.md)
+
+Companies collect back offices: orders, billing, support and so on, each with its own sign-in, users and permissions. AdminGate gives them one way in and leaves each of them a project of its own.
+
+## The way of a request
+
+```mermaid
+flowchart LR
+  B[Browser<br/>one domain] -->|session cookie| G[AdminGate<br/>shell + sign-in + gateway]
+  G --- D[(PostgreSQL)]
+  G -->|/app/orders/…| OW[orders frontend]
+  G -->|/app/orders/api/…<br/>+ signed identity| OA[orders backend]
+  G -->|/app/billing/…| BW[billing frontend]
+  G -->|/app/billing/api/…<br/>+ signed identity| BA[billing backend]
+```
+
+1. The browser opens `/orders/list` and gets the shell: top bar, system switcher, account menu.
+2. The shell reads `/app/orders/admin.json`, draws the menu of the system and opens `/app/orders/list` in an iframe.
+3. For every request to `/app/orders/…` the gateway checks the session and whether it may enter this system.
+4. On the way to the backend the session cookie is replaced by a signed identity, valid for this one system and for 60 seconds.
+5. The backend checks the signature and then, by the permissions it declares, whether to answer.
+
+## Choices
+
+**The pages of the systems are in an iframe.** Frameworks, styles and globals do not meet, and an old system can be connected without turning it into a micro-frontend. As everything has the same origin, the shell keeps the address bar in step: reload, bookmarks, back and forward work as on any site.
+
+**Permissions are declared and checked by the backend; the gateway only decides who enters.** Only the code of a system knows what a route takes. A second list of routes in the gateway would sooner or later differ.
+
+**There are no registration keys.** A top-level admin adds a system by its addresses, and AdminGate goes there. The backend checks the signature of AdminGate with a public key. Neither side has a shared secret to look after.
+
+**One program.** The shell is built into it, and all state is in PostgreSQL.
+
+## Who may do what
+
+| | Top-level admin | System admin | User |
+| --- | --- | --- | --- |
+| Add, disable and delete systems | ✓ | | |
+| Create top-level admins, system admins and shared accounts | ✓ | | |
+| Enter a system | | those they run, with all permissions | those they were added to, by role |
+| Manage the users and roles of a system, see its activity | | ✓ | |
+
+- The levels do not reach into each other: the top level does not see the users, roles and activity of the systems, and the admin of a system does not see other systems.
+- System admins are appointed by the top level. They cannot appoint or change other admins.
+- **Users a system creates** belong to that system alone. **Shared accounts** are created by the top level for people who work in several systems: the admin of each adds them by username and gives them roles there, but cannot change their name or password.
+
+The top-level admin is still the highest trust: they can reset the password of a system admin and change the addresses of a system. Both are logged.
+
+## Security
+
+- Passwords are stored as argon2id. Ten wrong ones in a row lock an account for 15 minutes, and attempts are limited per address and per username.
+- A session is a random value in a cookie that is `HttpOnly`, `Secure` and `SameSite=Lax`; the database has only its hash. Writes that come from another site are refused.
+- Disabling an account, changing a role, removing a user and signing out take effect on all requests within 10 seconds, and open streams end after about 15. An identity already handed to a backend stays valid for up to 60 seconds.
+- When somebody else signs in in one tab, the other tabs reload at once, so nothing one person filled in is sent in the name of the next.
+- The gateway gives the session cookie to no system and lets none overwrite it. Identity headers sent by a client are removed.
+- The gateway does not connect to the metadata addresses of cloud machines.
+
+**Know this: the frontends share an origin with the shell, so they trust each other.** Malicious code in the frontend of one system could call the others as the person signed in. AdminGate is for the back offices your own company builds, not for frontends of unknown origin.
+
+## Where things are
+
+| Directory | Contents |
+| --- | --- |
+| `server/` | The program: accounts, systems, roles, gateway |
+| `portal/` | The shell, React and Chakra UI, built into the program |
+| `sdk/go/` | The package for Go backends, standard library only |
+| `examples/` | Two example systems |
+| `deploy/` | The image and an environment to try it |
+| `scripts/e2e.sh` | Starts everything from nothing and walks through it |

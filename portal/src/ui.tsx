@@ -3,7 +3,7 @@ import {
 } from '@chakra-ui/react'
 import { ChevronRight, Copy, Eye, EyeOff, RefreshCw, Search as SearchIcon } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { errorText, t, type Key } from './i18n'
+import { errorText, t, time, type Key } from './i18n'
 import { follow, navigate } from './nav'
 
 // ---- loading ----
@@ -58,7 +58,7 @@ export function Empty({ title, text, children }: { title: string; text?: string;
 
 // ---- messages ----
 
-export const toaster = createToaster({ placement: 'top', pauseOnPageIdle: true })
+export const toaster = createToaster({ placement: 'bottom-start', pauseOnPageIdle: true })
 export const notify = (title: string, type: 'success' | 'error' = 'success') => toaster.create({ title, type })
 
 export const Toasts = () => (
@@ -346,5 +346,10 @@ export function Tick({ checked, onChange, children, note, disabled }: { checked:
     </Checkbox.Root>
   )
 }
+
+/** Username and last sign-in, under the name in a panel. */
+export const Account = ({ username, at }: { username: string; at: string | null }) => (
+  <HStack color="fg.muted" gap="4" wrap="wrap" mt="-3"><span>{username}</span><span>{at ? t('lastLogin', { at: time(at) }) : t('never')}</span></HStack>
+)
 
 export const toggled = <V,>(list: V[], v: V, on: boolean) => (on ? [...list, v] : list.filter((x) => x !== v))

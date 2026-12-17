@@ -41,7 +41,7 @@ const en = {
   'users.empty': 'No users yet', 'users.adminBadge': 'Admin', 'users.sharedBadge': 'Shared account', 'users.adminNote': 'Admins of the system are managed by the top level.', 'users.sharedNote': 'The name and password of this account are managed by the top level.',
   'users.noRoles': 'No role', 'users.rolesNone': 'There are no roles yet. Create one on the Roles tab, then give it here.', 'users.everything': 'All permissions',
   'users.disable': 'Disable', 'users.enable': 'Enable', 'users.disableBody': '{name} cannot enter until enabled again. The roles are kept.', 'users.remove': 'Remove', 'users.removeBody': '{name} loses all roles here. Adding the account again starts from nothing.',
-  'users.reset': 'Reset password', 'users.resetBody': 'The new password for {name}. All devices are signed out.', 'users.resetDone': 'Hand over the new password. It is not shown again.',
+  'users.reset': 'Reset password', 'users.resetBody': 'The new password for {name}. All devices are signed out.', 'users.resetDone': 'Hand these over. The password is not shown again.',
   'roles.new': 'New role', 'roles.empty': 'No roles yet', 'roles.emptyDesc': 'A role is a set of permissions you give to users.', 'roles.users': '{n} users', 'roles.perms': 'Permissions', 'roles.count': '{n} permissions', 'roles.search': 'Search permissions',
   'roles.noPerms': 'The backend declares no permissions yet.', 'roles.gone': 'No longer in the code', 'roles.stale': 'The backend does not answer. These are the permissions read last time.',
   'roles.delete': 'Delete role', 'roles.deleteBody': 'Whoever has the role "{name}" loses what it grants.', 'roles.name': 'Role name',
@@ -96,7 +96,7 @@ const zh: Record<Key, string> = {
 
   admins: '管理员', 'admins.new': '新建账号', 'admins.search': '搜索姓名或用户名', 'admins.all': '全部', 'admins.top': '顶层管理员', 'admins.system': '系统管理员', 'admins.shared': '跨系统账号',
   'admins.topOne': '顶层管理员', 'admins.systemOne': '系统管理员', 'admins.sharedOne': '跨系统账号',
-  'admins.topHint': '管理系统和管理员，不进入任何系统。', 'admins.systemHint': '管理选中的系统：拥有全部权限，并管理它的用户和角色。', 'admins.sharedHint': '给需要用多个系统的人。由各系统的管理员把他加进去，各自分配角色。',
+  'admins.topHint': '管理系统和管理员，不进入任何系统。', 'admins.systemHint': '管理选中的系统：拥有全部权限，并管理它的用户和角色。', 'admins.sharedHint': '给需要用多个系统的人。由各系统的管理员加进去，各自分配角色。',
   'admins.runs': '管理', 'admins.enters': '使用', 'admins.nowhere': '还没有加入任何系统', 'admins.adminOf': '管理这些系统', 'admins.adminOfHint': '取消勾选，就会移出那个系统。',
   'admins.pick': '请至少选一个系统。', 'admins.created': '账号已创建', 'admins.you': '你自己',
 
@@ -104,7 +104,7 @@ const zh: Record<Key, string> = {
   'users.empty': '还没有用户', 'users.adminBadge': '管理员', 'users.sharedBadge': '跨系统账号', 'users.adminNote': '系统管理员由顶层管理，这里不能修改。', 'users.sharedNote': '这个账号的姓名和密码由顶层管理。',
   'users.noRoles': '没有角色', 'users.rolesNone': '还没有角色。先到“角色”里新建，再回来分配。', 'users.everything': '全部权限',
   'users.disable': '停用', 'users.enable': '启用', 'users.disableBody': '停用后{name}不能进入本系统，角色会保留，重新启用即可恢复。', 'users.remove': '移出系统', 'users.removeBody': '{name}在本系统的角色会全部清空，再加回来要重新分配。',
-  'users.reset': '重置密码', 'users.resetBody': '给{name}设一个新密码，他的所有设备都会退出登录。', 'users.resetDone': '把新密码交给他。密码只显示这一次。',
+  'users.reset': '重置密码', 'users.resetBody': '给{name}设一个新密码，已登录的设备都会退出。', 'users.resetDone': '请把账号和密码交给本人。密码只显示这一次。',
   'roles.new': '新建角色', 'roles.empty': '还没有角色', 'roles.emptyDesc': '角色是一组权限，建好后分给用户。', 'roles.users': '{n} 人', 'roles.perms': '权限', 'roles.count': '{n} 项权限', 'roles.search': '搜索权限',
   'roles.noPerms': '后端还没有声明任何权限。', 'roles.gone': '代码里已经没有', 'roles.stale': '现在连不上后端，显示的是上次读到的权限。',
   'roles.delete': '删除角色', 'roles.deleteBody': '持有角色“{name}”的人会失去它带来的权限。', 'roles.name': '角色名称',

@@ -1,11 +1,11 @@
 import { Box, Button, Flex, HStack, RadioCard, Stack, Text } from '@chakra-ui/react'
 import { useState } from 'react'
 import { api, type Me } from './api'
-import { t, time } from './i18n'
+import { errorText, t } from './i18n'
 import { Mark } from './mark'
 import { contains } from './route'
 import type { System } from './systems'
-import { Confirm, Face, FormError, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Rows, Search, Switcher, Tag, TextLine, Tick, toggled, useLoad } from './ui'
+import { Account, Confirm, Face, FormError, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Rows, Search, Switcher, Tag, TextLine, Tick, toggled, useLoad } from './ui'
 
 interface Admin {
   id: number
@@ -138,17 +138,18 @@ function NewAdmin({ systems, onClose, onAdded }: { systems: System[]; onClose():
 function Details({ admin: a, systems, self, onClose, onChanged }: { admin: Admin; systems: System[]; self: boolean; onClose(): void; onChanged(): void }) {
   const [name, setName] = useState(a.name)
   const [runs, setRuns] = useState(a.systems.filter((s) => s.admin).map((s) => s.system))
-  const patch = async (body: object) => {
-    await api(`/admins/${a.id}`, 'PATCH', body)
-    onChanged()
+  const patch = (body: object) => api(`/admins/${a.id}`, 'PATCH', body).then(onChanged)
+  const save = async (body: object) => {
+    await patch(body)
     notify(t('saved'))
+    onClose()
   }
   return (
     <Panel
-      title={a.name} onClose={onClose} onSubmit={() => patch(a.top ? { name } : { name, admin_of: runs })}
-      footer={!self && (a.enabled ? <Confirm label={t('users.disable')} text={t('users.disableBody', { name: a.name })} danger run={() => patch({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void patch({ enabled: true }).catch(() => notify(t('err.unknown'), 'error'))}>{t('users.enable')}</Button>)}
+      title={a.name} onClose={onClose} onSubmit={() => save(a.top ? { name } : { name, admin_of: runs })}
+      footer={!self && (a.enabled ? <Confirm label={t('users.disable')} text={t('users.disableBody', { name: a.name })} danger run={() => save({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void save({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('users.enable')}</Button>)}
     >
-      <Text color="fg.muted">{a.username}, {a.last_login_at ? t('lastLogin', { at: time(a.last_login_at) }) : t('never')}</Text>
+      <Account username={a.username} at={a.last_login_at} />
       <TextLine label={t('name')} value={name} onChange={setName} required />
       {!a.top && <PickSystems systems={systems} value={runs} onChange={setRuns} hint={t('admins.adminOfHint')} />}
       {!self && <ResetPassword username={a.username} name={a.name} run={(password) => patch({ password })} />}
