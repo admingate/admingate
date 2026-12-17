@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>每月汇总</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header><h1>每月汇总</h1></header>
+      <table>
+        <thead><tr><th>月份</th><th class="num">账单金额</th><th class="num">未付</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="state" class="muted">加载中…</p>
+    </main>
+    <script type="module">
+      import { api, cell, yuan } from './common.js'
+      try {
+        const { items } = await api('/bills')
+        const months = Map.groupBy(items, (b) => b.month)
+        const sum = (bills) => yuan(bills.reduce((n, b) => n + b.cents, 0))
+        document.getElementById('rows').append(...[...months].map(([month, bills]) => {
+          const tr = document.createElement('tr')
+          tr.append(cell(month), cell(sum(bills), 'num'), cell(sum(bills.filter((b) => !b.paid)), 'num'))
+          return tr
+        }))
+        document.getElementById('state').remove()
+      } catch (e) {
+        document.getElementById('state').textContent = `没能加载：${e.message}`
+      }
+    </script>
+  </body>
+</html>

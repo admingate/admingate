@@ -1,2 +1,0 @@
-# Copy to /etc/nginx/secrets/orders-service-key.conf (mode 600) and put the real key in.
-set $admingate_service_key "ags_replace_me";

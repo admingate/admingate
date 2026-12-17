@@ -2,369 +2,407 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/argon2"
 )
 
-const refreshCookie = "admingate_refresh"
+const (
+	cookieName  = "admingate_session"
+	minPassword = 10
+	// How long a session is trusted without asking the database: the delay of a withdrawal on the other copies.
+	sessionCacheTTL = 10 * time.Second
+)
 
-type tokenResponse struct {
-	AccessToken  string    `json:"access_token"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	RefreshToken string    `json:"refresh_token,omitempty"`
+var usernameRe = regexp.MustCompile(`^[a-z0-9._@-]{1,64}$`)
+
+// ---- passwords: argon2id, PHC string ----
+
+func hashPassword(pw string) string {
+	salt := randBytes(16)
+	key := argon2.IDKey([]byte(pw), salt, 3, 64*1024, 2, 32)
+	b64 := base64.RawStdEncoding.EncodeToString
+	return fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=2$%s$%s", b64(salt), b64(key))
 }
 
-func (s *Server) originAllowed(o string) bool { return s.cfg.PortalOrigins[o] || s.cfg.DevOrigins[o] }
-
-func (s *Server) setRefreshCookie(w http.ResponseWriter, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: refreshCookie, Value: value, Path: s.cfg.CookiePath, MaxAge: maxAge,
-		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteStrictMode})
-}
-
-// refreshCredential returns the refresh token from the body (dev-login origins only) or the cookie.
-func (s *Server) refreshCredential(r *http.Request) string {
-	if s.cfg.DevOrigins[r.Header.Get("Origin")] {
-		var body struct {
-			RefreshToken string `json:"refresh_token"`
-		}
-		if decodeQuiet(r, &body) && body.RefreshToken != "" {
-			return body.RefreshToken
-		}
+func checkPassword(hash, pw string) bool {
+	var m, t uint32
+	var p uint8
+	parts := strings.Split(hash, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" {
+		return false
 	}
-	if c, err := r.Cookie(refreshCookie); err == nil {
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
+		return false
+	}
+	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
+	want, err2 := base64.RawStdEncoding.DecodeString(parts[5])
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+// argon runs fn (an argon2 hash, 64 MiB) in one of a few slots; an error if none frees up within 3 s.
+func (s *Server) argon(ctx context.Context, fn func()) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	select {
+	case s.argonSlots <- struct{}{}:
+	case <-ctx.Done():
+		return errf(429, "rate_limited", "server busy, try again later")
+	}
+	defer func() { <-s.argonSlots }()
+	fn()
+	return nil
+}
+
+// newHash validates and hashes a password someone chose.
+func (s *Server) newHash(ctx context.Context, pw string) (hash string, err error) {
+	if len(pw) < minPassword || len(pw) > 200 {
+		return "", errf(400, "password_too_short", "passwords are 10 to 200 characters")
+	}
+	err = s.argon(ctx, func() { hash = hashPassword(pw) })
+	return hash, err
+}
+
+// ---- who is asking ----
+
+type access struct {
+	Admin bool
+	Perms []string // sorted; empty for admins, who hold all
+}
+
+type identity struct {
+	ID       int64
+	Username string
+	Name     string
+	Top      bool
+	Home     string
+	Session  string             // the token's hash
+	Systems  map[string]*access // the systems they may enter
+}
+
+func (p *identity) event(s *Server, r *http.Request, system, action, target string, detail any) event {
+	return event{system, p.Username, s.clientIP(r), action, target, detail}
+}
+
+func tokenOf(r *http.Request) string {
+	if c, err := r.Cookie(cookieName); err == nil {
 		return c.Value
 	}
 	return ""
 }
 
-func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	origin := r.Header.Get("Origin")
-	if origin != "" && !s.originAllowed(origin) {
-		writeErr(w, 403, "forbidden", "origin not allowed")
-		return
+// usable: the account may sign in. One made by a system needs to be let in there.
+const usable = `a.enabled and (a.home is null or exists (select 1 from members where system = a.home and account_id = a.id and enabled))`
+
+// identify returns the account behind a session token, nil if there is none. fresh asks the database, so that
+// someone whose rights were just withdrawn cannot use them for a last change that stays.
+func (s *Server) identify(ctx context.Context, token string, fresh bool) (*identity, error) {
+	if token == "" {
+		return nil, nil
 	}
+	key := sha256hex(token)
+	if p, ok := s.sessions.get(key); ok && !fresh {
+		return p, nil
+	}
+	gen := s.sessions.generation()
+	p := &identity{Session: key, Systems: map[string]*access{}}
+	var idle float64
+	err := s.db.QueryRow(ctx, `select a.id, a.username, a.name, a.is_top, coalesce(a.home, ''), extract(epoch from now() - s.last_active_at)::float8
+		from sessions s join accounts a on a.id = s.account_id
+		where s.token_hash = $1 and s.expires_at > now() and s.last_active_at > now() - make_interval(secs => $2) and `+usable,
+		key, s.cfg.SessionIdle.Seconds()).Scan(&p.ID, &p.Username, &p.Name, &p.Top, &p.Home, &idle)
+	if isNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(ctx, `select m.system, m.is_admin, array(
+			select distinct unnest(r.perms) from member_roles mr join roles r on r.id = mr.role_id
+			where mr.system = m.system and mr.account_id = m.account_id order by 1)
+		from members m join systems y on y.code = m.system where m.account_id = $1 and m.enabled and y.enabled`, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		a := &access{}
+		if err := rows.Scan(&code, &a.Admin, &a.Perms); err != nil {
+			return nil, err
+		}
+		if a.Admin {
+			a.Perms = []string{}
+		}
+		p.Systems[code] = a
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if idle > 60 {
+		if _, err := s.db.Exec(ctx, "update sessions set last_active_at = now() where token_hash = $1", key); err != nil {
+			return nil, err
+		}
+	}
+	s.sessions.put(key, p, sessionCacheTTL, gen)
+	return p, nil
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, p *identity) error
+
+// api runs h and answers its error.
+func (s *Server) api(h func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Second))
+		w.Header().Set("Cache-Control", "no-store")
+		if err := h(w, r); err != nil {
+			s.fail(w, r, err)
+		}
+	}
+}
+
+// signedIn requires a session.
+func (s *Server) signedIn(h handler) http.HandlerFunc {
+	return s.api(func(w http.ResponseWriter, r *http.Request) error {
+		p, err := s.identify(r.Context(), tokenOf(r), r.Method != http.MethodGet)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return errf(401, "unauthenticated", "sign in first")
+		}
+		return h(w, r, p)
+	})
+}
+
+// top requires an account of the top level.
+func (s *Server) top(h handler) http.HandlerFunc {
+	return s.signedIn(func(w http.ResponseWriter, r *http.Request, p *identity) error {
+		if !p.Top {
+			return errf(403, "forbidden", "only a top-level admin can do this")
+		}
+		return h(w, r, p)
+	})
+}
+
+// systemAdmin requires an admin of the system {code}. The top level is none: every system runs itself.
+func (s *Server) systemAdmin(h handler) http.HandlerFunc {
+	return s.signedIn(func(w http.ResponseWriter, r *http.Request, p *identity) error {
+		if a := p.Systems[r.PathValue("code")]; a == nil || !a.Admin {
+			return errf(403, "forbidden", "only an admin of this system can do this")
+		}
+		return h(w, r, p)
+	})
+}
+
+// ---- signing in and out ----
+
+func (s *Server) setCookie(w http.ResponseWriter, token string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Username, Password string }
-	if !decode(w, r, &req) {
-		return
-	}
-	if req.Username == "" || req.Password == "" {
-		badRequest(w, "username and password are required")
-		return
+	if err := decode(w, r, &req); err != nil {
+		return err
 	}
 	ip := s.clientIP(r)
-	rateLimited := func() {
-		s.m.inc("admingate_login_total", "result", "rate_limited")
-		writeErr(w, 429, "rate_limited", "too many login attempts, try again later")
+	tooMany := errf(429, "rate_limited", "too many login attempts, try again later")
+	wrong := errf(401, "wrong_login", "wrong username or password")
+	// The address is checked first so that a flood never grows the username map.
+	if !s.limiter.allow("ip:"+ip, 30) {
+		return tooMany
 	}
-	// The IP limit is checked first so a flood never grows the username map;
-	// malformed usernames count against the IP only.
-	if !s.limiter.allow("ip:"+ip, 10) {
-		rateLimited()
-		return
+	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
+	if !usernameRe.MatchString(req.Username) || len(req.Password) > 200 {
+		return wrong
 	}
-	if !usernameRe.MatchString(req.Username) {
-		s.m.inc("admingate_login_total", "result", "failed")
-		writeErr(w, 401, "unauthenticated", "invalid username or password")
-		return
-	}
-	req.Username = strings.ToLower(req.Username)
 	if !s.limiter.allow("user:"+req.Username, 5) {
-		rateLimited()
-		return
+		return tooMany
 	}
 	ctx := r.Context()
-	fail := func(status int, code, msg string, adminID string) {
-		result := "failed"
-		if code == "account_locked" {
-			result = "locked"
-		}
-		s.m.inc("admingate_login_total", "result", result)
-		audit(ctx, s.db, actor{"admin", adminID, req.Username, ip}, "auth.login_failed", "admin", adminID, nil, map[string]string{"reason": code})
-		writeErr(w, status, code, msg)
-	}
 	var (
-		id          int64
-		hash        string
-		enabled     bool
-		lockedUntil *time.Time
+		id         int64
+		hash, home string
+		ok, locked bool
 	)
-	err := s.db.QueryRow(ctx, "select id, password_hash, enabled, locked_until from admins where lower(username) = $1", req.Username).
-		Scan(&id, &hash, &enabled, &lockedUntil)
-	if err != nil && !isNoRows(err) {
-		internalErr(w, r, s, err)
-		return
+	err := s.db.QueryRow(ctx, "select id, password_hash, coalesce(home, ''), "+usable+", coalesce(locked_until > now(), false) from accounts a where username = $1", req.Username).
+		Scan(&id, &hash, &home, &ok, &locked)
+	unknown := isNoRows(err)
+	if err != nil && !unknown {
+		return err
 	}
-	if isNoRows(err) {
-		hash = s.dummyHash // unknown usernames still burn one hash (constant-ish timing)
+	if unknown {
+		hash = s.dummyHash // unknown usernames take as long
 	}
-	var ok bool
-	if !s.argon(ctx, func() { ok = checkPassword(hash, req.Password) }) {
-		rateLimited()
-		return
+	var match bool
+	if err := s.argon(ctx, func() { match = checkPassword(hash, req.Password) }); err != nil {
+		return err
 	}
-	sid := strconv.FormatInt(id, 10)
+	failed := func(reason string) error {
+		if !unknown { // names that do not exist would only let strangers fill the log
+			return audit(ctx, s.db, event{home, req.Username, ip, "login.failed", req.Username, map[string]string{"reason": reason}})
+		}
+		return nil
+	}
 	switch {
-	case isNoRows(err):
-		fail(401, "unauthenticated", "invalid username or password", "")
-		return
-	case lockedUntil != nil && lockedUntil.After(time.Now()):
-		fail(423, "account_locked", "account locked until "+lockedUntil.UTC().Format(time.RFC3339), sid)
-		return
-	case !ok:
-		locked, err := recordFailure(ctx, s.db, id)
-		if err != nil {
-			internalErr(w, r, s, err)
-		} else if locked {
-			fail(423, "account_locked", "too many failed attempts, account locked for 15 minutes", sid)
-		} else {
-			fail(401, "unauthenticated", "invalid username or password", sid)
+	case unknown:
+		return wrong
+	case locked:
+		return errors.Join(errf(423, "account_locked", "too many failed attempts, try again in 15 minutes"), failed("locked"))
+	case !match:
+		if locked, err = recordFailure(ctx, s.db, id); err != nil {
+			return err
 		}
-		return
-	case !enabled: // same answer as a wrong password
-		fail(401, "unauthenticated", "invalid username or password", sid)
-		return
+		return errors.Join(wrong, failed(map[bool]string{true: "now locked", false: "wrong password"}[locked]))
+	case !ok: // the same answer as a wrong password
+		return errors.Join(wrong, failed("disabled"))
 	}
-	refresh := randToken(32)
-	sessID := randToken(16) // 22 chars
-	expires := time.Now().Add(s.cfg.SessionTTL)
+	token := randToken(32)
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "update admins set failed_logins = 0, locked_until = null where id = $1", id); err != nil {
+		// Signing in again in the same browser ends the session it had.
+		if _, err := tx.Exec(ctx, "delete from sessions where token_hash = $1 or expires_at < now()", sha256hex(tokenOf(r))); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `insert into sessions(id, admin_id, refresh_hash, expires_at, ip, user_agent)
-			values ($1,$2,$3,$4,$5,$6)`, sessID, id, sha256hex(refresh), expires, ip, r.UserAgent()); err != nil {
+		if _, err := tx.Exec(ctx, "update accounts set failed_logins = 0, locked_until = null, last_login_at = now() where id = $1", id); err != nil {
 			return err
 		}
-		return audit(ctx, tx, actor{"admin", sid, req.Username, ip}, "auth.login", "session", sessID, nil, nil)
+		if _, err := tx.Exec(ctx, "insert into sessions(token_hash, account_id, expires_at, ip, user_agent) values ($1, $2, $3, $4, $5)",
+			sha256hex(token), id, time.Now().Add(s.cfg.SessionTTL), ip, r.UserAgent()); err != nil {
+			return err
+		}
+		return audit(ctx, tx, event{home, req.Username, ip, "login", req.Username, nil})
 	})
 	if err != nil {
-		internalErr(w, r, s, err)
-		return
+		return err
 	}
-	s.m.inc("admingate_login_total", "result", "ok")
-	s.issue(w, r, id, sessID, refresh, expires)
+	s.sessions.clear()
+	s.setCookie(w, token, int(s.cfg.SessionTTL.Seconds()))
+	w.WriteHeader(204)
+	return nil
 }
 
-// issue writes the token response; refresh != "" also sets the cookie (and body for dev origins).
-func (s *Server) issue(w http.ResponseWriter, r *http.Request, adminID int64, sessID, refresh string, expires time.Time) {
-	tok, exp := s.signAccess(adminID, sessID)
-	resp := tokenResponse{AccessToken: tok, ExpiresAt: exp}
-	if refresh != "" {
-		s.setRefreshCookie(w, refresh, int(time.Until(expires).Seconds()))
-		if s.cfg.DevOrigins[r.Header.Get("Origin")] {
-			resp.RefreshToken = refresh
-		}
-	}
-	writeJSON(w, 200, resp)
-}
-
-// recordFailure counts a wrong password; 10 in a row lock the account for 15 minutes
-// (the counter then restarts). Reports whether the account is now locked.
+// recordFailure counts a wrong password; 10 in a row lock the account for 15 minutes (the count then restarts).
 func recordFailure(ctx context.Context, q dbtx, id int64) (locked bool, err error) {
-	err = q.QueryRow(ctx, `update admins set
+	err = q.QueryRow(ctx, `update accounts set
 			locked_until = case when failed_logins + 1 >= 10 then now() + interval '15 minutes' else locked_until end,
 			failed_logins = case when failed_logins + 1 >= 10 then 0 else failed_logins + 1 end
 		where id = $1 returning coalesce(locked_until > now(), false)`, id).Scan(&locked)
 	return locked, err
 }
 
-// argon runs fn (an argon2 hash, 64 MiB) in one of a few slots; false if none frees up within 3 s.
-func (s *Server) argon(ctx context.Context, fn func()) bool {
-	t := time.NewTimer(3 * time.Second)
-	defer t.Stop()
-	select {
-	case s.argonSlots <- struct{}{}:
-	case <-t.C:
-		return false
-	case <-ctx.Done():
-		return false
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
+	s.setCookie(w, "", -1)
+	var username, home string
+	err := s.db.QueryRow(r.Context(), `with d as (delete from sessions where token_hash = $1 returning account_id)
+		select username, coalesce(home, '') from accounts where id in (select account_id from d)`, sha256hex(tokenOf(r))).Scan(&username, &home)
+	if err == nil {
+		err = audit(r.Context(), s.db, event{home, username, s.clientIP(r), "logout", username, nil})
 	}
-	defer func() { <-s.argonSlots }()
-	fn()
-	return true
-}
-
-func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
-	if !s.originAllowed(r.Header.Get("Origin")) {
-		writeErr(w, 403, "forbidden", "origin not allowed")
-		return
-	}
-	cred := s.refreshCredential(r)
-	if cred == "" {
-		writeErr(w, 401, "unauthenticated", "missing refresh token")
-		return
-	}
-	ctx := r.Context()
-	hash := sha256hex(cred)
-	var (
-		adminID               int64
-		sessID                string
-		expires               time.Time
-		newRefresh            string
-		valid, current, grace bool
-	)
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `select s.id, s.admin_id, s.expires_at, s.refresh_hash = $1,
-				coalesce(s.rotated_at > now() - interval '10 seconds', false),
-				a.enabled and s.revoked_at is null and s.expires_at > now() and s.last_active_at > now() - make_interval(secs => $2)
-			from sessions s join admins a on a.id = s.admin_id
-			where s.refresh_hash = $1 or s.prev_refresh_hash = $1 for update of s`, hash, s.cfg.SessionIdle.Seconds()).
-			Scan(&sessID, &adminID, &expires, &current, &grace, &valid)
-		if err != nil {
-			return err
-		}
-		if !valid {
-			return nil
-		}
-		if current {
-			newRefresh = randToken(32)
-			_, err = tx.Exec(ctx, `update sessions set prev_refresh_hash = refresh_hash, refresh_hash = $2, rotated_at = now(),
-				last_active_at = now() where id = $1`, sessID, sha256hex(newRefresh))
-			return err
-		}
-		if grace {
-			_, err = tx.Exec(ctx, "update sessions set last_active_at = now() where id = $1", sessID)
-			return err
-		}
-		// An old credential presented after the grace window: treat as stolen.
-		valid = false
-		if _, err := tx.Exec(ctx, "update sessions set revoked_at = now(), revoke_reason = 'refresh_reuse' where id = $1", sessID); err != nil {
-			return err
-		}
-		return audit(ctx, tx, actor{"system", "", "", s.clientIP(r)}, "session.revoked", "session", sessID, nil,
-			map[string]any{"reason": "refresh_reuse", "admin_id": adminID})
-	})
 	if err != nil && !isNoRows(err) {
-		internalErr(w, r, s, err)
-		return
+		return err
 	}
-	if err != nil || !valid {
-		writeErr(w, 401, "unauthenticated", "invalid refresh token")
-		return
-	}
-	s.issue(w, r, adminID, sessID, newRefresh, expires)
+	s.sessions.clear()
+	w.WriteHeader(204)
+	return nil
 }
 
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if !s.originAllowed(r.Header.Get("Origin")) {
-		writeErr(w, 403, "forbidden", "origin not allowed")
-		return
+type mySystem struct {
+	Code  string   `json:"code"`
+	Name  string   `json:"name"`
+	Group string   `json:"group"`
+	Icon  string   `json:"icon"`
+	Color int      `json:"color"`
+	Admin bool     `json:"admin"`
+	Perms []string `json:"perms"`
+}
+
+// handleMe: who is signed in and the systems they may enter.
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, p *identity) error {
+	all, err := s.systems(r.Context())
+	if err != nil {
+		return err
 	}
-	if cred := s.refreshCredential(r); cred != "" {
-		ctx := r.Context()
-		hash := sha256hex(cred)
-		var sessID, adminID, username string
-		err := s.db.QueryRow(ctx, `update sessions s set revoked_at = now(), revoke_reason = 'logout' from admins a
-			where a.id = s.admin_id and (s.refresh_hash = $1 or s.prev_refresh_hash = $1) and s.revoked_at is null
-			returning s.id, a.id::text, a.username`, hash).Scan(&sessID, &adminID, &username)
-		if err == nil {
-			audit(ctx, s.db, actor{"admin", adminID, username, s.clientIP(r)}, "auth.logout", "session", sessID, nil, nil)
-		} else if !isNoRows(err) {
-			s.log.Error("logout", "err", err)
+	mine := []mySystem{}
+	for _, y := range all {
+		if a := p.Systems[y.Code]; a != nil {
+			mine = append(mine, mySystem{y.Code, y.Name, y.Group, y.Icon, y.Color, a.Admin, a.Perms})
 		}
 	}
-	s.setRefreshCookie(w, "", -1)
-	w.WriteHeader(204)
+	writeJSON(w, 200, map[string]any{"id": strconv.FormatInt(p.ID, 10), "username": p.Username, "name": p.Name, "top": p.Top, "systems": mine})
+	return nil
 }
 
-type roleRef struct {
-	ID      int64  `json:"id"`
-	AppCode string `json:"app_code"` // "" = top-level role
-	Name    string `json:"name"`
-}
-
-type appRef struct {
-	Code string `json:"code"`
-	Name string `json:"name"`
-}
-
-func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request, p *principal) {
-	roles, err := collect[roleRef](r.Context(), s.db, `select r.id, r.app_code, r.name from roles r
-		join admin_roles ar on ar.role_id = r.id where ar.admin_id = $1 order by r.name`, p.ID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
+func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, p *identity) error {
+	var req struct{ Old, New string }
+	if err := decode(w, r, &req); err != nil {
+		return err
 	}
-	superApps, err := collect[appRef](r.Context(), s.db, "select code, name from apps where code = any($1) order by sort, code", p.SuperApps)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	perms := p.PermList
-	if p.IsSuper || perms == nil {
-		perms = []string{}
-	}
-	writeJSON(w, 200, map[string]any{"id": p.ID, "username": p.Username, "name": p.Name, "is_super": p.IsSuper,
-		"super_apps": superApps, "roles": roles, "permissions": perms})
-}
-
-func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, p *principal) {
-	var req struct {
-		Old string `json:"old_password"`
-		New string `json:"new_password"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	if len(req.New) < 10 {
-		writeErr(w, 400, "password_too_short", "new password must be at least 10 characters")
-		return
-	}
-	if !s.limiter.allow("pw:"+strconv.FormatInt(p.ID, 10), 5) {
-		writeErr(w, 429, "rate_limited", "too many password change attempts, try again later")
-		return
+	if !s.limiter.allow("pw:"+p.Username, 5) {
+		return errf(429, "rate_limited", "too many attempts, try again later")
 	}
 	ctx := r.Context()
-	var hash string
-	var locked bool
-	if err := s.db.QueryRow(ctx, "select password_hash, coalesce(locked_until > now(), false) from admins where id = $1", p.ID).Scan(&hash, &locked); err != nil {
-		internalErr(w, r, s, err)
-		return
+	hash, err := s.newHash(ctx, req.New)
+	if err != nil {
+		return err
+	}
+	var current string
+	var match, locked bool
+	if err := s.db.QueryRow(ctx, "select password_hash, coalesce(locked_until > now(), false) from accounts where id = $1", p.ID).Scan(&current, &locked); err != nil {
+		return err
 	}
 	if locked {
-		writeErr(w, 423, "account_locked", "account is locked, try again later")
-		return
+		return errf(423, "account_locked", "too many failed attempts, try again in 15 minutes")
 	}
-	var ok bool
-	var newHash string
-	if !s.argon(ctx, func() { ok = checkPassword(hash, req.Old) }) || ok && !s.argon(ctx, func() { newHash = hashPassword(req.New) }) {
-		writeErr(w, 429, "rate_limited", "server busy, try again later")
-		return
+	if err := s.argon(ctx, func() { match = checkPassword(current, req.Old) }); err != nil {
+		return err
 	}
-	if !ok { // wrong old password counts toward the login lockout
-		locked, err := recordFailure(ctx, s.db, p.ID)
-		if err != nil {
-			internalErr(w, r, s, err)
-		} else if locked {
-			writeErr(w, 423, "account_locked", "too many failed attempts, account locked for 15 minutes")
-		} else {
-			writeErr(w, 400, "wrong_password", "old password is incorrect")
-		}
-		return
-	}
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "update admins set password_hash = $2, failed_logins = 0, updated_at = now() where id = $1", p.ID, newHash); err != nil {
+	if !match { // counts toward the lock, like signing in
+		if _, err := recordFailure(ctx, s.db, p.ID); err != nil {
 			return err
 		}
-		if err := revokeSessions(ctx, tx, p.ID, p.Session, "password_changed"); err != nil {
+		return errf(400, "wrong_password", "the current password is wrong")
+	}
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "update accounts set password_hash = $2, failed_logins = 0 where id = $1", p.ID, hash); err != nil {
 			return err
 		}
-		return audit(ctx, tx, p.actor(r, s), "auth.password_changed", "admin", strconv.FormatInt(p.ID, 10), nil, nil)
+		if _, err := tx.Exec(ctx, "delete from sessions where account_id = $1 and token_hash <> $2", p.ID, p.Session); err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.event(s, r, p.Home, "password.changed", p.Username, nil))
 	})
 	if err != nil {
-		internalErr(w, r, s, err)
-		return
+		return err
 	}
+	s.sessions.clear()
 	w.WriteHeader(204)
+	return nil
 }
 
-// revokeSessions revokes all active sessions of an admin except keep.
-func revokeSessions(ctx context.Context, q dbtx, adminID int64, keep, reason string) error {
-	_, err := q.Exec(ctx, `update sessions set revoked_at = now(), revoke_reason = $3
-		where admin_id = $1 and id <> $2 and revoked_at is null`, adminID, keep, reason)
-	return err
+// keeps reports whether now still has everything before had: the same person, and in the system no less.
+func (before *identity) keeps(now *identity, system string) bool {
+	if now == nil || now.ID != before.ID || now.Systems[system] == nil {
+		return false
+	}
+	a, b := before.Systems[system], now.Systems[system]
+	if b.Admin {
+		return true
+	}
+	return !a.Admin && !slices.ContainsFunc(a.Perms, func(c string) bool { return !slices.Contains(b.Perms, c) })
 }

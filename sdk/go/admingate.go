@@ -1,244 +1,336 @@
-// Package admingate protects a Go HTTP backend with AdminGate.
+// Package admingate connects a Go backend to AdminGate.
 //
-// Two modes:
+//	gate := admingate.New("orders")
+//	gate.Perm("order:view", "View orders")
+//	gate.HandleFunc("GET /orders", "order:view", listOrders)
+//	http.ListenAndServe(":9000", gate)
 //
-//   - Direct: wrap handlers with [Hub.Middleware]. Every request is checked against
-//     AdminGate's authz endpoint (internal port) using the app's service key.
-//   - Behind a gateway that already called authz (nginx auth_request, Traefik/Caddy
-//     forward auth): wrap handlers with [FromHeaders].
+// AdminGate signs in the users and forwards their requests with a signed identity. This package checks it, so a
+// request that did not come through AdminGate, or was meant for another system, is refused.
 //
-// Either way the handler reads the caller with [FromContext] and checks extra
-// permissions with [Can]. The SDK never fails open: if AdminGate cannot be reached
-// or answers unexpectedly, the request is rejected with 503.
+// Set ADMINGATE_URL to where the backend reaches AdminGate, such as http://admingate:8080. To develop without
+// AdminGate set ADMINGATE_DEV instead: "all" makes you an admin, "order:view,refund:approve" a user with just
+// these permissions. Only requests made directly on this machine are then answered.
 package admingate
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/url"
+	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Config configures a [Hub].
-type Config struct {
-	// BaseURL of AdminGate's internal port, e.g. "http://admingate:8081".
-	BaseURL string
-	// AppCode is this backend's app code, e.g. "orders".
-	AppCode string
-	// ServiceKey is the app's service key ("ags_...").
-	ServiceKey string
-	// Timeout for each call to AdminGate. Default 2s.
-	Timeout time.Duration
-	// CacheTTL is how long an allow decision is reused. Default 10s. The server caches token
-	// checks for 20 s, so a revocation (disable, kick, permission change) reaches this backend
-	// within CacheTTL + 20 s; keep the sum ≤ 30 s to honour AdminGate's 30 s promise.
-	CacheTTL time.Duration
-	// HTTPClient is optional; default is a plain *http.Client.
-	HTTPClient *http.Client
+const (
+	// SignedIn in place of a permission lets in everyone who may enter the system.
+	SignedIn = "@signed-in"
+	// Public in place of a permission lets in everyone, even requests that do not come through AdminGate.
+	Public = "@public"
+
+	header = "X-Admingate-User"
+	leeway = 30 * time.Second // clocks differ
+)
+
+// User is who a request comes from.
+type User struct {
+	ID       string   `json:"id"`
+	Username string   `json:"username"`
+	Name     string   `json:"name"`
+	Admin    bool     `json:"admin"` // holds every permission of the system
+	Perms    []string `json:"perms"` // of everyone else
 }
 
-// Admin is the authenticated administrator of a request.
-type Admin struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"` // empty when read by FromHeaders
-	Name     string `json:"name"`
-	IsSuper  bool   `json:"is_super"` // super admin of this app, or a top-level one
-	// Permissions are SHORT codes of this app ("refund:approve"). Empty for super admins.
-	Permissions []string `json:"permissions"`
+// Can reports whether the user holds a permission.
+func (u *User) Can(perm string) bool { return u != nil && (u.Admin || slices.Contains(u.Perms, perm)) }
+
+type userKey struct{}
+
+// UserOf returns who the request comes from, nil on a Public route.
+func UserOf(ctx context.Context) *User {
+	u, _ := ctx.Value(userKey{}).(*User)
+	return u
 }
 
-// Hub talks to AdminGate's internal API. Create it with [New]; it is safe for concurrent use.
-type Hub struct {
-	cfg    Config
+// Can reports whether the user behind the request holds a permission.
+func Can(ctx context.Context, perm string) bool { return UserOf(ctx).Can(perm) }
+
+type permission struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+// Gate is the http.Handler of a backend. Declare the permissions, then the routes, then serve it.
+type Gate struct {
+	app    string
+	url    string
+	dev    *User
+	perms  []permission
+	mux    *http.ServeMux
 	client *http.Client
 
-	mu    sync.Mutex
-	cache map[string]cached
+	mu      sync.Mutex
+	keys    map[string]ed25519.PublicKey
+	fetched time.Time
 }
 
-type cached struct {
-	admin   *Admin // nil for public routes
-	expires time.Time
-}
-
-// maxCache bounds the allow cache; it is cleared when full.
-const maxCache = 10000
-
-// ErrInactive is returned by [Hub.Introspect] when the token is not active.
-var ErrInactive = errors.New("admingate: token is not active")
-
-// New returns a Hub. Zero Timeout and CacheTTL get their defaults.
-func New(cfg Config) *Hub {
-	if cfg.Timeout <= 0 {
-		cfg.Timeout = 2 * time.Second
+// New makes the gate of the system with this code, the one it has in AdminGate. It panics if the environment
+// names neither ADMINGATE_URL nor ADMINGATE_DEV, or both.
+func New(app string) *Gate {
+	g := &Gate{app: app, url: strings.TrimRight(os.Getenv("ADMINGATE_URL"), "/"), mux: http.NewServeMux(),
+		client: &http.Client{Timeout: 5 * time.Second}}
+	switch dev := os.Getenv("ADMINGATE_DEV"); {
+	case dev != "" && g.url != "":
+		panic("admingate: ADMINGATE_DEV and ADMINGATE_URL are both set; ADMINGATE_DEV is for your own machine only")
+	case dev == "" && g.url == "":
+		panic("admingate: set ADMINGATE_URL to the address of AdminGate, or ADMINGATE_DEV=all to develop without it")
+	case dev == "all" || dev == "1" || dev == "true":
+		g.dev = &User{ID: "0", Username: "dev", Name: "Developer", Admin: true, Perms: []string{}}
+	case dev != "":
+		g.dev = &User{ID: "0", Username: "dev", Name: "Developer", Perms: strings.FieldsFunc(dev, func(r rune) bool { return r == ',' || r == ' ' })}
 	}
-	if cfg.CacheTTL <= 0 {
-		cfg.CacheTTL = 10 * time.Second
+	return g
+}
+
+// Perm declares a permission. The admins of the system put it into roles by its name.
+func (g *Gate) Perm(code, name string) {
+	if g.knows(code) {
+		panic("admingate: permission " + code + " is declared twice")
 	}
-	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
-	c := cfg.HTTPClient
-	if c == nil {
-		c = &http.Client{}
+	g.perms = append(g.perms, permission{code, name})
+}
+
+func (g *Gate) knows(code string) bool {
+	return slices.ContainsFunc(g.perms, func(p permission) bool { return p.Code == code })
+}
+
+// Handle registers a route, as http.ServeMux does, and who may use it: the holders of a permission, SignedIn or
+// Public. It panics on a permission that was not declared, so that a typo does not wait for a user to find it.
+func (g *Gate) Handle(pattern, perm string, h http.Handler) {
+	switch {
+	case perm == Public:
+		g.mux.Handle(pattern, h)
+		return
+	case perm == SignedIn:
+		perm = ""
+	case !g.knows(perm):
+		panic(fmt.Sprintf("admingate: route %q asks for permission %q, which is not declared with Perm", pattern, perm))
 	}
-	return &Hub{cfg: cfg, client: c, cache: map[string]cached{}}
+	g.mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r = g.authenticate(w, r); r == nil {
+			return
+		}
+		if perm != "" && !Can(r.Context(), perm) {
+			answer(w, 403, "forbidden", "missing permission "+perm)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
 }
 
-type ctxKey struct{}
-
-// WithAdmin returns a copy of ctx carrying a. Useful in tests of your handlers.
-func WithAdmin(ctx context.Context, a *Admin) context.Context {
-	return context.WithValue(ctx, ctxKey{}, a)
+// HandleFunc is Handle for a function.
+func (g *Gate) HandleFunc(pattern, perm string, h func(http.ResponseWriter, *http.Request)) {
+	g.Handle(pattern, perm, http.HandlerFunc(h))
 }
 
-// FromContext returns the request's admin, or nil (public route, OPTIONS, or no AdminGate middleware).
-func FromContext(ctx context.Context) *Admin {
-	a, _ := ctx.Value(ctxKey{}).(*Admin)
-	return a
+// ServeHTTP serves the routes registered with Handle.
+func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !g.serveOwn(w, r) {
+		g.mux.ServeHTTP(w, r)
+	}
 }
 
-// Can reports whether the request's admin holds perm, a SHORT code of this app
-// ("refund:approve"). Super admins can do anything; no admin can do nothing.
-func Can(ctx context.Context, perm string) bool {
-	a := FromContext(ctx)
-	return a != nil && (a.IsSuper || slices.Contains(a.Permissions, perm))
-}
-
-// Middleware asks AdminGate whether each request may reach next.
-//
-// Allowed → the admin is put into the context and next runs. 401/403 from AdminGate
-// are passed to the client unchanged. Anything else (5xx, timeout, network error,
-// malformed answer) → 503 {"error":"authz_unavailable"}; the request never reaches next.
-// OPTIONS requests (CORS preflight) go straight to next. Allow decisions are cached
-// for CacheTTL per token, method and escaped path; denials are never cached.
-func (h *Hub) Middleware(next http.Handler) http.Handler {
+// Middleware is for a backend with a router of its own. It lets through only requests with a valid identity;
+// which permission a route takes is then up to the backend, see Can and UserOf. It also answers the paths under
+// /_admingate/ that AdminGate and the frontend use: if the router runs middleware only for routes it knows,
+// register GET /_admingate/me and GET /_admingate/manifest there.
+func (g *Gate) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodOptions {
+		if g.serveOwn(w, r) {
+			return
+		}
+		if r = g.authenticate(w, r); r != nil {
 			next.ServeHTTP(w, r)
-			return
-		}
-		auth := r.Header.Get("Authorization")
-		sum := sha256.Sum256([]byte(auth))
-		// The key uses exactly the (escaped) path sent to the hub: keying on the decoded
-		// r.URL.Path would let "/a/1%2Fb" (one segment) share a decision with "/a/1/b".
-		key := hex.EncodeToString(sum[:]) + " " + r.Method + " " + r.URL.EscapedPath()
-
-		h.mu.Lock()
-		c, ok := h.cache[key]
-		h.mu.Unlock()
-		if ok && time.Now().Before(c.expires) {
-			next.ServeHTTP(w, r.WithContext(WithAdmin(r.Context(), c.admin)))
-			return
-		}
-
-		status, body, err := h.call(r.Context(), http.MethodGet,
-			"/internal/v1/authz?app="+url.QueryEscape(h.cfg.AppCode), nil, func(q *http.Request) {
-				q.Header.Set("X-Original-Method", r.Method)
-				q.Header.Set("X-Original-URI", r.URL.RequestURI())
-				if auth != "" {
-					q.Header.Set("Authorization", auth)
-				}
-			})
-		var res struct {
-			Allow bool   `json:"allow"`
-			Admin *Admin `json:"admin"`
-		}
-		switch {
-		case err == nil && status == http.StatusOK && json.Unmarshal(body, &res) == nil && res.Allow:
-			h.mu.Lock()
-			if len(h.cache) >= maxCache {
-				clear(h.cache)
-			}
-			h.cache[key] = cached{res.Admin, time.Now().Add(h.cfg.CacheTTL)}
-			h.mu.Unlock()
-			next.ServeHTTP(w, r.WithContext(WithAdmin(r.Context(), res.Admin)))
-		case err == nil && (status == http.StatusUnauthorized || status == http.StatusForbidden):
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(status)
-			w.Write(body)
-		default:
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			io.WriteString(w, `{"error":"authz_unavailable","message":"AdminGate authorization is unavailable"}`)
 		}
 	})
 }
 
-// Introspect validates an access token with AdminGate and returns its admin, with
-// Permissions as SHORT codes of this app. It returns [ErrInactive] for an invalid,
-// expired or revoked token, and another error when AdminGate cannot answer.
-func (h *Hub) Introspect(ctx context.Context, token string) (*Admin, error) {
-	req, _ := json.Marshal(map[string]string{"token": token})
-	status, body, err := h.call(ctx, http.MethodPost, "/internal/v1/introspect", req, nil)
+// serveOwn answers /_admingate/me, who is signed in, and /_admingate/manifest, the permissions.
+func (g *Gate) serveOwn(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != "/_admingate/me" && r.URL.Path != "/_admingate/manifest" {
+		return false
+	}
+	if r = g.authenticate(w, r); r == nil {
+		return true
+	}
+	if r.URL.Path == "/_admingate/me" {
+		reply(w, 200, UserOf(r.Context()))
+		return true
+	}
+	perms := g.perms
+	if perms == nil {
+		perms = []permission{}
+	}
+	reply(w, 200, map[string]any{"app": g.app, "perms": perms})
+	return true
+}
+
+// authenticate returns the request with its user, or answers it and returns nil.
+func (g *Gate) authenticate(w http.ResponseWriter, r *http.Request) *http.Request {
+	u, err := g.user(r)
+	if err == nil {
+		return r.WithContext(context.WithValue(r.Context(), userKey{}, u))
+	}
+	if errors.Is(err, errNoKeys) {
+		answer(w, 503, "admingate_unreachable", err.Error())
+	} else {
+		answer(w, 401, "unauthenticated", err.Error())
+	}
+	return nil
+}
+
+func (g *Gate) user(r *http.Request) (*User, error) {
+	if g.dev == nil {
+		return g.verify(r.Context(), r.Header.Get(header))
+	}
+	// Anything that came through a proxy did not come from the developer.
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return nil, errors.New("ADMINGATE_DEV is set: only requests from this machine are answered")
+	}
+	for _, h := range []string{header, "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip", "Forwarded", "Via"} {
+		if r.Header.Get(h) != "" {
+			return nil, errors.New("ADMINGATE_DEV is set: forwarded requests are refused, set ADMINGATE_URL instead")
+		}
+	}
+	u := *g.dev
+	return &u, nil
+}
+
+// ---- the signed identity: a JWT, EdDSA ----
+
+var (
+	errInvalid = errors.New("no valid identity from AdminGate")
+	errNoKeys  = errors.New("cannot read the key of AdminGate")
+	b64        = base64.RawURLEncoding
+)
+
+func (g *Gate) verify(ctx context.Context, token string) (*User, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errInvalid
+	}
+	var head struct{ Alg, Kid string }
+	if !unpack(parts[0], &head) || head.Alg != "EdDSA" {
+		return nil, errInvalid
+	}
+	key, err := g.key(ctx, head.Kid)
 	if err != nil {
 		return nil, err
 	}
-	if status != http.StatusOK {
-		return nil, fmt.Errorf("admingate: introspect: HTTP %d: %s", status, bytes.TrimSpace(body))
+	sig, err := b64.DecodeString(parts[2])
+	if err != nil || !ed25519.Verify(key, []byte(parts[0]+"."+parts[1]), sig) {
+		return nil, errInvalid
 	}
-	var res struct {
-		Active  bool  `json:"active"`
-		AdminID int64 `json:"admin_id"`
-		Admin
+	var c struct {
+		User
+		Iss, Aud, Sub string
+		Exp           int64
 	}
-	if err := json.Unmarshal(body, &res); err != nil {
-		return nil, fmt.Errorf("admingate: introspect: %w", err)
+	if !unpack(parts[1], &c) || c.Iss != "admingate" || c.Sub == "" {
+		return nil, errInvalid
 	}
-	if !res.Active {
-		return nil, ErrInactive
+	if c.Aud != g.app {
+		return nil, fmt.Errorf("this identity is for the system %q, this backend is %q", c.Aud, g.app)
 	}
-	res.Admin.ID = res.AdminID
-	return &res.Admin, nil
+	if time.Now().After(time.Unix(c.Exp, 0).Add(leeway)) {
+		return nil, errors.New("the identity has expired; check the clocks of both machines")
+	}
+	c.User.ID = c.Sub
+	if c.User.Perms == nil {
+		c.User.Perms = []string{}
+	}
+	return &c.User, nil
 }
 
-func (h *Hub) call(ctx context.Context, method, path string, body []byte, edit func(*http.Request)) (int, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, h.cfg.Timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, h.cfg.BaseURL+path, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("X-Admingate-Service-Key", h.cfg.ServiceKey)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if edit != nil {
-		edit(req)
-	}
-	resp, err := h.client.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return resp.StatusCode, b, err
+func unpack(part string, v any) bool {
+	b, err := b64.DecodeString(part)
+	return err == nil && json.Unmarshal(b, v) == nil
 }
 
-// FromHeaders puts the admin described by the X-Admingate-* headers into the context.
-//
-// Use it ONLY behind a gateway that calls AdminGate authz for every request and
-// overwrites these headers (see examples/nginx). Exposed directly, any client could
-// forge them. Requests without X-Admingate-Admin-Id (public routes, preflight) get no admin.
-func FromHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, err := strconv.ParseInt(r.Header.Get("X-Admingate-Admin-Id"), 10, 64); err == nil {
-			a := &Admin{ID: id, IsSuper: r.Header.Get("X-Admingate-Super") == "true"}
-			a.Name, _ = url.QueryUnescape(r.Header.Get("X-Admingate-Admin-Name"))
-			if p := r.Header.Get("X-Admingate-Permissions"); p != "" {
-				a.Permissions = strings.Split(p, ",")
-			}
-			r = r.WithContext(WithAdmin(r.Context(), a))
+// key returns AdminGate's public key, asking for it when the id is new, at most once every 5 s.
+func (g *Gate) key(ctx context.Context, kid string) (ed25519.PublicKey, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if k := g.keys[kid]; k != nil {
+		return k, nil
+	}
+	if time.Since(g.fetched) < 5*time.Second {
+		if g.keys == nil {
+			return nil, errNoKeys
 		}
-		next.ServeHTTP(w, r)
-	})
+		return nil, errInvalid
+	}
+	keys, err := g.fetchKeys(ctx)
+	if ctx.Err() == nil { // a browser that gave up says nothing about AdminGate
+		g.fetched = time.Now()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w at %s: %v", errNoKeys, g.url, err)
+	}
+	g.keys = keys
+	if k := keys[kid]; k != nil {
+		return k, nil
+	}
+	return nil, errInvalid
+}
+
+func (g *Gate) fetchKeys(ctx context.Context) (map[string]ed25519.PublicKey, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.url+"/api/jwks.json", nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := g.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, errors.New(res.Status)
+	}
+	var set struct {
+		Keys []struct{ Kty, Crv, Kid, X string }
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&set); err != nil {
+		return nil, err
+	}
+	keys := map[string]ed25519.PublicKey{}
+	for _, k := range set.Keys {
+		if x, err := b64.DecodeString(k.X); err == nil && k.Kty == "OKP" && k.Crv == "Ed25519" && len(x) == ed25519.PublicKeySize {
+			keys[k.Kid] = x
+		}
+	}
+	if len(keys) == 0 {
+		return nil, errors.New("no key in the answer")
+	}
+	return keys, nil
+}
+
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func answer(w http.ResponseWriter, status int, code, msg string) {
+	reply(w, status, map[string]string{"error": code, "message": msg})
 }

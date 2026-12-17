@@ -1,16 +1,21 @@
 package main
 
 import (
+	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
+	"html"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,128 +24,169 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// The portal, built by `bun run build`.
+//
+//go:embed all:web
+var web embed.FS
+
 type Server struct {
 	cfg        *Config
 	db         *pgxpool.Pool
 	log        *slog.Logger
-	m          *metrics
-	tokens     *cache[*principal]     // sha256(access token) -> principal, tokenCacheTTL
-	svcKeys    *cache[keyInfo]        // sha256(service key) -> key, 30 s
-	routes     *cache[*http.ServeMux] // app code -> route table, 5 s
+	key        ed25519.PrivateKey
+	kid        string
+	sessions   *cache[*identity]
+	registry   *cache[[]system] // one entry
 	limiter    *limiter
 	argonSlots chan struct{} // caps concurrent argon2 hashes (64 MiB each)
-	dummyHash  string        // burned for unknown usernames
+	dummyHash  string        // checked for unknown usernames
+	proxy      *httputil.ReverseProxy
+	client     *http.Client
+	recheck    time.Duration // how often an open stream's session is checked again
 }
 
-func newServer(cfg *Config, db *pgxpool.Pool, log *slog.Logger) *Server {
-	return &Server{cfg: cfg, db: db, log: log, m: newMetrics(),
-		tokens: newCache[*principal](), svcKeys: newCache[keyInfo](), routes: newCache[*http.ServeMux](),
-		limiter: &limiter{m: map[string]*window{}}, argonSlots: make(chan struct{}, 4), dummyHash: hashPassword(randToken(16))}
+func newServer(ctx context.Context, cfg *Config, db *pgxpool.Pool, log *slog.Logger) (*Server, error) {
+	key, err := signingKey(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{cfg: cfg, db: db, log: log, key: key, kid: sha256hex(string(key.Public().(ed25519.PublicKey)))[:16],
+		sessions: newCache[*identity](), registry: newCache[[]system](), limiter: &limiter{m: map[string]*window{}},
+		argonSlots: make(chan struct{}, 4), dummyHash: hashPassword(randToken(16)), recheck: 15 * time.Second}
+	transport := upstreamTransport()
+	s.proxy = s.newProxy(transport)
+	s.client = &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	return s, nil
 }
 
-func (s *Server) publicHandler() http.Handler {
+func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/auth/login", s.handleLogin)
-	mux.HandleFunc("POST /v1/auth/refresh", s.handleRefresh)
-	mux.HandleFunc("POST /v1/auth/logout", s.handleLogout)
-	mux.HandleFunc("GET /v1/auth/profile", s.authed("", s.handleProfile))
-	mux.HandleFunc("POST /v1/auth/password", s.authed("", s.handlePassword))
-	mux.HandleFunc("GET /v1/apps", s.authed("", s.handleMyApps))
-	mux.HandleFunc("POST /v1/apps/register", s.handleRegister)
-	mux.HandleFunc("POST /v1/apps/rollback", s.handleRollback)
-	mux.HandleFunc("GET /v1/admin/apps", s.authed("admingate/apps:read", s.handleListApps))
-	mux.HandleFunc("POST /v1/admin/apps", s.authed("admingate/apps:write", s.handleCreateApp))
-	mux.HandleFunc("PATCH /v1/admin/apps/{code}", s.authed("admingate/apps:write", s.handleUpdateApp))
-	mux.HandleFunc("GET /v1/admin/apps/{code}/versions", s.handleVersions)
-	mux.HandleFunc("GET /v1/admin/apps/{code}/keys", s.authed("admingate/apps:read", s.handleListKeys))
-	mux.HandleFunc("POST /v1/admin/apps/{code}/keys", s.authed("admingate/keys:write", s.handleCreateKey))
-	mux.HandleFunc("DELETE /v1/admin/apps/{code}/keys/{id}", s.authed("admingate/keys:write", s.handleRevokeKey))
-	// Within one system, for its super admins (§2.1).
-	mux.HandleFunc("GET /v1/admin/apps/{code}/roles", s.scoped(s.handleListRoles))
-	mux.HandleFunc("POST /v1/admin/apps/{code}/roles", s.scoped(s.handleCreateRole))
-	mux.HandleFunc("PATCH /v1/admin/apps/{code}/roles/{id}", s.scoped(s.handleUpdateRole))
-	mux.HandleFunc("DELETE /v1/admin/apps/{code}/roles/{id}", s.scoped(s.handleDeleteRole))
-	mux.HandleFunc("GET /v1/admin/apps/{code}/permissions", s.scoped(s.handleListPermissions))
-	mux.HandleFunc("DELETE /v1/admin/apps/{code}/permissions", s.scoped(s.handleDeletePermission))
-	mux.HandleFunc("GET /v1/admin/apps/{code}/members", s.scoped(s.handleListMembers))
-	mux.HandleFunc("PUT /v1/admin/apps/{code}/members/{id}", s.scoped(s.handleUpdateMember))
-	mux.HandleFunc("PUT /v1/admin/apps/{code}/super-admins/{id}", s.scoped(s.handleAppSuper))
-	mux.HandleFunc("DELETE /v1/admin/apps/{code}/super-admins/{id}", s.scoped(s.handleAppSuper))
-	mux.HandleFunc("GET /v1/admin/admins", s.authed("admingate/admins:read", s.handleListAdmins))
-	mux.HandleFunc("POST /v1/admin/admins", s.authed("admingate/admins:write", s.handleCreateAdmin))
-	mux.HandleFunc("PATCH /v1/admin/admins/{id}", s.authed("admingate/admins:write", s.handleUpdateAdmin))
-	mux.HandleFunc("GET /v1/admin/admins/{id}/sessions", s.authed("admingate/admins:read", s.handleListSessions))
-	mux.HandleFunc("DELETE /v1/admin/admins/{id}/sessions/{sid}", s.authed("admingate/sessions:write", s.handleRevokeSessions))
-	mux.HandleFunc("DELETE /v1/admin/admins/{id}/sessions", s.authed("admingate/sessions:write", s.handleRevokeSessions))
-	mux.HandleFunc("GET /v1/admin/roles", s.authed("admingate/roles:read", s.handleListRoles))
-	mux.HandleFunc("POST /v1/admin/roles", s.authed("admingate/roles:write", s.handleCreateRole))
-	mux.HandleFunc("PATCH /v1/admin/roles/{id}", s.authed("admingate/roles:write", s.handleUpdateRole))
-	mux.HandleFunc("DELETE /v1/admin/roles/{id}", s.authed("admingate/roles:write", s.handleDeleteRole))
-	mux.HandleFunc("GET /v1/admin/permissions", s.authed("admingate/roles:read", s.handleListPermissions))
-	mux.HandleFunc("DELETE /v1/admin/permissions", s.authed("admingate/permissions:write", s.handleDeletePermission))
-	mux.HandleFunc("GET /v1/admin/audit", s.authed("admingate/audit:read", s.handleAudit))
-	mux.HandleFunc("/", notFound)
-	return s.wrap("public", mux)
-}
+	// Everyone.
+	mux.HandleFunc("POST /api/login", s.api(s.handleLogin))
+	mux.HandleFunc("POST /api/logout", s.api(s.handleLogout))
+	mux.HandleFunc("GET /api/jwks.json", s.handleKeys)
+	// Whoever is signed in.
+	mux.HandleFunc("GET /api/me", s.signedIn(s.handleMe))
+	mux.HandleFunc("POST /api/password", s.signedIn(s.handlePassword))
+	// The top level: systems and their admins.
+	mux.HandleFunc("GET /api/systems", s.top(s.handleSystems))
+	mux.HandleFunc("POST /api/systems", s.top(s.handleCreateSystem))
+	mux.HandleFunc("PATCH /api/systems/{code}", s.top(s.handleUpdateSystem))
+	mux.HandleFunc("DELETE /api/systems/{code}", s.top(s.handleDeleteSystem))
+	mux.HandleFunc("POST /api/systems/{code}/check", s.top(s.handleCheck))
+	mux.HandleFunc("GET /api/admins", s.top(s.handleAdmins))
+	mux.HandleFunc("POST /api/admins", s.top(s.handleCreateAdmin))
+	mux.HandleFunc("PATCH /api/admins/{id}", s.top(s.handleUpdateAdmin))
+	mux.HandleFunc("GET /api/audit", s.top(s.handleAudit))
+	// The admins of one system: its users and roles.
+	mux.HandleFunc("GET /api/systems/{code}/users", s.systemAdmin(s.handleUsers))
+	mux.HandleFunc("POST /api/systems/{code}/users", s.systemAdmin(s.handleAddUser))
+	mux.HandleFunc("PATCH /api/systems/{code}/users/{id}", s.systemAdmin(s.handleUpdateUser))
+	mux.HandleFunc("DELETE /api/systems/{code}/users/{id}", s.systemAdmin(s.handleRemoveUser))
+	mux.HandleFunc("GET /api/systems/{code}/perms", s.systemAdmin(s.handlePerms))
+	mux.HandleFunc("GET /api/systems/{code}/roles", s.systemAdmin(s.handleRoles))
+	mux.HandleFunc("POST /api/systems/{code}/roles", s.systemAdmin(s.handleSaveRole))
+	mux.HandleFunc("PATCH /api/systems/{code}/roles/{id}", s.systemAdmin(s.handleSaveRole))
+	mux.HandleFunc("DELETE /api/systems/{code}/roles/{id}", s.systemAdmin(s.handleDeleteRole))
+	mux.HandleFunc("GET /api/systems/{code}/audit", s.systemAdmin(s.handleAudit))
+	mux.HandleFunc("/api/", s.api(func(http.ResponseWriter, *http.Request) error { return errf(404, "not_found", "not found") }))
+	// The systems themselves.
+	mux.HandleFunc("/app/{code}/", s.handleWeb)
+	mux.HandleFunc("/app/{code}/api/", s.handleAPI)
 
-func (s *Server) internalHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/internal/v1/authz", s.handleAuthz)
-	mux.HandleFunc("POST /internal/v1/introspect", s.handleIntrospect)
-	mux.HandleFunc("PUT /internal/v1/apps/{code}/manifest", s.handleManifest)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /readyz", s.handleReady)
-	mux.HandleFunc("GET /metrics", s.m.handler)
-	mux.HandleFunc("/", notFound)
-	h := s.wrap("internal", mux)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Del("X-Forwarded-For") // no trusted proxy in front of this port: callers could claim any address
-		h.ServeHTTP(w, r)
-	})
+	mux.Handle("/", s.portal())
+	return s.wrap(mux)
 }
 
-func notFound(w http.ResponseWriter, _ *http.Request) { writeErr(w, 404, "not_found", "not found") }
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.db.Ping(ctx); err != nil {
+		http.Error(w, "database unreachable", 503)
+		return
+	}
+	w.Write([]byte("ok"))
+}
+
+// portal serves the built shell; every unknown path is one of its pages.
+func (s *Server) portal() http.Handler {
+	dist, _ := fs.Sub(web, "web/dist")
+	index, err := fs.ReadFile(dist, "index.html")
+	if err != nil {
+		index = []byte("<!doctype html><title>AdminGate</title><p>The portal is not built into this server. Run: <code>bun install && bun run build</code>, then build the server again.")
+	}
+	page := []byte(strings.Replace(string(index), "<title>AdminGate</title>", "<title>"+html.EscapeString(s.cfg.Title)+"</title>", 1))
+	files := http.FileServerFS(dist)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			h.Set("Allow", "GET, HEAD")
+			w.WriteHeader(405)
+			return
+		}
+		h.Set("X-Content-Type-Options", "nosniff")
+		if name := strings.TrimPrefix(r.URL.Path, "/"); name != "" && name != "index.html" {
+			if st, err := fs.Stat(dist, name); err == nil && !st.IsDir() {
+				if strings.HasPrefix(name, "assets/") { // hashed names
+					h.Set("Cache-Control", "public, max-age=31536000, immutable")
+				}
+				files.ServeHTTP(w, r)
+				return
+			}
+			if strings.HasPrefix(name, "assets/") {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Security-Policy", "frame-ancestors 'self'")
+		h.Set("Referrer-Policy", "same-origin")
+		w.Write(page)
+	})
+}
 
 type statusWriter struct {
 	http.ResponseWriter
 	code int
 }
 
-func (w *statusWriter) WriteHeader(code int) { w.code = code; w.ResponseWriter.WriteHeader(code) }
+func (w *statusWriter) WriteHeader(code int) {
+	if code >= 200 || code == 101 {
+		w.code = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
 
-// wrap adds request id, JSON request log, request metrics and dev-login CORS.
-func (s *Server) wrap(port string, h http.Handler) http.Handler {
+// Unwrap lets http.ResponseController flush, hijack and set deadlines.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// wrap refuses cross-site requests and logs every request but the health checks.
+func (s *Server) wrap(next http.Handler) http.Handler {
+	csrf := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		rid := r.Header.Get("X-Request-Id")
-		if rid == "" || len(rid) > 128 {
-			rid = randToken(12)
-		}
-		w.Header().Set("X-Request-Id", rid)
 		sw := &statusWriter{ResponseWriter: w, code: 200}
-		next := h
-		if origin := r.Header.Get("Origin"); port == "public" && s.cfg.DevOrigins[origin] {
-			hd := w.Header()
-			hd.Set("Access-Control-Allow-Origin", origin)
-			hd.Set("Access-Control-Allow-Credentials", "true")
-			hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-			hd.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
-			hd.Add("Vary", "Origin")
-			if r.Method == http.MethodOptions {
-				sw.WriteHeader(204)
-				next = nil // preflight answered here
-			}
+		check := r
+		if r.Header.Get("Upgrade") != "" { // a WebSocket opens with a GET, but can change things
+			check = r.Clone(r.Context())
+			check.Method = http.MethodPost
 		}
-		if next != nil {
+		if err := csrf.Check(check); err != nil {
+			writeErr(sw, 403, "cross_site", "cross-site request refused")
+		} else {
 			next.ServeHTTP(sw, r)
 		}
-		s.m.inc("admingate_http_requests_total", "port", port, "code", strconv.Itoa(sw.code))
-		s.log.Info("request", "request_id", rid, "port", port, "method", r.Method, "path", r.URL.Path,
-			"status", sw.code, "duration_ms", float64(time.Since(start).Microseconds())/1000)
+		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+			s.log.Info("request", "method", r.Method, "path", r.URL.Path, "status", sw.code,
+				"duration_ms", float64(time.Since(start).Microseconds())/1000, "ip", s.clientIP(r))
+		}
 	})
 }
 
-// ---- JSON helpers ----
+// ---- JSON ----
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -152,28 +198,15 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, map[string]string{"error": code, "message": msg})
 }
 
-func badRequest(w http.ResponseWriter, msg string) { writeErr(w, 400, "bad_request", msg) }
-
-func internalErr(w http.ResponseWriter, r *http.Request, s *Server, err error) {
-	s.log.Error("internal error", "path", r.URL.Path, "err", err)
-	writeErr(w, 500, "internal", "internal error")
-}
-
-// decode reads a JSON body (≤ 1 MiB); on failure it writes 400 and returns false.
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+// decode reads a JSON body of at most 1 MiB.
+func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
-		badRequest(w, "invalid JSON body: "+err.Error())
-		return false
+		return errf(400, "bad_request", "invalid JSON body: "+err.Error())
 	}
-	return true
+	return nil
 }
 
-// decodeQuiet reads an optional JSON body; false if absent or invalid.
-func decodeQuiet(r *http.Request, v any) bool {
-	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v) == nil
-}
-
-// apiError carries an HTTP status out of a transaction function.
+// apiError is an error the client is told about.
 type apiError struct {
 	status    int
 	code, msg string
@@ -183,8 +216,7 @@ func (e *apiError) Error() string { return e.msg }
 
 func errf(status int, code, msg string) error { return &apiError{status, code, msg} }
 
-// fail maps an error to the §6 error body: apiError as is, no rows → 404,
-// unique violation → 409, foreign key violation → 400, else 500.
+// fail maps an error to an answer: an apiError as it is, no rows to 404, a violated key to 409 or 400, else 500.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *apiError
 	switch {
@@ -193,35 +225,25 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case isNoRows(err):
 		writeErr(w, 404, "not_found", "not found")
 	case pgCode(err) == "23505":
-		writeErr(w, 409, "conflict", "already exists")
+		writeErr(w, 409, "taken", "already exists")
 	case pgCode(err) == "23503":
-		badRequest(w, "references an unknown id")
+		writeErr(w, 400, "bad_request", "refers to something that does not exist")
 	default:
-		internalErr(w, r, s, err)
+		s.log.Error("internal error", "path", r.URL.Path, "err", err)
+		writeErr(w, 500, "internal", "internal error")
 	}
 }
 
-// list writes {"items": rows} for a query whose columns match T's fields in order.
-func list[T any](s *Server, w http.ResponseWriter, r *http.Request, sql string, args ...any) {
-	items, err := collect[T](r.Context(), s.db, sql, args...)
+func pathID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return 0, errf(404, "not_found", "not found")
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
-}
-
-func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
-	if err != nil {
-		badRequest(w, "invalid "+name)
-	}
-	return id, err == nil
+	return id, nil
 }
 
 func (s *Server) clientIP(r *http.Request) string {
-	// Behind a trusted proxy, the right-most hop is the one that proxy appended;
-	// everything to its left is client-controlled.
+	// Behind a trusted proxy the right-most hop is the one it added; the client may have made up the others.
 	if xff := r.Header.Values("X-Forwarded-For"); s.cfg.TrustProxy && len(xff) > 0 {
 		hops := strings.Split(xff[len(xff)-1], ",")
 		if last := strings.TrimSpace(hops[len(hops)-1]); last != "" {
@@ -248,7 +270,7 @@ func sha256hex(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// ---- small TTL cache (bounded: cleared when it grows past 100k entries) ----
+// ---- a small cache, emptied on every change made through this copy ----
 
 type cacheEntry[V any] struct {
 	v   V
@@ -256,8 +278,9 @@ type cacheEntry[V any] struct {
 }
 
 type cache[V any] struct {
-	mu sync.RWMutex
-	m  map[string]cacheEntry[V]
+	mu  sync.RWMutex
+	m   map[string]cacheEntry[V]
+	gen uint64
 }
 
 func newCache[V any]() *cache[V] { return &cache[V]{m: map[string]cacheEntry[V]{}} }
@@ -273,20 +296,33 @@ func (c *cache[V]) get(k string) (V, bool) {
 	return e.v, true
 }
 
-func (c *cache[V]) put(k string, v V, exp time.Time) {
+// generation is read before loading a value: put drops it if the cache was cleared meanwhile.
+func (c *cache[V]) generation() uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.gen
+}
+
+func (c *cache[V]) put(k string, v V, ttl time.Duration, gen uint64) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gen != c.gen {
+		return
+	}
 	if len(c.m) >= 100_000 {
 		c.m = map[string]cacheEntry[V]{}
 	}
-	c.m[k] = cacheEntry[V]{v, exp}
+	c.m[k] = cacheEntry[V]{v, time.Now().Add(ttl)}
+}
+
+func (c *cache[V]) clear() {
+	c.mu.Lock()
+	c.m = map[string]cacheEntry[V]{}
+	c.gen++
 	c.mu.Unlock()
 }
 
-func (c *cache[V]) del(k string) { c.mu.Lock(); delete(c.m, k); c.mu.Unlock() }
-
-func (c *cache[V]) clear() { c.mu.Lock(); c.m = map[string]cacheEntry[V]{}; c.mu.Unlock() }
-
-// ---- fixed-window rate limiter (per instance, per minute) ----
+// ---- attempts per minute, per copy ----
 
 type window struct {
 	start time.Time

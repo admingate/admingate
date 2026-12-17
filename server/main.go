@@ -1,4 +1,4 @@
-// Command admingate-server is the AdminGate account & permission center.
+// Command admingate is one sign-in, one top bar and one gateway for all your admin systems.
 package main
 
 import (
@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -23,9 +22,9 @@ import (
 var version = "dev" // set with -ldflags "-X main.version=..."
 
 const usage = `usage:
-  admingate-server [serve]                                start the server
-  admingate-server init-admin --username <u> [--name <n>]  create a super admin
-  admingate-server version`
+  admingate [serve]                                  start the server
+  admingate init-admin --username <u> [--name <n>]   create a top-level admin, or give one a new password
+  admingate version`
 
 func main() {
 	cmd := "serve"
@@ -42,7 +41,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err := run(cmd); err != nil {
-		fmt.Fprintln(os.Stderr, "admingate-server:", err)
+		fmt.Fprintln(os.Stderr, "admingate:", err)
 		os.Exit(1)
 	}
 }
@@ -52,7 +51,7 @@ func run(cmd string) error {
 	if err != nil {
 		return fmt.Errorf("invalid configuration:\n%w", err)
 	}
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	db, err := openDB(ctx, cfg.DatabaseURL, cfg.Schema)
@@ -63,34 +62,27 @@ func run(cmd string) error {
 	if cmd == "init-admin" {
 		return initAdmin(ctx, db, os.Args[2:])
 	}
-	return serve(ctx, newServer(cfg, db, log), log)
-}
-
-func serve(ctx context.Context, s *Server, log *slog.Logger) error {
-	servers := []*http.Server{
-		{Addr: s.cfg.Listen, Handler: s.publicHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second},
-		{Addr: s.cfg.InternalListen, Handler: s.internalHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second},
+	s, err := newServer(ctx, cfg, db, log)
+	if err != nil {
+		return err
 	}
-	errc := make(chan error, len(servers))
-	for _, srv := range servers {
-		go func() { errc <- srv.ListenAndServe() }()
-	}
-	log.Info("admingate-server started", "version", version, "listen", s.cfg.Listen, "internal_listen", s.cfg.InternalListen)
-	var err error
+	// No read or write timeout: uploads, downloads and event streams pass through and may take long.
+	srv := &http.Server{Addr: cfg.Listen, Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("admingate started", "version", version, "listen", cfg.Listen)
 	select {
+	case err := <-errc:
+		return err
 	case <-ctx.Done():
-	case err = <-errc:
 	}
 	log.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	for _, srv := range servers {
-		srv.Shutdown(sctx)
+	if err := srv.Shutdown(sctx); !errors.Is(err, context.DeadlineExceeded) {
+		return err
 	}
-	if errors.Is(err, http.ErrServerClosed) {
-		err = nil
-	}
-	return err
+	return srv.Close() // streams that never end
 }
 
 func initAdmin(ctx context.Context, db *pgxpool.Pool, args []string) error {
@@ -104,22 +96,29 @@ func initAdmin(ctx context.Context, db *pgxpool.Pool, args []string) error {
 	if !usernameRe.MatchString(*username) {
 		return errors.New("--username is required and must match " + usernameRe.String())
 	}
+	if *name == "" {
+		*name = *username
+	}
 	password := rand.Text()[:20]
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var id int64
-		if err := tx.QueryRow(ctx, "insert into admins(username, name, password_hash, is_super) values ($1,$2,$3,true) returning id",
-			*username, firstNonEmpty(*name, *username), hashPassword(password)).Scan(&id); err != nil {
+		err := tx.QueryRow(ctx, `insert into accounts(username, name, password_hash, is_top) values ($1, $2, $3, true)
+			on conflict (username) do update set password_hash = excluded.password_hash, enabled = true, failed_logins = 0, locked_until = null
+			where accounts.is_top returning id`, *username, *name, hashPassword(password)).Scan(&id)
+		if isNoRows(err) {
+			return fmt.Errorf("%q exists and is not a top-level admin", *username)
+		}
+		if err != nil {
 			return err
 		}
-		return audit(ctx, tx, actor{Type: "system", Name: "init-admin"}, "admin.created", "admin", strconv.FormatInt(id, 10),
-			nil, map[string]any{"username": *username, "is_super": true})
+		if _, err := tx.Exec(ctx, "delete from sessions where account_id = $1", id); err != nil {
+			return err
+		}
+		return audit(ctx, tx, event{Actor: "init-admin", Action: "admin.created", Target: *username, Detail: map[string]any{"top": true}})
 	})
-	if pgCode(err) == "23505" {
-		return fmt.Errorf("username %q already exists", *username)
-	}
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Created super admin %q.\nPassword (shown only once): %s\n", *username, password)
+	fmt.Printf("Top-level admin: %s\nPassword (shown only once): %s\n", *username, password)
 	return nil
 }

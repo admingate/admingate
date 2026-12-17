@@ -1,7 +1,6 @@
 name: release
-# v1.2.3 (or v1.2.3-rc.1) -> server and CLI binaries on the GitHub release, npm packages, images.
+# v1.2.3 (or v1.2.3-rc.1) -> the image ghcr.io/admingate/admingate and binaries on the GitHub release.
 # sdk/go/v1.2.3 -> a GitHub release note only (Go modules are fetched straight from the tag).
-# npm: trusted publishing (OIDC) — no secret; see the npm job.
 on:
   push:
     tags: ["v*", "sdk/go/v*"]
@@ -11,6 +10,29 @@ permissions:
   packages: write
 
 jobs:
+  image:
+    if: startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - id: meta
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/admingate   # registry names are lower-case
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tags=$image:$v$([[ $v == *-* ]] || echo ",$image:latest")" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          push: true
+
   binaries:
     if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
@@ -18,103 +40,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.25" }
-      - name: Build server and CLI for linux/darwin/windows x amd64/arm64
-        run: |
-          set -eu
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun run build   # the shell, which the server embeds
+      - run: |
           v=${GITHUB_REF_NAME#v}
-          mkdir -p dist
-          for os in linux darwin windows; do
-            for arch in amd64 arm64; do
-              ext=$([ $os = windows ] && echo .exe || true)
-              export GOOS=$os GOARCH=$arch CGO_ENABLED=0
-              # The npm package downloads the CLI by this name (packages/admingate/cli.js).
-              go build -trimpath -ldflags "-s -w -X main.version=$v" -o "dist/admingate_${v}_${os}_${arch}$ext" ./cli
-              go build -trimpath -ldflags "-s -w -X main.version=$v" -o "dist/admingate-server_${v}_${os}_${arch}$ext" ./server
-            done
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -ldflags "-s -w -X main.version=$v" \
+              -o "dist/admingate_${v}_${target/\//_}" ./server
           done
-          (cd dist && sha256sum * > SHA256SUMS)
-      - name: GitHub release
-        env: { GH_TOKEN: "${{ github.token }}" }
+          (cd dist && sha256sum -- * > SHA256SUMS)
+      - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            # A re-run: keep the published binaries; the npm job must ship their checksums, not those of this build.
-            gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --dir dist --clobber
-            exit 0
-          fi
           pre=$([[ $GITHUB_REF_NAME == *-* ]] && echo --prerelease || true)
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
-      - uses: actions/upload-artifact@v4
-        with: { name: sha256sums, path: dist/SHA256SUMS, overwrite: true }
-
-  npm:
-    needs: binaries
-    runs-on: ubuntu-latest
-    # npm trusted publishing (OIDC): each package has GitHub Actions admingate/admingate
-    # release.yml configured as a trusted publisher on npmjs.com; no token is stored.
-    permissions: { contents: read, id-token: write }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-node@v4
-        with: { node-version: "24", registry-url: "https://registry.npmjs.org" }
-      - run: bun install --frozen-lockfile
-      - run: bun scripts/set-version.ts "${GITHUB_REF_NAME#v}"   # before the build: the portal embeds its version
-      - run: bun run build
-      - uses: actions/download-artifact@v4
-        with: { name: sha256sums, path: dist }
-      - run: scripts/publish-npm.sh dist/SHA256SUMS   # ships the CLI checksums inside the admingate package
-
-  images:
-    if: startsWith(github.ref_name, 'v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bun scripts/set-version.ts "${GITHUB_REF_NAME#v}"
-      - run: bun run --cwd apps/portal build   # Dockerfile.portal copies apps/portal/dist/site
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
-      - name: Image tags
-        id: tags
-        run: |
-          v=${GITHUB_REF_NAME#v}
-          repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}   # registry names are lower-case
-          latest=$([[ $v == *-* ]] || echo yes)
-          for img in admingate-server admingate-portal; do
-            t="$repo/$img:$v"
-            [ -n "$latest" ] && t="$t,$repo/$img:latest"
-            echo "${img#admingate-}=$t" >> "$GITHUB_OUTPUT"
-          done
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/Dockerfile.server
-          platforms: linux/amd64,linux/arm64
-          build-args: VERSION=${{ steps.tags.outputs.version }}
-          tags: ${{ steps.tags.outputs.server }}
-          push: true
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/Dockerfile.portal
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.tags.outputs.portal }}
-          push: true
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||   # a re-run keeps what was published
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
 
   go-sdk:
     if: startsWith(github.ref_name, 'sdk/go/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: GitHub release note
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           module=$(sed -n 's/^module //p' sdk/go/go.mod)
           v=${GITHUB_REF_NAME#sdk/go/}
           pre=$([[ $v == *-* ]] && echo --prerelease || true)
           gh release create "$GITHUB_REF_NAME" --title "Go SDK $v" --latest=false $pre \
-            --notes "Go SDK $v: \`go get $module@$v\`. The SDK has its own go.mod and depends only on the standard library. Changes: see CHANGELOG.md."
+            --notes "\`go get $module@$v\`. Depends only on the standard library. Changes: see CHANGELOG.md."

@@ -1,3 +1,0 @@
-# Used by the "gateway" profile of deploy/docker-compose.yml: the nginx image fills in
-# ORDERS_SERVICE_KEY at start and writes /etc/nginx/secrets/orders-service-key.conf.
-set $admingate_service_key "${ORDERS_SERVICE_KEY}";

@@ -1,0 +1,7 @@
+{
+  "reload": true,
+  "pages": [
+    { "path": "bills.html", "title": "账单", "perm": "bill:view" },
+    { "path": "summary.html", "title": "每月汇总", "perm": "bill:view" }
+  ]
+}

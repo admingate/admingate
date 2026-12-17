@@ -1,87 +1,43 @@
-# Local try-out environment. NOT for production: the JWT key below is public.
-# Usage: see README.md "Quick start".
-# Host ports can be changed with ADMINGATE_WEB_PORT (8000), ADMINGATE_INTERNAL_PORT (8081),
-# ORDERS_API_PORT (9000) and ORDERS_GATEWAY_PORT (9001); the published sub-app files
-# live in ADMINGATE_APPS_DIR (./data/apps).
+# AdminGate with two example systems, to try it on your machine. See "Quick start" in README.md.
+# ADMINGATE_PORT changes the port of the host (8000).
+name: admingate
+
 services:
   db:
     image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: admingate
-      POSTGRES_PASSWORD: admingate
-      POSTGRES_DB: admingate
+    environment: { POSTGRES_USER: admingate, POSTGRES_PASSWORD: admingate, POSTGRES_DB: admingate }
     volumes: [db:/var/lib/postgresql/data]
-    healthcheck:
-      test: ["CMD", "pg_isready", "-U", "admingate"]
-      interval: 2s
-      retries: 30
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "admingate"], interval: 2s, retries: 30 }
 
-  server:
-    build: { context: .., dockerfile: deploy/Dockerfile.server }
+  admingate:
+    build: { context: .., dockerfile: deploy/Dockerfile }
     depends_on: { db: { condition: service_healthy } }
     environment:
       ADMINGATE_DATABASE_URL: postgres://admingate:admingate@db:5432/admingate?sslmode=disable
-      ADMINGATE_JWT_KEYS: "local:bG9jYWwtb25seS1rZXktZG8tbm90LXVzZS1pbi1wcm9kdWN0aW9uIQ=="
-      ADMINGATE_PORTAL_ORIGINS: http://localhost:${ADMINGATE_WEB_PORT:-8000}
-      ADMINGATE_DEV_LOGIN_ORIGINS: http://localhost:5173
-      ADMINGATE_COOKIE_SECURE: "false"
-      ADMINGATE_ENV: development
-      ADMINGATE_TRUST_PROXY: "true"
-    ports: ["127.0.0.1:${ADMINGATE_INTERNAL_PORT:-8081}:8081"]   # internal port, for `admingate push` from this machine
-    networks:
-      default: { aliases: [admingate] }   # host name used by examples/nginx/orders-api.conf
+      ADMINGATE_COOKIE_SECURE: "false"   # http://localhost only; leave it out in production
+    ports: ["127.0.0.1:${ADMINGATE_PORT:-8000}:8080"]
+    # A system may also run on this machine, outside Docker: http://host.docker.internal:<port>
+    extra_hosts: ["host.docker.internal:host-gateway"]
 
-  web:
-    image: nginx:1.27-alpine
-    depends_on: [server]
-    ports: ["${ADMINGATE_WEB_PORT:-8000}:80"]
-    volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ../apps/portal/dist/site:/usr/share/nginx/html:ro
-      - ${ADMINGATE_APPS_DIR:-./data/apps}:/srv/apps:ro
-
-  # Example backend checking every request with the Go SDK (profile "example").
+  # orders: a React app and a Go backend with the SDK.
+  orders-web:
+    build: ../examples/orders-web
   orders-api:
-    image: golang:1.25-alpine
-    profiles: [example]
-    working_dir: /src/examples/orders-backend-go
-    command: ["go", "run", "."]
-    volumes: ["..:/src:ro", "gocache:/root/.cache"]
-    environment:
-      ADMINGATE_URL: http://server:8081
-      ADMINGATE_SERVICE_KEY: ${ORDERS_SERVICE_KEY:-}   # set in deploy/.env, see README
-      PORTAL_ORIGINS: http://localhost:${ADMINGATE_WEB_PORT:-8000},http://localhost:5173
-      LISTEN: ":9000"
-    ports: ["${ORDERS_API_PORT:-9000}:9000"]
+    build: { context: .., dockerfile: examples/orders-api/Dockerfile }
+    environment: { ADMINGATE_URL: "http://admingate:8080" }
 
-  # The same backend behind the nginx forward-auth gateway of examples/nginx (profile "gateway"):
-  # nginx asks AdminGate's authz endpoint, the backend only reads the X-Admingate-* headers.
-  orders-gateway:
+  # billing: plain HTML files and a Node backend without an SDK.
+  billing-web:
     image: nginx:1.27-alpine
-    profiles: [gateway]
-    depends_on: [server, orders-api-behind-gateway]
-    environment:
-      ORDERS_SERVICE_KEY: ${ORDERS_SERVICE_KEY:-}
-      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/secrets   # templates/ -> secrets/orders-service-key.conf
-    tmpfs: [/etc/nginx/secrets]
     volumes:
-      - ../examples/nginx/orders-api.conf:/etc/nginx/conf.d/default.conf:ro
-      - ../examples/nginx/orders-service-key.conf.template:/etc/nginx/templates/orders-service-key.conf.template:ro
-    ports: ["${ORDERS_GATEWAY_PORT:-9001}:80"]
-
-  orders-api-behind-gateway:
-    image: golang:1.25-alpine
-    profiles: [gateway]
-    working_dir: /src/examples/orders-backend-go
-    command: ["go", "run", "."]
-    volumes: ["..:/src:ro", "gocache:/root/.cache"]
-    environment:
-      AUTH_MODE: gateway   # never reachable except through orders-gateway: no published port
-      PORTAL_ORIGINS: http://localhost:${ADMINGATE_WEB_PORT:-8000},http://localhost:5173
-      LISTEN: ":9000"
-    networks:
-      default: { aliases: [orders] }   # host name used by examples/nginx/orders-api.conf
+      - ../examples/billing-web:/srv/app/billing:ro
+      - ../examples/billing-web/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+  billing-api:
+    image: node:24-alpine
+    command: ["node", "/server.mjs"]
+    init: true
+    volumes: ["../examples/billing-api/server.mjs:/server.mjs:ro"]
+    environment: { ADMINGATE_URL: "http://admingate:8080" }
 
 volumes:
   db:
-  gocache:

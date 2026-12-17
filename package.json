@@ -2,13 +2,12 @@
   "name": "admingate-monorepo",
   "private": true,
   "workspaces": [
-    "packages/*",
-    "apps/*",
-    "examples/*"
+    "portal",
+    "examples/orders-web"
   ],
   "scripts": {
-    "build": "bun run --cwd packages/admingate build && bun run --cwd apps/portal build && bun run --cwd examples/orders-react build && bun run --cwd examples/billing-vanilla build",
-    "typecheck": "bun run --cwd packages/admingate typecheck && bun run --cwd apps/portal typecheck && bun run --cwd examples/orders-react typecheck && bun run --cwd examples/billing-vanilla typecheck",
-    "test": "bun run --cwd packages/admingate test && bun run --cwd packages/create-admingate test && bun run --cwd apps/portal test"
+    "build": "bun run --cwd portal build",
+    "typecheck": "bun run --cwd portal typecheck && bun run --cwd examples/orders-web typecheck",
+    "test": "bun run --cwd portal test"
   }
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -17,22 +18,7 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// Built-in permissions of AdminGate itself (§2), seeded on every start.
-var builtinPerms = [][2]string{
-	{"admingate/admins:read", "View admins"},
-	{"admingate/admins:write", "Manage admins"},
-	{"admingate/sessions:write", "Revoke sessions"},
-	{"admingate/roles:read", "View roles and permissions"},
-	{"admingate/roles:write", "Manage roles"},
-	{"admingate/permissions:write", "Delete unused permissions"},
-	{"admingate/apps:read", "View apps"},
-	{"admingate/apps:write", "Manage apps"},
-	{"admingate/apps:publish", "Publish and roll back apps"},
-	{"admingate/keys:write", "Manage app keys"},
-	{"admingate/audit:read", "View audit log"},
-}
-
-// openDB connects with search_path set to the schema, then migrates and seeds.
+// openDB connects with search_path set to the schema, then migrates.
 func openDB(ctx context.Context, url, schema string) (*pgxpool.Pool, error) {
 	pc, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -50,8 +36,7 @@ func openDB(ctx context.Context, url, schema string) (*pgxpool.Pool, error) {
 	return db, nil
 }
 
-// migrate applies embedded migrations forward-only under an advisory lock
-// (so concurrent instances don't race), then seeds built-in permissions.
+// migrate applies the embedded migrations, forward only, under a lock so that copies starting together don't race.
 func migrate(ctx context.Context, db *pgxpool.Pool, schema string) error {
 	conn, err := db.Acquire(ctx)
 	if err != nil {
@@ -67,6 +52,13 @@ func migrate(ctx context.Context, db *pgxpool.Pool, schema string) error {
 	if _, err := conn.Exec(ctx, `create schema if not exists "`+schema+`";
 		create table if not exists schema_migrations (version text primary key, applied_at timestamptz not null default now())`); err != nil {
 		return err
+	}
+	var old bool
+	if err := conn.QueryRow(ctx, "select to_regclass('app_versions') is not null").Scan(&old); err != nil {
+		return err
+	}
+	if old {
+		return fmt.Errorf("schema %q belongs to a release candidate of 1.0, which cannot be upgraded: use an empty database or set ADMINGATE_DB_SCHEMA", schema)
 	}
 	files, _ := fs.Glob(migrations, "migrations/*.sql")
 	sort.Strings(files)
@@ -90,13 +82,22 @@ func migrate(ctx context.Context, db *pgxpool.Pool, schema string) error {
 			return err
 		}
 	}
-	for i, p := range builtinPerms {
-		if _, err := conn.Exec(ctx, `insert into permissions(code, app_code, name, type, sort) values ($1, 'admingate', $2, 'api', $3)
-			on conflict (code) do update set name=excluded.name, sort=excluded.sort, unused=false`, p[0], p[1], i); err != nil {
-			return err
-		}
-	}
 	return nil
+}
+
+// signingKey returns the key all copies share, making it on the first start.
+func signingKey(ctx context.Context, db *pgxpool.Pool) (ed25519.PrivateKey, error) {
+	if _, err := db.Exec(ctx, "insert into signing_key(seed) values ($1) on conflict do nothing", randBytes(ed25519.SeedSize)); err != nil {
+		return nil, err
+	}
+	var seed []byte
+	if err := db.QueryRow(ctx, "select seed from signing_key").Scan(&seed); err != nil {
+		return nil, err
+	}
+	if len(seed) != ed25519.SeedSize {
+		return nil, errors.New("signing_key: bad seed")
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 // dbtx is satisfied by both *pgxpool.Pool and pgx.Tx.
@@ -122,23 +123,28 @@ func one[T any](ctx context.Context, q dbtx, sql string, args ...any) (T, error)
 	return pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[T])
 }
 
-type actor struct {
-	Type, ID, Name, IP string
+// event is one row of the audit log. Detail must never hold a secret.
+type event struct {
+	System string // "" = the top level
+	Actor  string
+	IP     string
+	Action string
+	Target string
+	Detail any
 }
 
-// audit writes one audit_log row. Callers must never pass secrets in before/after.
-func audit(ctx context.Context, q dbtx, a actor, action, targetType, targetID string, before, after any) error {
-	_, err := q.Exec(ctx, `insert into audit_log(actor_type, actor_id, actor_name, action, target_type, target_id, before, after, ip)
-		values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, a.Type, a.ID, a.Name, action, targetType, targetID, jsonOrNil(before), jsonOrNil(after), a.IP)
-	return err
-}
-
-func jsonOrNil(v any) any {
-	if v == nil {
-		return nil
+func audit(ctx context.Context, q dbtx, e event) error {
+	var detail any
+	if e.Detail != nil {
+		b, err := json.Marshal(e.Detail)
+		if err != nil {
+			return err
+		}
+		detail = string(b)
 	}
-	b, _ := json.Marshal(v)
-	return string(b)
+	_, err := q.Exec(ctx, "insert into audit_log(system, actor, ip, action, target, detail) values (nullif($1, ''), $2, $3, $4, $5, $6)",
+		e.System, e.Actor, e.IP, e.Action, e.Target, detail)
+	return err
 }
 
 func isNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

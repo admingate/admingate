@@ -1,0 +1,30 @@
+/* An example look. Use whatever you like: the page is yours alone. */
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.6 system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; color: #18181b; background: #fff; }
+main { max-width: 1104px; margin: 0 auto; padding: 40px 32px; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+h1 { font-size: 30px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+a { color: #1e5fa8; text-decoration: none; }
+a:hover { text-decoration: underline; }
+input { font: inherit; width: 300px; max-width: 100%; height: 44px; padding: 0 14px; border: 1px solid #e4e4e7; border-radius: 8px; }
+button { font: inherit; font-weight: 500; flex: none; height: 40px; padding: 0 18px; border: 0; border-radius: 8px; color: #fff; background: #18181b; cursor: pointer; }
+button:hover { background: #3f3f46; }
+:focus-visible { outline: 2px solid #1e5fa8; outline-offset: 2px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th { text-align: left; font-weight: 500; color: #71717a; }
+th, td { padding: 15px 12px; border-bottom: 1px solid #e4e4e7; }
+.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 40px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 12px; border-top: 1px solid #e4e4e7; }
+li:last-child { border-bottom: 1px solid #e4e4e7; }
+li p { margin: 2px 0 0; color: #71717a; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 14px 40px; margin: 0; }
+dt, .state { color: #71717a; }
+dd { margin: 0; }
+.failed { color: #b91c1c; }
+.status { padding: 3px 10px; border-radius: 6px; font-size: 13px; background: #f4f4f5; color: #3f3f46; }
+.status.paid { background: #e8f1fb; color: #1b4f8a; }
+.status.refunding { background: #fdf0dc; color: #8a4b08; }
+.status.shipped { background: #e7f5ec; color: #1d6b3c; }
+@media (max-width: 640px) { main { padding: 24px 16px; } h1 { font-size: 24px; } }
