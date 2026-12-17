@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { navigate } from './nav'
 
 export interface FrameHandle {
@@ -31,7 +31,8 @@ export const Frame = forwardRef<FrameHandle, { code: string; title: string; iner
   const loaded = () => {
     try {
       const w = win()
-      if (!w.admingate) {
+      // On the gateway's own page (the system cannot be reached) no router listens: it is to be left by loading.
+      if (!w.admingate && !w.document.querySelector('meta[name=admingate]')) {
         w.admingate = true
         for (const m of ['pushState', 'replaceState'] as const) {
           const orig = w.history[m].bind(w.history)
@@ -48,6 +49,13 @@ export const Frame = forwardRef<FrameHandle, { code: string; title: string; iner
     }
     mirror()
   }
+
+  // Inert takes the focus out of a form someone is in the middle of; give it back.
+  const focused = useRef(false)
+  useLayoutEffect(() => {
+    if (inert) focused.current = document.activeElement === el.current
+    else if (focused.current) win().focus()
+  }, [inert])
 
   useImperativeHandle(ref, () => ({
     open(path, reload) {

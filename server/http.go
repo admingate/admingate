@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,6 +248,9 @@ func (s *Server) clientIP(r *http.Request) string {
 	if xff := r.Header.Values("X-Forwarded-For"); s.cfg.TrustProxy && len(xff) > 0 {
 		hops := strings.Split(xff[len(xff)-1], ",")
 		if last := strings.TrimSpace(hops[len(hops)-1]); last != "" {
+			if ap, err := netip.ParseAddrPort(last); err == nil { // some load balancers add the port
+				return ap.Addr().String()
+			}
 			return last
 		}
 	}
@@ -255,6 +259,15 @@ func (s *Server) clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// network is what attempts are counted by: with IPv6 everyone has a /64 to pick addresses from.
+func network(ip string) string {
+	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() && !a.Is4In6() {
+		p, _ := a.WithZone("").Prefix(64)
+		return p.String()
+	}
+	return ip
 }
 
 func randBytes(n int) []byte {

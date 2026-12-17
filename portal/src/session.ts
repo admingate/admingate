@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, ApiError, type Me } from './api'
+import { acting, api, ApiError, type Me } from './api'
 
 // Who is signed in is decided by a cookie all tabs share. Every tab has to notice when that changes: a form filled
 // in by one person must never be sent in the name of the next.
@@ -12,7 +12,7 @@ export interface Session {
   me: Me | null | undefined
   /** AdminGate did not answer the first time. */
   offline: boolean
-  /** Back from the background and not checked yet: do not let anything be clicked. */
+  /** Someone else may have signed in, and it is not checked yet: do not let anything be clicked. */
   unsure: boolean
   login(username: string, password: string): Promise<void>
   logout(): Promise<void>
@@ -24,20 +24,25 @@ export function useSession(): Session {
   const [unsure, setUnsure] = useState(false)
   const known = useRef<Me | null | undefined>(undefined)
 
+  const latest = useRef(0)
+
   const check = useCallback(async () => {
+    const n = ++latest.current
     try {
       const now = await api<Me>('/me')
+      if (n !== latest.current) return // asked before something changed
       if (known.current && known.current.id !== now.id) return location.reload() // someone else: nothing here may stay
       known.current = now
+      acting.id = now.id
       setMe((old) => (JSON.stringify(old) === JSON.stringify(now) ? old : now))
-      setOffline(false)
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        known.current = null
-        setMe(null)
-        setOffline(false)
-      } else setOffline(true)
+      if (n !== latest.current) return
+      if (!(e instanceof ApiError && e.status === 401)) return setOffline(true)
+      known.current = null
+      acting.id = ''
+      setMe(null)
     }
+    setOffline(false)
     setUnsure(false)
   }, [])
 
@@ -49,7 +54,10 @@ export function useSession(): Session {
       void check()
     }
     const restored = (e: PageTransitionEvent) => void (e.persisted && check())
-    channel.onmessage = check
+    channel.onmessage = () => {
+      setUnsure(true)
+      void check()
+    }
     addEventListener('focus', check)
     addEventListener('pageshow', restored)
     document.addEventListener('visibilitychange', visible)
@@ -65,13 +73,18 @@ export function useSession(): Session {
     me, offline, unsure,
     async login(username, password) {
       await api('/login', 'POST', { username, password })
+      await api('/me').catch((e) => {
+        throw e instanceof ApiError && e.status === 401 ? new ApiError(401, 'no_cookie', 'no cookie') : e
+      })
       announce()
       await check()
     },
     async logout() {
       await api('/logout', 'POST')
       announce()
+      latest.current++
       known.current = null
+      acting.id = ''
       setMe(null)
     },
   }

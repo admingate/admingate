@@ -9,6 +9,8 @@ test('the page of an address', () => {
   expect(matchPage(pages, 'list/open/')?.title).toBe('O')
   expect(matchPage(pages, 'listing')).toBeUndefined()
   expect(matchPage([{ path: '', title: 'Root' }, ...pages], 'x')?.title).toBe('Root')
+  const hashed = [{ path: '#/list', title: 'L' }, { path: 'index.php?page=a', title: 'A' }, { path: 'index.php?page=ab', title: 'AB' }]
+  expect(['#/list', '#/list/12', '#/list?x=1', '#/listing', 'index.php?page=ab', 'index.php?page=a&x=1', ''].map((r) => matchPage(hashed, r)?.title)).toEqual(['L', 'L', 'L', undefined, 'AB', 'A', undefined])
 })
 
 test('who sees a page', () => {

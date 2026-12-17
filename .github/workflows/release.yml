@@ -10,7 +10,11 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
   image:
+    needs: test
     if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     steps:
@@ -34,6 +38,7 @@ jobs:
           push: true
 
   binaries:
+    needs: test
     if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     steps:
@@ -56,6 +61,7 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
 
   go-sdk:
+    needs: test
     if: startsWith(github.ref_name, 'sdk/go/v')
     runs-on: ubuntu-latest
     steps:
@@ -65,5 +71,6 @@ jobs:
           module=$(sed -n 's/^module //p' sdk/go/go.mod)
           v=${GITHUB_REF_NAME#sdk/go/}
           pre=$([[ $v == *-* ]] && echo --prerelease || true)
-          gh release create "$GITHUB_REF_NAME" --title "Go SDK $v" --latest=false $pre \
-            --notes "\`go get $module@$v\`. Depends only on the standard library. Changes: see CHANGELOG.md."
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "Go SDK $v" --latest=false $pre \
+              --notes "\`go get $module@$v\`. Depends only on the standard library. Changes: see CHANGELOG.md."

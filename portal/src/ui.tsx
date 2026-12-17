@@ -13,13 +13,14 @@ export interface Load<D> {
   error?: unknown
   reload(): void
 }
-/** Runs fn now and whenever deps change; a reload keeps the old data on the screen until the new is there. */
+/** Runs fn now and whenever deps change. A reload keeps the old data on the screen until the new is there, and
+ *  also when it fails: what is open on top of a list, such as a password to hand over, must not vanish with it. */
 export function useLoad<D>(fn: () => Promise<D>, deps: unknown[] = []): Load<D> {
   const [state, setState] = useState<{ data?: D; error?: unknown }>({})
   const [n, setN] = useState(0)
   useEffect(() => {
     let live = true
-    fn().then((data) => live && setState({ data }), (error) => live && setState({ error }))
+    fn().then((data) => live && setState({ data }), (error) => live && setState((old) => ({ data: old.data, error })))
     return () => void (live = false)
   }, [...deps, n]) // eslint-disable-line react-hooks/exhaustive-deps
   return { ...state, reload: useCallback(() => setN((x) => x + 1), []) }
@@ -27,11 +28,14 @@ export function useLoad<D>(fn: () => Promise<D>, deps: unknown[] = []): Load<D> 
 
 export const Loading = () => <Center flex="1" py="20"><Spinner color="brand.solid" /></Center>
 
-/** The three states before a list has something to show. */
+/** A list, what went wrong with it, or the wait for it. */
 export function Loaded<D>({ load, children }: { load: Load<D>; children(data: D): ReactNode }) {
-  if (load.error !== undefined) return <Problem text={errorText(load.error)} retry={load.reload} />
-  if (load.data === undefined) return <Loading />
-  return <>{children(load.data)}</>
+  return (
+    <>
+      {load.error !== undefined && <Box mb="5"><Problem text={errorText(load.error)} retry={load.reload} /></Box>}
+      {load.data !== undefined ? children(load.data) : load.error === undefined && <Loading />}
+    </>
+  )
 }
 
 export function Problem({ text, retry }: { text: string; retry?: () => void }) {
@@ -171,7 +175,8 @@ export function Panel({ title, onClose, onSubmit, submit, children, footer }: {
     setBusy(false)
   }
   return (
-    <Drawer.Root open onOpenChange={(d) => !d.open && onClose()} size="md">
+    // A click beside it must not throw away what was typed, or a password that is shown only once.
+    <Drawer.Root open onOpenChange={(d) => !d.open && onClose()} size="md" closeOnInteractOutside={!onSubmit && !footer}>
       <Portal>
         <Drawer.Backdrop />
         <Drawer.Positioner>
@@ -315,7 +320,8 @@ export function HandOver({ text, username, password }: { text: string; username:
       <Text color="fg.muted">{text}</Text>
       <Box bg="bg.subtle" borderRadius="lg" p="5">
         <Facts items={[['username', username], ['password', password]]} mono />
-        <Button type="button" mt="4" variant="outline" bg="white" onClick={copy}><Copy />{t('copy')}</Button>
+        {/* Browsers offer the clipboard over https only. */}
+        {!!navigator.clipboard && <Button type="button" mt="4" variant="outline" bg="white" onClick={copy}><Copy />{t('copy')}</Button>}
       </Box>
     </Stack>
   )

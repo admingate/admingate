@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -79,7 +80,7 @@ func shellPath(r *http.Request) string {
 
 type target struct {
 	url    *url.URL
-	strip  string // path prefix the target does not see
+	strip  string // path prefix the target does not see; "" for a frontend
 	system string
 	token  string
 }
@@ -88,6 +89,11 @@ type targetKey struct{}
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request, api bool) {
 	code := r.PathValue("code")
+	// Encoded, dots pass the router, and the target might resolve them to an address beyond its own.
+	if slices.Contains(strings.FieldsFunc(r.URL.Path, func(c rune) bool { return c == '/' || c == '\\' }), "..") {
+		writeErr(w, 400, "bad_path", "the path leads elsewhere")
+		return
+	}
 	p, err := s.identify(r.Context(), tokenOf(r), false)
 	if err != nil {
 		s.fail(w, r, err)
@@ -111,10 +117,14 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, api bool) {
 		s.fail(w, r, err)
 		return
 	}
-	t := target{system: code, token: s.sign(p, a, code)}
+	if err := s.touch(r.Context(), p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	t := target{system: code}
 	addr := y.WebURL
 	if api {
-		addr, t.strip = y.APIURL, "/app/"+code+"/api"
+		addr, t.strip, t.token = y.APIURL, "/app/"+code+"/api", s.sign(p, a, code)
 	}
 	if addr == "" {
 		refuse(w, r, 404, "no_backend", "这个系统没有填写后端地址", "This system has no backend address")
@@ -165,7 +175,9 @@ func (s *Server) newProxy(transport http.RoundTripper) *httputil.ReverseProxy {
 				}
 			}
 			dropCookie(out.Header)
-			out.Header.Set(identityHeader, t.token)
+			if t.token != "" {
+				out.Header.Set(identityHeader, t.token)
+			}
 		},
 		ModifyResponse: func(res *http.Response) error {
 			h := res.Header
@@ -177,6 +189,14 @@ func (s *Server) newProxy(transport http.RoundTripper) *httputil.ReverseProxy {
 						h.Add("Set-Cookie", c)
 					}
 				}
+			}
+			t := res.Request.Context().Value(targetKey{}).(target)
+			if l := h.Get("Location"); l != "" {
+				h.Set("Location", t.outside(l))
+			}
+			// Made for one person: not for a CDN in front, nor for the next one who signs in here.
+			if t.strip != "" && h.Get("Cache-Control") == "" {
+				h.Set("Cache-Control", "private, no-store")
 			}
 			h.Del("Service-Worker-Allowed")
 			h.Del("Clear-Site-Data")
@@ -205,6 +225,33 @@ func (s *Server) newProxy(transport http.RoundTripper) *httputil.ReverseProxy {
 	}
 }
 
+// outside turns a redirect within the target into the address the browser has for it.
+func (t target) outside(location string) string {
+	u, err := url.Parse(location)
+	if err != nil || !strings.HasPrefix(u.Path, "/") {
+		return location
+	}
+	knows := strings.HasPrefix(u.Path, "/app/"+t.system+"/") // it knows where it is, though maybe not at which port
+	if u.Host != "" && u.Host != t.url.Host && !(knows && u.Hostname() == t.url.Hostname()) {
+		return location
+	}
+	out := u.EscapedPath()
+	if !knows {
+		rest, ok := strings.CutPrefix(out, strings.TrimRight(t.url.EscapedPath(), "/"))
+		if !ok || !strings.HasPrefix(rest, "/") {
+			return location
+		}
+		out = t.strip + rest
+	}
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	if u.Fragment != "" {
+		out += "#" + u.EscapedFragment()
+	}
+	return out
+}
+
 // refuse answers a page with a page and everything else with JSON.
 func refuse(w http.ResponseWriter, r *http.Request, status int, code, zh, en string) {
 	if !navigation(r) {
@@ -219,7 +266,7 @@ func refuse(w http.ResponseWriter, r *http.Request, status int, code, zh, en str
 	w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, `<!doctype html><meta name="viewport" content="width=device-width"><title>%s</title>
+	fmt.Fprintf(w, `<!doctype html><meta name="viewport" content="width=device-width"><meta name="admingate" content="refused"><title>%s</title>
 <body style="margin:0;height:100vh;display:grid;place-items:center;font:16px system-ui,sans-serif;color:#52525b"><p>%[1]s</p>`, html.EscapeString(msg))
 }
 

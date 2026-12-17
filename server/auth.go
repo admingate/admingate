@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -92,6 +93,7 @@ type identity struct {
 	Home     string
 	Session  string             // the token's hash
 	Systems  map[string]*access // the systems they may enter
+	active   atomic.Int64       // when the session was last used, as the database has it
 }
 
 func (p *identity) event(s *Server, r *http.Request, system, action, target string, detail any) event {
@@ -120,11 +122,11 @@ func (s *Server) identify(ctx context.Context, token string, fresh bool) (*ident
 	}
 	gen := s.sessions.generation()
 	p := &identity{Session: key, Systems: map[string]*access{}}
-	var idle float64
-	err := s.db.QueryRow(ctx, `select a.id, a.username, a.name, a.is_top, coalesce(a.home, ''), extract(epoch from now() - s.last_active_at)::float8
+	var active time.Time
+	err := s.db.QueryRow(ctx, `select a.id, a.username, a.name, a.is_top, coalesce(a.home, ''), s.last_active_at
 		from sessions s join accounts a on a.id = s.account_id
 		where s.token_hash = $1 and s.expires_at > now() and s.last_active_at > now() - make_interval(secs => $2) and `+usable,
-		key, s.cfg.SessionIdle.Seconds()).Scan(&p.ID, &p.Username, &p.Name, &p.Top, &p.Home, &idle)
+		key, s.cfg.SessionIdle.Seconds()).Scan(&p.ID, &p.Username, &p.Name, &p.Top, &p.Home, &active)
 	if isNoRows(err) {
 		return nil, nil
 	}
@@ -153,13 +155,21 @@ func (s *Server) identify(ctx context.Context, token string, fresh bool) (*ident
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if idle > 60 {
-		if _, err := s.db.Exec(ctx, "update sessions set last_active_at = now() where token_hash = $1", key); err != nil {
-			return nil, err
-		}
-	}
+	p.active.Store(active.Unix())
 	s.sessions.put(key, p, sessionCacheTTL, gen)
 	return p, nil
+}
+
+// touch notes that the session is in use, at most once a minute. Asking who is signed in is no use: an open page
+// does that by itself.
+func (s *Server) touch(ctx context.Context, p *identity) error {
+	now := time.Now().Unix()
+	if now-p.active.Load() < 60 {
+		return nil
+	}
+	p.active.Store(now)
+	_, err := s.db.Exec(ctx, "update sessions set last_active_at = now() where token_hash = $1", p.Session)
+	return err
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, p *identity) error
@@ -184,6 +194,15 @@ func (s *Server) signedIn(h handler) http.HandlerFunc {
 		}
 		if p == nil {
 			return errf(401, "unauthenticated", "sign in first")
+		}
+		// A tab says whom it shows. Someone else may have signed in since, in another one.
+		if as := r.Header.Get("X-Admingate-As"); as != "" && as != strconv.FormatInt(p.ID, 10) {
+			return errf(409, "someone_else", "someone else has signed in")
+		}
+		if r.URL.Path != "/api/me" {
+			if err := s.touch(r.Context(), p); err != nil {
+				return err
+			}
 		}
 		return h(w, r, p)
 	})
@@ -225,7 +244,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	tooMany := errf(429, "rate_limited", "too many login attempts, try again later")
 	wrong := errf(401, "wrong_login", "wrong username or password")
 	// The address is checked first so that a flood never grows the username map.
-	if !s.limiter.allow("ip:"+ip, 30) {
+	if !s.limiter.allow("ip:"+network(ip), 30) {
 		return tooMany
 	}
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))

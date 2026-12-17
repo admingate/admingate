@@ -24,7 +24,7 @@ The tables are created on the first start. Run `init-admin` again to reset the f
 | `ADMINGATE_LISTEN` | `:8080` | Where to listen |
 | `ADMINGATE_TITLE` | `AdminGate` | The name on the sign-in page and in the top bar |
 | `ADMINGATE_SESSION_TTL` | `168h` | How long a sign-in lasts at most |
-| `ADMINGATE_SESSION_IDLE` | `24h` | How long it lasts without being used |
+| `ADMINGATE_SESSION_IDLE` | `24h` | How long it lasts without being used. The shell left open does not count as use; pages that refresh their data by themselves do |
 | `ADMINGATE_TRUST_PROXY` | `false` | `true` behind a reverse proxy of your own: visitors are told apart by the `X-Forwarded-For` it writes. Leave it off without one, or visitors can make up an address and evade the sign-in limits |
 | `ADMINGATE_COOKIE_SECURE` | `true` | `false` only to try it on your machine over `http://` |
 
@@ -56,6 +56,7 @@ server {
 
 - Backends check the signature, so reaching one directly leads nowhere. **The files of a frontend, and a backend that does not check, have no such protection**: keep the systems on the internal network.
 - AdminGate does not speak HTTPS itself. Do not expose it to the internet directly.
+- If signing in says that the browser did not keep it, the page was opened over `http://`.
 
 ## Running it
 

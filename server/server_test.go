@@ -498,6 +498,22 @@ func TestUsersAndRoles(t *testing.T) {
 	e.refused(401, "unauthenticated", e.call(ann, "GET", "/api/me", nil))
 	e.ok(boss, "PATCH", userPath, map[string]any{"enabled": false})
 	e.refused(401, "wrong_login", e.call("", "POST", "/api/login", map[string]string{"username": "ann", "password": "another-password"}))
+	// Enabling the user again does not bring back where they were signed in, on a lost laptop for example.
+	e.ok(boss, "PATCH", userPath, map[string]any{"enabled": true, "password": pw})
+	for _, out := range []func(){
+		func() {
+			e.ok(boss, "PATCH", userPath, map[string]any{"enabled": false})
+			e.ok(boss, "PATCH", userPath, map[string]any{"enabled": true})
+		},
+		func() {
+			e.ok(boss, "DELETE", userPath, nil)
+			e.ok(boss, "POST", "/api/systems/orders/users", map[string]any{"username": "ann"})
+		},
+	} {
+		ann = e.login("ann")
+		out()
+		e.refused(401, "unauthenticated", e.call(ann, "GET", "/api/me", nil))
+	}
 	log := e.ok(boss, "GET", "/api/systems/orders/audit", nil)
 	for _, want := range []string{"user.created", "role.updated", "role.deleted", "password_reset", "login.failed"} {
 		if !strings.Contains(log.raw, want) {
@@ -508,6 +524,13 @@ func TestUsersAndRoles(t *testing.T) {
 		t.Error("the log holds a secret")
 	}
 	if r := e.ok(boss, "GET", "/api/systems/orders/audit?q=r2", nil); len(r.body["items"].([]any)) == 0 || strings.Contains(r.raw, "user.created") {
+		t.Fatal(r.raw)
+	}
+	// A new system that takes the code of a deleted one does not see what happened there.
+	e.ok(root, "PATCH", "/api/systems/orders", map[string]any{"enabled": false})
+	e.ok(root, "DELETE", "/api/systems/orders", nil)
+	boss = e.login(e.ok(root, "POST", "/api/systems", map[string]any{"code": "orders", "name": "O", "web_url": b.URL, "admin_password": pw}).body["admin"].(string))
+	if r := e.ok(boss, "GET", "/api/systems/orders/audit", nil); strings.Contains(r.raw, "ann") {
 		t.Fatal(r.raw)
 	}
 }
@@ -631,14 +654,14 @@ func TestWebSocket(t *testing.T) {
 		io.Copy(conn, rw)
 	}))
 	defer up.Close()
-	boss := e.system(e.login("root"), "orders", up.URL, "")
+	boss := e.system(e.login("root"), "orders", up.URL, up.URL)
 	conn, err := net.Dial("tcp", strings.TrimPrefix(e.srv.URL, "http://"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	host := strings.TrimPrefix(e.srv.URL, "http://")
-	fmt.Fprintf(conn, "GET /app/orders/ HTTP/1.1\r\nHost: %s\r\nOrigin: http://%s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: %s=%s\r\n\r\n", host, host, cookieName, boss)
+	fmt.Fprintf(conn, "GET /app/orders/api/ws HTTP/1.1\r\nHost: %s\r\nOrigin: http://%s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: %s=%s\r\n\r\n", host, host, cookieName, boss)
 	rd := bufio.NewReader(conn)
 	res, err := http.ReadResponse(rd, nil)
 	if err != nil || res.StatusCode != 101 {
@@ -716,5 +739,122 @@ func TestCopiesShareTheKey(t *testing.T) {
 	s2, err := newServer(context.Background(), e.s.cfg, e.s.db, e.s.log)
 	if err != nil || s2.kid != e.s.kid || !s2.key.Equal(e.s.key) {
 		t.Fatal(err)
+	}
+}
+
+// What a backend answers is fit for one person at one address: nobody else's cache, and redirects a browser can follow.
+func TestAnswers(t *testing.T) {
+	e := newEnv(t)
+	var location, cache string
+	var seen http.Header
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header
+		if cache != "" {
+			w.Header().Set("Cache-Control", cache)
+		}
+		if location != "" {
+			w.Header().Set("Location", location)
+			w.WriteHeader(307)
+		}
+	}))
+	defer up.Close()
+	boss := e.system(e.login("root"), "orders", up.URL, up.URL+"/base")
+
+	for _, c := range []struct{ path, sent, want string }{
+		{"/app/orders/api/x", "", "private, no-store"}, {"/app/orders/api/x", "max-age=60", "max-age=60"}, {"/app/orders/x.js", "", ""},
+	} {
+		cache = c.sent
+		if got := e.ok(boss, "GET", c.path, nil).header.Get("Cache-Control"); got != c.want {
+			t.Errorf("%s sent %q: cache %q", c.path, c.sent, got)
+		}
+	}
+	// Only backends learn who is asking.
+	if e.ok(boss, "GET", "/app/orders/x.js", nil, identityHeader, "forged"); seen.Get(identityHeader) != "" {
+		t.Error("the frontend got an identity")
+	}
+	for _, c := range []struct{ path, sent, want string }{
+		{"/app/orders/api/list", "/base/list/", "/app/orders/api/list/"},
+		{"/app/orders/api/list", up.URL + "/base/list/?a=1%202#x", "/app/orders/api/list/?a=1%202#x"},
+		{"/app/orders/api/list", "/app/orders/done", "/app/orders/done"}, // it knows where it is
+		{"/app/orders/api/list", "/elsewhere", "/elsewhere"},
+		{"/app/orders/api/list", "next", "next"},
+		{"/app/orders/api/list", "https://example.com/a", "https://example.com/a"},
+		{"/app/orders/api/list", "//example.com/a", "//example.com/a"},
+		{"/app/orders/reports", up.URL + "/app/orders/reports/", "/app/orders/reports/"},
+		{"/app/orders/reports", "/app/orders/reports/", "/app/orders/reports/"},
+		{"/app/orders/reports", "http://127.0.0.1/app/orders/reports/", "/app/orders/reports/"}, // nginx names the port it listens on
+	} {
+		location = c.sent
+		if got := e.call(boss, "GET", c.path, nil).header.Get("Location"); got != c.want {
+			t.Errorf("%s -> %s: got %s, want %s", c.path, c.sent, got, c.want)
+		}
+	}
+	location = ""
+	for _, p := range []string{"/app/orders/api/%2e%2e/x", "/app/orders/%2E%2e/other/", "/app/orders/api/a%2f..%2f..%2fx", "/app/orders/api/.%2e%5cx"} {
+		e.refused(400, "bad_path", e.call(boss, "GET", p, nil))
+	}
+	e.ok(boss, "GET", "/app/orders/api/a..b/...", nil)
+}
+
+// A page left open asks who is signed in all the time; that alone does not keep the session.
+func TestIdle(t *testing.T) {
+	e := newEnv(t)
+	b := backend(t, "orders")
+	boss := e.system(e.login("root"), "orders", b.URL, b.URL)
+	idle := func() (secs float64) {
+		t.Helper()
+		if err := e.s.db.QueryRow(context.Background(), "select extract(epoch from now() - last_active_at)::float8 from sessions where token_hash = $1", sha256hex(boss)).Scan(&secs); err != nil {
+			t.Fatal(err)
+		}
+		return secs
+	}
+	e.exec("update sessions set last_active_at = now() - interval '10 minutes'")
+	e.s.sessions.clear()
+	e.ok(boss, "GET", "/api/me", nil)
+	if idle() < 500 {
+		t.Fatal("asking who is signed in counts as activity")
+	}
+	e.ok(boss, "GET", "/app/orders/api/x", nil) // with the session in the cache
+	if idle() > 5 {
+		t.Fatal("using a system does not count as activity")
+	}
+}
+
+// A tab that still shows one person must not act for the next who signed in.
+func TestAnotherPerson(t *testing.T) {
+	e := newEnv(t)
+	root := e.login("root")
+	id := e.ok(root, "GET", "/api/me", nil).body["id"].(string)
+	body := map[string]any{"username": "new", "password": pw, "top": true}
+	e.refused(409, "someone_else", e.call(root, "POST", "/api/admins", body, "X-Admingate-As", id+"0"))
+	first := e.ok(root, "POST", "/api/admins", body, "X-Admingate-As", id)
+
+	// Two top-level admins disable each other at the same moment: one of them stays.
+	other := e.login("new")
+	codes := make(chan int, 2)
+	go func() {
+		codes <- e.call(root, "PATCH", fmt.Sprint("/api/admins/", first.body["id"]), map[string]any{"enabled": false}).code
+	}()
+	go func() { codes <- e.call(other, "PATCH", "/api/admins/"+id, map[string]any{"enabled": false}).code }()
+	<-codes
+	<-codes
+	var left int
+	if err := e.s.db.QueryRow(context.Background(), "select count(*) from accounts where is_top and enabled").Scan(&left); err != nil || left != 1 {
+		t.Fatal("top-level admins left:", left, err)
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	s := &Server{cfg: &Config{TrustProxy: true}}
+	for in, want := range map[string]string{"1.1.1.1, 2.2.2.2": "2.2.2.2", "2.2.2.2:4711": "2.2.2.2", "[2001:db8::1]:4711": "2001:db8::1", "2001:db8::1": "2001:db8::1", "": "9.9.9.9"} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "9.9.9.9:80"
+		r.Header.Set("X-Forwarded-For", in)
+		if got := s.clientIP(r); got != want {
+			t.Errorf("%q: %s", in, got)
+		}
+	}
+	if network("2001:db8:1:2:3::4") != network("2001:db8:1:2:ffff::1") || network("1.2.3.4") == network("1.2.3.5") {
+		t.Error("network")
 	}
 }

@@ -149,6 +149,16 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *id
 	}
 	var after admin
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if req.Enabled != nil && !*req.Enabled {
+			// One at a time, and only by someone who still may: two admins disabling each other would leave none.
+			tops, err := collect[struct{ ID int64 }](ctx, tx, "select id from accounts where is_top and enabled order by id for update")
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(tops, struct{ ID int64 }{p.ID}) {
+				return errf(403, "forbidden", "only a top-level admin can do this")
+			}
+		}
 		before, err := one[admin](ctx, tx, "select "+adminCols+" from accounts a where a.id = $1 and a.home is null for update", id)
 		if err != nil {
 			return err
@@ -199,10 +209,14 @@ func updateAccount(ctx context.Context, tx pgx.Tx, id int64, name, hash *string,
 		return err
 	}
 	if hash != nil || enabled != nil && !*enabled {
-		_, err := tx.Exec(ctx, "delete from sessions where account_id = $1", id)
-		return err
+		return signOut(ctx, tx, id)
 	}
 	return nil
+}
+
+func signOut(ctx context.Context, tx pgx.Tx, id int64) error {
+	_, err := tx.Exec(ctx, "delete from sessions where account_id = $1", id)
+	return err
 }
 
 func withPassword(c map[string][2]any, hash *string) map[string]any {
@@ -360,6 +374,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request, p *ide
 			if _, err := tx.Exec(ctx, "update members set enabled = $3 where system = $1 and account_id = $2", code, id, *req.Enabled); err != nil {
 				return err
 			}
+			if before.Own && !*req.Enabled {
+				if err := signOut(ctx, tx, id); err != nil {
+					return err
+				}
+			}
 		}
 		detail := map[string]any{}
 		if req.RoleIDs != nil && !slices.Equal(slices.Sorted(slices.Values(*req.RoleIDs)), before.RoleIDs) {
@@ -400,6 +419,11 @@ func (s *Server) handleRemoveUser(w http.ResponseWriter, r *http.Request, p *ide
 		}
 		if _, err := tx.Exec(ctx, "delete from members where system = $1 and account_id = $2", code, id); err != nil {
 			return err
+		}
+		if u.Own {
+			if err := signOut(ctx, tx, id); err != nil {
+				return err
+			}
 		}
 		return audit(ctx, tx, p.event(s, r, code, "user.removed", u.Username, map[string]any{"roles": roleNames(ctx, tx, u.RoleIDs)}))
 	})

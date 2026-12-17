@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -77,8 +78,9 @@ type Gate struct {
 	mux    *http.ServeMux
 	client *http.Client
 
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	keys    map[string]ed25519.PublicKey
+	asking  sync.Mutex // held while asking for keys; requests with a known one do not wait for it
 	fetched time.Time
 }
 
@@ -100,8 +102,13 @@ func New(app string) *Gate {
 	return g
 }
 
+var permRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}$`) // what AdminGate takes
+
 // Perm declares a permission. The admins of the system put it into roles by its name.
 func (g *Gate) Perm(code, name string) {
+	if !permRe.MatchString(code) {
+		panic(fmt.Sprintf("admingate: permission %q: a code is letters, digits and _ . : / -, at most 100", code))
+	}
 	if g.knows(code) {
 		panic("admingate: permission " + code + " is declared twice")
 	}
@@ -268,13 +275,22 @@ func unpack(part string, v any) bool {
 
 // key returns AdminGate's public key, asking for it when the id is new, at most once every 5 s.
 func (g *Gate) key(ctx context.Context, kid string) (ed25519.PublicKey, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if k := g.keys[kid]; k != nil {
+	known := func() (ed25519.PublicKey, bool) {
+		g.mu.RLock()
+		defer g.mu.RUnlock()
+		return g.keys[kid], g.keys != nil
+	}
+	if k, _ := known(); k != nil {
+		return k, nil
+	}
+	g.asking.Lock()
+	defer g.asking.Unlock()
+	k, any := known() // another request may have asked meanwhile
+	if k != nil {
 		return k, nil
 	}
 	if time.Since(g.fetched) < 5*time.Second {
-		if g.keys == nil {
+		if !any {
 			return nil, errNoKeys
 		}
 		return nil, errInvalid
@@ -286,7 +302,9 @@ func (g *Gate) key(ctx context.Context, kid string) (ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w at %s: %v", errNoKeys, g.url, err)
 	}
+	g.mu.Lock()
 	g.keys = keys
+	g.mu.Unlock()
 	if k := keys[kid]; k != nil {
 		return k, nil
 	}

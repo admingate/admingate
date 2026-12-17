@@ -3,10 +3,10 @@ import { ChevronDown, KeyRound, Languages, LogOut, UsersRound } from 'lucide-rea
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { AccountPassword } from './account'
 import { Admins } from './admins'
-import type { Me, MySystem } from './api'
+import { ApiError, type Me, type MySystem } from './api'
 import { Audit } from './audit'
 import { Frame, type FrameHandle } from './frame'
-import { otherLanguage, switchLanguage, t, type Key } from './i18n'
+import { errorText, otherLanguage, switchLanguage, t, type Key } from './i18n'
 import { Login } from './login'
 import { colorOf, Mark, tintOf } from './mark'
 import { follow, navigate, usePath } from './nav'
@@ -14,7 +14,7 @@ import { Roles } from './roles'
 import { allowed, byGroup, contains, matchPage, parseMenu, safeNext, splitPath, tabs, type Menu, type Page } from './route'
 import { useSession, type Session } from './session'
 import { Systems } from './systems'
-import { Empty, Face, Loading, Search, Siblings, Toasts, useLoad } from './ui'
+import { Empty, Face, Loading, notify, Search, Siblings, Toasts, useLoad } from './ui'
 import { Users } from './users'
 
 export function Shell({ title }: { title: string }) {
@@ -28,7 +28,7 @@ export function Shell({ title }: { title: string }) {
       const next = safeNext(new URLSearchParams(location.search).get('next'))
       const first = splitPath(next)[0]
       // The page may be one the previous person had open.
-      navigate((me.top ? first in TOP : me.systems.some((s) => s.code === first)) ? next : '/', true)
+      navigate((me.top ? Object.hasOwn(TOP, first) : me.systems.some((s) => s.code === first)) ? next : '/', true)
     }
   }, [me, atLogin, path])
   useEffect(() => void (!me && (document.title = title)), [me, title])
@@ -96,7 +96,7 @@ function AccountMenu({ me, session }: { me: Me; session: Session }) {
               <Dropdown.Separator />
               <Dropdown.Item value="password" px="3" py="2.5" onSelect={() => setPassword(true)}><KeyRound size={17} />{t('account.password')}</Dropdown.Item>
               <Dropdown.Item value="language" px="3" py="2.5" onSelect={switchLanguage}><Languages size={17} />{otherLanguage}</Dropdown.Item>
-              <Dropdown.Item value="logout" px="3" py="2.5" onSelect={() => void session.logout()}><LogOut size={17} />{t('account.logout')}</Dropdown.Item>
+              <Dropdown.Item value="logout" px="3" py="2.5" onSelect={() => void session.logout().catch((e) => notify(errorText(e), 'error'))}><LogOut size={17} />{t('account.logout')}</Dropdown.Item>
             </Dropdown.Content>
           </Dropdown.Positioner>
         </Portal>
@@ -127,7 +127,7 @@ const TOP: Record<'systems' | 'admins' | 'audit', Section> = { systems: Systems,
 
 function Top({ me, session, title, path }: { me: Me; session: Session; title: string; path: string }) {
   const section = splitPath(path)[0].replace(/[?#].*/, '') as keyof typeof TOP
-  const Section = TOP[section]
+  const Section = Object.hasOwn(TOP, section) ? TOP[section] : undefined
   useEffect(() => {
     if (!Section) navigate('/systems', true)
     else document.title = `${t(section as Key)} - ${title}`
@@ -246,18 +246,23 @@ const MANAGE_TABS: [keyof typeof MANAGE, Key][] = [['_users', 'users'], ['_roles
 
 function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; session: Session; title: string; path: string }) {
   const frame = useRef<FrameHandle>(null)
-  const menu = useLoad<Menu>(() => fetch(`/app/${sys.code}/admin.json`, { cache: 'no-cache' }).then((r) => r.json()).then(parseMenu), [sys.code])
+  const menu = useLoad<Menu>(async () => {
+    const r = await fetch(`/app/${sys.code}/admin.json`, { cache: 'no-cache' })
+    const v = await r.json()
+    if (r.status === 502 && v.error === 'unreachable') throw new ApiError(502, 'unreachable', v.message)
+    return parseMenu(v)
+  }, [sys.code])
   const rest = splitPath(path)[1]
   const manage = sys.admin ? (rest.replace(/[?#].*/, '') as keyof typeof MANAGE) : undefined
-  const Manage = manage && MANAGE[manage]
+  const Manage = manage && Object.hasOwn(MANAGE, manage) ? MANAGE[manage] : undefined
   const pages = (menu.data?.pages ?? []).filter((p) => allowed(sys, p))
   const page = matchPage(menu.data?.pages ?? [], rest)
   const first = pages[0]
   const color = colorOf(sys.color)
   const ready = !!menu.data || menu.error !== undefined
-  const bare = !rest.replace(/[?#].*/, '')
-  // A page with the path '' is the root of the frontend: nothing to choose then.
-  const choose = bare && !!first && page === undefined
+  const bare = !rest
+  // A page with the path '' is the root of the frontend: nothing to choose then, if it is open to them.
+  const choose = bare && !!first && !(page && allowed(sys, page))
 
   useEffect(() => {
     if (choose) navigate(`/${sys.code}/${first!.path}`, true)
@@ -274,6 +279,7 @@ function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; se
 
   let body: ReactNode
   if (Manage) body = <Siblings.Provider value={MANAGE_TABS.map(([k, title]) => ({ title: t(title), href: `/${sys.code}/${k}` }))}><Content key={manage}><Manage code={sys.code} me={me} /></Content></Siblings.Provider>
+  else if (menu.error instanceof ApiError) body = <Empty title={t('err.unreachable')} text={t('unreachable.desc')}><Button onClick={menu.reload}>{t('retry')}</Button></Empty>
   else if (!ready || choose) body = <Loading />
   else if (page && !allowed(sys, page)) body = <Empty title={t('denied')} text={t('denied.desc')} />
   else if (bare && menu.data?.pages.length && !first) body = <Empty title={t('noPages')} text={t('noPages.desc')} />
@@ -299,7 +305,7 @@ function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; se
           tab.pages.length === 1 && tab.title === tab.pages[0]!.title ? (
             <TabLink key={tab.title} href={`/${sys.code}/${tab.pages[0]!.path}`} active={!Manage && tab.pages[0] === page} color={color} go={() => open(tab.pages[0]!)}>{tab.title}</TabLink>
           ) : (
-            <TabMenu key={tab.title} title={tab.title} pages={tab.pages} current={Manage ? undefined : page} color={color} code={sys.code} open={open} />
+            <TabMenu key={tab.title} title={tab.title} pages={tab.pages} current={Manage ? undefined : page} color={color} open={open} />
           ),
         )}
       </Bar>
@@ -308,7 +314,7 @@ function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; se
   )
 }
 
-function TabMenu({ title, pages, current, color, code, open }: { title: string; pages: Page[]; current?: Page; color: string; code: string; open(p: Page): void }) {
+function TabMenu({ title, pages, current, color, open }: { title: string; pages: Page[]; current?: Page; color: string; open(p: Page): void }) {
   const active = !!current && pages.includes(current)
   return (
     <Dropdown.Root>
@@ -322,9 +328,7 @@ function TabMenu({ title, pages, current, color, code, open }: { title: string; 
         <Dropdown.Positioner>
           <Dropdown.Content minW="180px" p="2">
             {pages.map((p) => (
-              <Dropdown.Item key={p.path} value={p.path} asChild px="3" py="2.5" fontWeight={p === current ? 'semibold' : undefined}>
-                <a href={`/${code}/${p.path}`} onClick={follow(() => open(p))}>{p.title}</a>
-              </Dropdown.Item>
+              <Dropdown.Item key={p.path} value={p.path} px="3" py="2.5" fontWeight={p === current ? 'semibold' : undefined} onSelect={() => open(p)}>{p.title}</Dropdown.Item>
             ))}
           </Dropdown.Content>
         </Dropdown.Positioner>

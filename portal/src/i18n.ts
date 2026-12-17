@@ -7,6 +7,7 @@ const en = {
   noMatch: 'Nothing matches', notFound: 'There is no such page', 'notFound.desc': 'Check the address, or pick a page above.',
   denied: 'You may not open this page', 'denied.desc': 'Ask the admin of this system for the permission.',
   noSystem: 'No system yet', 'noSystem.desc': 'Ask an admin to let you into one.', noPages: 'Nothing here for you yet', 'noPages.desc': 'Ask the admin of this system for a role.',
+  'err.unreachable': 'This system cannot be reached', 'unreachable.desc': 'It may be busy updating. Try again in a moment; the other systems are not affected.',
   offline: 'AdminGate cannot be reached', 'offline.desc': 'Check the connection. This page tries again by itself.',
 
   'login.title': 'Sign in', 'login.slogan': 'One account for all your systems', 'login.remember': 'Remember username and password', 'login.forgot': 'Forgot your password? Ask an admin to reset it.',
@@ -55,7 +56,7 @@ const en = {
 
   'err.network': 'AdminGate cannot be reached. Check the connection.', 'err.unknown': 'Something went wrong.', 'err.internal': 'Server error. Try again later.', 'err.bad_request': 'Something in the form is not valid.',
   'err.unauthenticated': 'You are signed out. Sign in again.', 'err.forbidden': 'You may not do this.', 'err.not_found': 'It no longer exists. Reload the page.', 'err.cross_site': 'The request came from another site and was refused.',
-  'err.wrong_login': 'Wrong username or password.', 'err.rate_limited': 'Too many attempts. Wait a minute.', 'err.account_locked': 'Too many wrong passwords. Try again in 15 minutes, or have the password reset.',
+  'err.wrong_login': 'Wrong username or password.', 'err.no_cookie': 'The password is right, but the browser did not keep the sign-in. Open this page over https. Only to try it out over http, start AdminGate with ADMINGATE_COOKIE_SECURE=false.', 'err.someone_else': 'Someone else has signed in. The page reloads.', 'err.rate_limited': 'Too many attempts. Wait a minute.', 'err.account_locked': 'Too many wrong passwords. Try again in 15 minutes, or have the password reset.',
   'err.wrong_password': 'The current password is wrong.', 'err.password_too_short': 'A password has 10 to 200 characters.', 'err.invalid_username': 'Usernames are letters, digits and . _ @ -', 'err.username_taken': 'This username is taken.',
   'err.invalid_code': 'This code is not valid or is reserved.', 'err.code_taken': 'This code is taken.', 'err.invalid_url': 'Addresses look like http://host:port', 'err.still_enabled': 'Disable the system first.', 'err.yourself': 'You cannot do this to your own account.',
   'err.no_such_account': 'There is no shared account of this name. For someone new, create a user.', 'err.already_member': 'This account is in the system already.', 'err.role_taken': 'There is a role of this name already.', 'err.unknown_perm': 'The backend no longer declares one of these permissions. Reload the page.',
@@ -70,6 +71,7 @@ const zh: Record<Key, string> = {
   noMatch: '没有匹配的结果', notFound: '没有这个页面', 'notFound.desc': '请检查地址，或从上方选择页面。',
   denied: '你没有这个页面的权限', 'denied.desc': '需要的话，请联系本系统的管理员。',
   noSystem: '还没有可以进入的系统', 'noSystem.desc': '请联系管理员把你加进系统。', noPages: '这里还没有你能用的页面', 'noPages.desc': '请联系本系统的管理员分配角色。',
+  'err.unreachable': '这个系统暂时连不上', 'unreachable.desc': '它可能正在更新或维护，请稍后再试。其他系统不受影响。',
   offline: '暂时连不上服务器', 'offline.desc': '请检查网络，恢复后会自动继续。',
 
   'login.title': '登录', 'login.slogan': '一个账号，进入所有系统', 'login.remember': '记住账号密码', 'login.forgot': '忘记密码？请联系管理员重置。',
@@ -118,7 +120,7 @@ const zh: Record<Key, string> = {
 
   'err.network': '连不上服务器，请检查网络。', 'err.unknown': '出错了，请重试。', 'err.internal': '服务器出错了，请稍后再试。', 'err.bad_request': '有内容填得不对，请检查。',
   'err.unauthenticated': '登录已失效，请重新登录。', 'err.forbidden': '你没有权限这样做。', 'err.not_found': '它已经不存在了，请刷新页面。', 'err.cross_site': '请求来自其他网站，已拒绝。',
-  'err.wrong_login': '用户名或密码不对。', 'err.rate_limited': '尝试太频繁，请过一分钟再试。', 'err.account_locked': '密码错误次数太多，请 15 分钟后再试，或请管理员重置密码。',
+  'err.wrong_login': '用户名或密码不对。', 'err.no_cookie': '密码是对的，但浏览器没有保存登录状态。请用 https 打开；只是用 http 试用的话，启动 AdminGate 时设 ADMINGATE_COOKIE_SECURE=false。', 'err.someone_else': '已经换了人登录，页面会重新加载。', 'err.rate_limited': '尝试太频繁，请过一分钟再试。', 'err.account_locked': '密码错误次数太多，请 15 分钟后再试，或请管理员重置密码。',
   'err.wrong_password': '当前密码不对。', 'err.password_too_short': '密码要 10 到 200 位。', 'err.invalid_username': '用户名只能用字母、数字和 . _ @ -', 'err.username_taken': '这个用户名已经有人用了。',
   'err.invalid_code': '代号不符合要求，或是保留的词。', 'err.code_taken': '这个代号已经用过了。', 'err.invalid_url': '地址要像这样：http://主机:端口', 'err.still_enabled': '请先停用这个系统。', 'err.yourself': '不能对自己的账号这样做。',
   'err.no_such_account': '没有这个跨系统账号。如果是新人，请用“新建用户”。', 'err.already_member': '这个账号已经在本系统里了。', 'err.role_taken': '已经有同名的角色了。', 'err.unknown_perm': '有权限已经不在后端的代码里了，请刷新页面。',

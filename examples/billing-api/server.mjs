@@ -25,27 +25,39 @@ const bills = [
 
 // ---- who is asking: the JWT in X-Admingate-User ----
 
-let keys = new Map()
+const readKeys = async () => {
+  const res = await fetch(`${ADMINGATE_URL}/api/jwks.json`, { signal: AbortSignal.timeout(5000) })
+  return new Map((await res.json()).keys.map((k) => [k.kid, createPublicKey({ key: k, format: 'jwk' })]))
+}
+let keys // a promise, so that requests arriving together ask once
 let asked = 0
 async function keyOf(kid) {
-  if (!keys.has(kid) && Date.now() - asked > 5000) {
+  let key = (await keys?.catch(() => null))?.get(kid)
+  if (!key && Date.now() - asked > 5000) {
     asked = Date.now()
-    const res = await fetch(`${ADMINGATE_URL}/api/jwks.json`)
-    keys = new Map((await res.json()).keys.map((k) => [k.kid, createPublicKey({ key: k, format: 'jwk' })]))
+    keys = readKeys()
   }
-  return keys.get(kid)
+  return key ?? (await keys).get(kid) // throws if AdminGate cannot be reached
 }
 const part = (s) => JSON.parse(Buffer.from(s, 'base64url'))
 
+/** Who the request is from; null if that cannot be told. */
 async function userOf(req) {
   if (ADMINGATE_DEV) {
     const perms = ADMINGATE_DEV === 'all' ? [] : ADMINGATE_DEV.split(',')
     return { id: '0', username: 'dev', name: 'Developer', admin: ADMINGATE_DEV === 'all', perms }
   }
+  const [head, body, sig] = (req.headers['x-admingate-user'] ?? '').split('.')
+  let kid
   try {
-    const [head, body, sig] = req.headers['x-admingate-user'].split('.')
-    const { alg, kid } = part(head)
-    const key = alg === 'EdDSA' && (await keyOf(kid))
+    const h = part(head)
+    if (h.alg !== 'EdDSA') return null
+    kid = h.kid
+  } catch {
+    return null
+  }
+  const key = await keyOf(kid)
+  try {
     if (!key || !verify(null, Buffer.from(`${head}.${body}`), key, Buffer.from(sig, 'base64url'))) return null
     const c = part(body)
     // aud: an identity made for another system must not work here.
@@ -71,7 +83,12 @@ createServer(async (req, res) => {
     res.writeHead(status, csv ? { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="bills.csv"' } : { 'Content-Type': 'application/json' })
     res.end(csv ? `﻿${v}` : JSON.stringify(v))
   }
-  const user = await userOf(req)
+  let user
+  try {
+    user = await userOf(req)
+  } catch {
+    return reply(503, { error: 'admingate_unreachable' })
+  }
   if (!user) return reply(401, { error: 'unauthenticated' })
   const [perm, run] = routes[`${req.method} ${req.url.split('?')[0]}`] ?? []
   if (!run) return reply(404, { error: 'not_found' })

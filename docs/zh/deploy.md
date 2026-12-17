@@ -24,7 +24,7 @@ docker exec admingate admingate init-admin --username admin   # 建第一个顶�
 | `ADMINGATE_LISTEN` | `:8080` | 监听地址 |
 | `ADMINGATE_TITLE` | `AdminGate` | 登录页和顶栏上的名字 |
 | `ADMINGATE_SESSION_TTL` | `168h` | 登录最长有效时间 |
-| `ADMINGATE_SESSION_IDLE` | `24h` | 多久没有操作就要重新登录 |
+| `ADMINGATE_SESSION_IDLE` | `24h` | 多久没有使用就要重新登录。只是开着外壳不算使用；系统的页面自己定时刷新数据算 |
 | `ADMINGATE_TRUST_PROXY` | `false` | 前面有自己的反向代理时设为 `true`，用它写的 `X-Forwarded-For` 认出来访者。没有代理时不要开，否则来访者可以伪造地址绕过登录限速 |
 | `ADMINGATE_COOKIE_SECURE` | `true` | 只有用 `http://` 在本机试用时才设为 `false` |
 
@@ -56,6 +56,7 @@ server {
 
 - 后端会核对签名，别人直接访问到它也进不去。但**前端文件和没有核对身份的后端没有这层保护**，所以各系统仍然应该只对内网开放。
 - AdminGate 本身不终止 HTTPS，不要直接暴露到公网。
+- 登录时提示“浏览器没有保存登录状态”，是因为用 `http://` 打开了。
 
 ## 运行
 

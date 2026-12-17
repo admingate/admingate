@@ -151,6 +151,17 @@ func TestNewKeyAndOutage(t *testing.T) {
 	want(t, 200, "")(get(g, "GET", "/orders", header, h.sign(nil)))
 }
 
+// While AdminGate is slow to answer about a key nobody knows, everyone else goes on.
+func TestSlowKeys(t *testing.T) {
+	h := newHub(t)
+	g := gate(t, h.URL, "")
+	ann := h.sign(nil)
+	want(t, 200, "")(get(g, "GET", "/orders", header, ann))
+	g.asking.Lock()
+	defer g.asking.Unlock()
+	want(t, 200, "")(get(g, "GET", "/orders", header, ann))
+}
+
 func TestMiddleware(t *testing.T) {
 	h := newHub(t)
 	g := gate(t, h.URL, "")
@@ -182,6 +193,7 @@ func TestMistakes(t *testing.T) {
 		}()
 		f()
 	}
+	panics("bad code", func() { gate(t, "", "all").Perm("order view", "x") })
 	panics("no environment", func() { gate(t, "", "") })
 	panics("both", func() { gate(t, "http://x", "all") })
 	g := gate(t, "", "all")

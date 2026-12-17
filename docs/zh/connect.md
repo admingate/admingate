@@ -42,7 +42,7 @@
 
 | 字段 | 说明 |
 | --- | --- |
-| `path` | 页面地址，`/app/<代号>/` 后面的部分。`list` 也包括 `list/12` |
+| `path` | 页面地址，`/app/<代号>/` 后面的部分。`list` 也包括 `list/12`。用 hash 路由的写 `#/list`，靠参数区分页面的写 `index.php?page=list` |
 | `title` | 显示的名字 |
 | `perm` | 需要的权限；不写就是能进这个系统的人都能看到 |
 | `group` | 相同的几页在顶栏收成一个下拉菜单 |
@@ -86,7 +86,7 @@ log.Fatal(http.ListenAndServe(":9000", gate))
 
 ## 后端：其他语言
 
-AdminGate 转发的每个请求都带一个 `X-Admingate-User` 头，内容是标准的 JWT，用任何 JWT 库都能核对：
+AdminGate 转发给后端的每个请求都带一个 `X-Admingate-User` 头，内容是标准的 JWT，用任何 JWT 库都能核对：
 
 | 要核对的 | 值 |
 | --- | --- |
@@ -97,12 +97,20 @@ AdminGate 转发的每个请求都带一个 `X-Admingate-User` 头，内容是�
 
 核对通过后可用的字段：`sub`（用户编号，不会变）、`username`、`name`、`admin`、`perms`。`admin` 为 true 就是拥有全部权限。没有这个头、或者核对不过，返回 401。
 
+用户的权限都写在这个头里。一个人有几百项权限时，它可能超过服务器默认的请求头上限（nginx 和 Node 都有），把上限调大即可。
+
 另外要提供两个接口，同样要先核对身份：
 
 - `GET /_admingate/manifest` 返回代号和权限：`{"app": "orders", "perms": [{"code": "order:view", "name": "查看订单"}]}`
 - `GET /_admingate/me` 返回上面前端一节里的那段 JSON
 
 [billing-api/server.mjs](../../examples/billing-api/server.mjs) 是完整的例子，核对部分约 30 行，没有依赖。
+
+## 网关会做的事
+
+- **缓存**：接口响应没有写 `Cache-Control` 时，补上 `private, no-store`，避免被 CDN 或下一个登录的人看到。需要缓存就自己写明。
+- **重定向**：后端重定向到自己的地址（如 `/orders/`）时，改成浏览器里对应的地址。
+- **原样通过**：文件上传下载、WebSocket、实时推送，以及系统自己的 cookie。
 
 ## 本地开发
 

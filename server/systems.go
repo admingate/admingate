@@ -212,7 +212,7 @@ func (s *Server) handleCreateSystem(w http.ResponseWriter, r *http.Request, p *i
 		if _, err := tx.Exec(ctx, "insert into members(system, account_id, is_admin) values ($1, $2, true)", y.Code, id); err != nil {
 			return err
 		}
-		if err := audit(ctx, tx, p.event(s, r, "", "system.created", y.Code, y)); err != nil {
+		if err := audit(ctx, tx, p.event(s, r, "", "system.created", y.Code, map[string]any{"name": y.Name, "web_url": y.WebURL, "api_url": y.APIURL})); err != nil {
 			return err
 		}
 		return audit(ctx, tx, p.event(s, r, "", "admin.created", admin, map[string]any{"admin_of": []string{y.Code}}))

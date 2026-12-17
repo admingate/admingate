@@ -34,12 +34,16 @@ export function parseMenu(v: unknown): Menu {
 
 export const allowed = (sys: MySystem, p: Page) => !p.perm || sys.admin || sys.perms.includes(p.perm)
 
-/** The page whose path is `rest` or a parent of it ('list' for 'list/12'); the longest wins. */
+/** The page whose path is `rest` or a parent of it ('list' for 'list/12'); the longest wins. A path may hold a query
+ *  or a hash, for frontends that tell their pages apart by it ('#/list', 'index.php?page=list'). */
 export function matchPage(pages: Page[], rest: string): Page | undefined {
-  const at = rest.replace(/[?#].*$/, '').replace(/\/+$/, '')
+  const plain = rest.replace(/[?#].*$/, '').replace(/\/+$/, '')
+  const covers = (path: string) => {
+    const at = /[?#]/.test(path) ? rest : plain
+    return path === '' || (at.startsWith(path) && /^([/?&#]|$)/.test(at.slice(path.length)))
+  }
   let best: Page | undefined
-  for (const p of pages)
-    if ((at === p.path || p.path === '' || at.startsWith(`${p.path}/`)) && (!best || p.path.length > best.path.length)) best = p
+  for (const p of pages) if (covers(p.path) && (!best || p.path.length > best.path.length)) best = p
   return best
 }
 

@@ -42,7 +42,7 @@ Any framework will do: it is an ordinary website with two requirements.
 
 | Field | Meaning |
 | --- | --- |
-| `path` | The address after `/app/<code>/`. `list` also covers `list/12` |
+| `path` | The address after `/app/<code>/`. `list` also covers `list/12`. With a hash router write `#/list`, with pages told apart by a query `index.php?page=list` |
 | `title` | The name shown |
 | `perm` | The permission it takes; without one, everybody who may enter the system sees it |
 | `group` | Pages with the same group share a menu in the top bar |
@@ -86,7 +86,7 @@ Run it with `ADMINGATE_URL`, the address at which the backend reaches AdminGate,
 
 ## The backend in other languages
 
-Every request AdminGate forwards has a header `X-Admingate-User`, a standard JWT that any JWT library can check:
+Every request AdminGate forwards to a backend has a header `X-Admingate-User`, a standard JWT that any JWT library can check:
 
 | Check | Value |
 | --- | --- |
@@ -97,12 +97,20 @@ Every request AdminGate forwards has a header `X-Admingate-User`, a standard JWT
 
 You then have `sub` (the id of the user, which never changes), `username`, `name`, `admin` and `perms`. `admin` means all permissions. Answer 401 if the header is missing or does not pass.
 
+The header names all permissions of the user. For someone with several hundred it may exceed the default limit of the server for headers (nginx and Node have one); raise it then.
+
 Two more endpoints are needed. They check the identity too:
 
 - `GET /_admingate/manifest` answers the code and the permissions: `{"app": "orders", "perms": [{"code": "order:view", "name": "View orders"}]}`
 - `GET /_admingate/me` answers the JSON shown in the frontend section
 
 [billing-api/server.mjs](../examples/billing-api/server.mjs) is a complete example. The check takes about 30 lines and no dependencies.
+
+## What the gateway does
+
+- **Caching**: an answer of the backend without `Cache-Control` gets `private, no-store`, so that neither a CDN nor the next person to sign in sees it. Set the header yourself for what may be cached.
+- **Redirects** of the backend to an address of its own, such as `/orders/`, are turned into the address the browser has for it.
+- **Left alone** are uploads and downloads, WebSockets, event streams and the cookies of your system.
 
 ## Local development
 

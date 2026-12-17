@@ -105,6 +105,7 @@ func (s *Server) handleSaveRole(w http.ResponseWriter, r *http.Request, p *ident
 		if after, err = one[role](ctx, tx, roleQuery+" and id = $2", code, id); err != nil {
 			return err
 		}
+		before.ID = after.ID // of a new role
 		return audit(ctx, tx, p.event(s, r, code, action, name, changes(before, after)))
 	})
 	if err != nil {
@@ -149,7 +150,8 @@ type auditEntry struct {
 	IP     string          `json:"ip"`
 }
 
-// handleAudit serves the log of the system {code}, or of the top level; each sees its own.
+// handleAudit serves the log of the system {code}, or of the top level; each sees its own, and nothing from an
+// earlier system with the same code.
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, _ *identity) error {
 	const limit = 50
 	q := r.URL.Query()
@@ -161,7 +163,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, _ *identity
 		}
 	}
 	items, err := collect[auditEntry](r.Context(), s.db, `select id, at, actor, action, target, detail, ip from audit_log
-		where coalesce(system, '') = $1 and id < $2 and (strpos(actor, $3) > 0 or strpos(lower(target), $3) > 0) order by id desc limit $4`,
+		where coalesce(system, '') = $1 and at >= coalesce((select created_at from systems where code = $1), '-infinity') and id < $2 and (strpos(actor, $3) > 0 or strpos(lower(target), $3) > 0) order by id desc limit $4`,
 		r.PathValue("code"), before, strings.ToLower(strings.TrimSpace(q.Get("q"))), limit+1)
 	if err != nil {
 		return err

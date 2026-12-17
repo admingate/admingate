@@ -23,12 +23,15 @@ export class ApiError extends Error {
   }
 }
 
+/** Whom this tab shows. A change is sent in their name, and refused if someone else has signed in meanwhile. */
+export const acting = { id: '' }
+
 export async function api<R = void>(path: string, method = 'GET', body?: unknown): Promise<R> {
   let res: Response
   try {
     res = await fetch('/api' + path, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...(method !== 'GET' && acting.id && { 'X-Admingate-As': acting.id }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -36,5 +39,6 @@ export async function api<R = void>(path: string, method = 'GET', body?: unknown
   }
   if (res.ok) return (res.status === 204 ? undefined : await res.json()) as R
   const e = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+  if (e.error === 'someone_else') location.reload()
   throw new ApiError(res.status, e.error ?? 'unknown', e.message ?? res.statusText)
 }
