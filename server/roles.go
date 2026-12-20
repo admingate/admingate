@@ -33,7 +33,7 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request, _ *identity
 
 // handlePerms reads the permissions the backend declares right now; if it does not answer, those known before and why.
 func (s *Server) handlePerms(w http.ResponseWriter, r *http.Request, _ *identity) error {
-	y, err := one[system](r.Context(), s.db, "select "+systemCols+" where y.code = $1", r.PathValue("code"))
+	y, err := one[system](r.Context(), s.db, "select "+systemCols+" from systems where code = $1", r.PathValue("code"))
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func (s *Server) handleSaveRole(w http.ResponseWriter, r *http.Request, p *ident
 	var after role
 	status := 200
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		y, err := one[system](ctx, tx, "select "+systemCols+" where y.code = $1", code)
+		y, err := one[system](ctx, tx, "select "+systemCols+" from systems where code = $1", code)
 		if err != nil {
 			return err
 		}

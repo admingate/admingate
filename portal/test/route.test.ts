@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { allowed, byProject, hueOf, leaves, matchPage, parseMenu, safeNext, splitPath, visible } from '../src/route'
+import { allowed, hueOf, leaves, trail, matchPage, parseMenu, safeNext, splitPath, visible } from '../src/route'
 
 const pages = [{ path: 'list', title: 'L' }, { path: 'list/open', title: 'O' }, { path: 'r', title: 'R', perm: 'a:b' }, { path: 's', title: 'S' }]
 const menu = [pages[0]!, { title: 'F', children: [pages[1]!, { title: 'G', children: [pages[2]!, pages[3]!] }] }]
@@ -15,18 +15,19 @@ test('the page of an address', () => {
 })
 
 test('who sees a page', () => {
-  const sys = { code: 'o', name: '', project: '', icon: '', color: 1, admin: false, perms: ['a:b'] }
+  const sys = { code: 'o', name: '', icon: '', color: 1, admin: false, perms: ['a:b'] }
   expect(pages.every((p) => allowed(sys, p))).toBe(true)
   expect(allowed({ ...sys, perms: [] }, pages[2]!)).toBe(false)
   expect(allowed({ ...sys, perms: [], admin: true }, pages[2]!)).toBe(true)
 })
 
-test('folders and projects keep the order', () => {
+test('folders keep the order', () => {
   expect(leaves(menu)).toEqual(pages)
-  const sys = { code: 'o', name: '', project: '', icon: '', color: 1, admin: false, perms: [] }
+  expect(trail(menu, pages[3]!)).toEqual(['F', 'G', 'S'])
+  expect(trail(menu, { path: 'x', title: 'X' })).toEqual([])
+  const sys = { code: 'o', name: '', icon: '', color: 1, admin: false, perms: [] }
   // Folders left with nothing are dropped.
   expect(JSON.stringify(visible(sys, [...menu, { title: 'H', children: [{ title: 'I', children: [pages[2]!] }] }]))).toBe(JSON.stringify([pages[0], { title: 'F', children: [pages[1], { title: 'G', children: [pages[3]] }] }]))
-  expect(byProject([{ project: '' }, { project: 'a' }, { project: 'b' }, { project: 'a' }]).map((g) => [g.name, g.items.length])).toEqual([['a', 2], ['b', 1], ['', 1]])
 })
 
 test('a menu that cannot be used is refused', () => {

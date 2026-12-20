@@ -344,7 +344,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
 type mySystem struct {
 	Code  string   `json:"code"`
 	Name  string   `json:"name"`
-	Project string `json:"project"` // its name; '' = in none
 	Icon  string   `json:"icon"`
 	Color int      `json:"color"`
 	Admin bool     `json:"admin"`
@@ -360,7 +359,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request, p *identity) e
 	mine := []mySystem{}
 	for _, y := range all {
 		if a := p.Systems[y.Code]; a != nil {
-			mine = append(mine, mySystem{y.Code, y.Name, y.InProject, y.Icon, y.Color, a.Admin, a.Perms})
+			mine = append(mine, mySystem{y.Code, y.Name, y.Icon, y.Color, a.Admin, a.Perms})
 		}
 	}
 	writeJSON(w, 200, map[string]any{"id": strconv.FormatInt(p.ID, 10), "username": p.Username, "name": p.Name, "top": p.Top, "systems": mine})

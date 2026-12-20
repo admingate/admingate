@@ -1,6 +1,6 @@
-import { Box, Button, Dialog, Flex, HStack, Image, Link, Menu as Dropdown, Portal, Text } from '@chakra-ui/react'
-import { Check, ChevronDown, KeyRound, Languages, LogOut, UsersRound } from 'lucide-react'
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { Box, Button, Dialog, Flex, HStack, Image, Link, Menu as Dropdown, Portal, Skeleton, Text } from '@chakra-ui/react'
+import { ChevronDown, KeyRound, Languages, LayoutGrid, LogOut, Search as SearchIcon, UsersRound } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
 import { AccountPassword } from './account'
 import { Admins } from './admins'
 import { ApiError, type Me, type MySystem } from './api'
@@ -11,10 +11,10 @@ import { Login } from './login'
 import { colorOf, Mark, tintOf } from './mark'
 import { follow, navigate, usePath } from './nav'
 import { Roles } from './roles'
-import { allowed, byProject, contains, leaves, matchPage, parseMenu, safeNext, splitPath, visible, type Entry, type Menu, type Page } from './route'
+import { allowed, contains, leaves, matchPage, parseMenu, safeNext, splitPath, trail, visible, type Entry, type Menu, type Page } from './route'
 import { useSession, type Session } from './session'
 import { Systems } from './systems'
-import { Empty, Face, Loading, notify, PageHead, Search, Siblings, Toasts, useLoad } from './ui'
+import { Empty, Face, Loading, notify, PageHead, Search, Siblings, Toasts } from './ui'
 import { Users } from './users'
 
 export function Shell({ title }: { title: string }) {
@@ -143,80 +143,202 @@ function Top({ me, session, title, path }: { me: Me; session: Session; title: st
   )
 }
 
-// ---- for everyone else: their systems ----
+// ---- for everyone else: their systems and the pages in them ----
 
-/** Every system, project by project, as tight as it stays easy to read: newspaper columns of 170 px, as many as fit,
- *  filled from the top left. A project of up to 10 keeps to one column; a longer one runs on into the next. */
-function SystemList({ systems, here, found, dense, onPick }: { systems: MySystem[]; here?: string; found?: MySystem; dense?: boolean; onPick(s: MySystem): void }) {
-  const parts = byProject(systems)
-  const item = (s: MySystem) => (
-    <Link
-      key={s.code} href={`/${s.code}`} onClick={follow(() => onPick(s))} aria-current={s.code === here ? 'true' : undefined} display="flex" gap={dense ? '2.5' : '3'} h={dense ? '9' : '11'} px="2" mx="-2" borderRadius="lg"
-      color="fg" textDecoration="none" textStyle={dense ? 'sm' : 'md'} fontWeight={s.code === here ? 'semibold' : 'normal'} css={{ breakInside: 'avoid' }}
-      bg={s === found ? 'bg.muted' : undefined} style={s.code === here ? { background: tintOf(s.color) } : undefined} transition="background 150ms" _hover={{ bg: 'bg.muted' }}
-    >
-      <Mark {...s} size={dense ? 24 : 32} />
-      <Text flex="1" minW="0" truncate title={s.name}>{s.name}</Text>
-      {s.code === here && <Check size={16} color={colorOf(s.color)} aria-hidden />}
-    </Link>
-  )
-  if (!systems.length) return <Text color="fg.muted">{t('noMatch')}</Text>
-  return (
-    <Box css={{ columnWidth: { base: 'auto', sm: '170px' }, columnGap: dense ? '28px' : '40px' }}>
-      {parts.length === 1 && !parts[0]!.name ? systems.map(item) : parts.map((part) => (
-        <Box key={part.name} as="section" pb={dense ? '3' : '5'} css={{ breakInside: part.items.length > 10 ? 'auto' : 'avoid' }}>
-          <Text as="h2" color="fg.muted" textStyle="xs" fontWeight="medium" h={dense ? '6' : '7'} display="flex" alignItems="center" css={{ breakAfter: 'avoid' }}>{part.name || t('nav.other')}</Text>
-          {part.items.map(item)}
+interface Loaded { menu?: Menu; error?: unknown }
+/** The folder of the shell's own pages about a system: the panel shows it as one line. */
+type ManageFolder = Entry & { manage: true }
+const isManage = (e: Entry): e is ManageFolder => 'manage' in e
+
+async function loadMenu(code: string): Promise<Menu> {
+  const r = await fetch(`/app/${code}/admin.json`, { cache: 'no-cache' })
+  const v = await r.json()
+  if (r.status === 502 && v.error === 'unreachable') throw new ApiError(502, 'unreachable', v.message)
+  return parseMenu(v)
+}
+
+/** The menus of all systems, read once at the start: the panel shows them all. */
+function useMenus(systems: MySystem[]) {
+  const [menus, setMenus] = useState<Record<string, Loaded>>({})
+  const load = useCallback((code: string) => {
+    loadMenu(code).then(
+      (menu) => setMenus((x) => ({ ...x, [code]: { menu } })),
+      (error) => {
+        console.warn(`AdminGate: no menu for ${code}:`, error)
+        setMenus((x) => ({ ...x, [code]: { error } }))
+      },
+    )
+  }, [])
+  const codes = systems.map((s) => s.code).join()
+  useEffect(() => codes.split(',').filter(Boolean).forEach(load), [codes, load])
+  return { menus, reload: load }
+}
+
+/** What someone sees of a system: the pages they may open, and for its admins the shell's own pages about it. */
+function entriesOf(sys: MySystem, menu?: Menu): Entry[] {
+  const own = visible(sys, menu?.pages ?? [])
+  if (!sys.admin) return own
+  return [...own, { title: t('nav.manage'), manage: true, children: MANAGE_TABS.map(([path, key]) => ({ path, title: t(key) })) } as ManageFolder]
+}
+
+/** The entries that fit a search: a folder whose name fits keeps all it holds. */
+function sift(entries: Entry[], query: string): Entry[] {
+  return entries.flatMap((e) => {
+    if (contains(query, e.title)) return [e]
+    if (!e.children) return []
+    const children = sift(e.children, query)
+    return children.length ? [{ ...e, children }] : []
+  })
+}
+
+/** Which folders of the panel someone folded, kept in this browser. */
+const FOLDED = 'admingate:folded'
+function readFolded(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? '[]'))
+  } catch {
+    return new Set()
+  }
+}
+
+/** Every system a column, with its pages under it: folders are small headings. As many columns as fit. */
+function RouteList({ systems, menus, here, current, query, found, onOpen }: {
+  systems: MySystem[]; menus: Record<string, Loaded>; here?: string; current?: Page; query: string; found?: Page; onOpen(sys: MySystem, p?: Page): void
+}) {
+  const shown = systems.flatMap((sys) => {
+    const all = entriesOf(sys, menus[sys.code]?.menu)
+    const entries = contains(query, sys.name, sys.code) ? all : sift(all, query)
+    return query.trim() && !entries.length ? [] : [{ sys, entries }]
+  })
+  const [folded, setFolded] = useState(readFolded)
+  if (!shown.length) return <Text color="fg.muted">{t('noMatch')}</Text>
+  const toggle = (id: string) => {
+    const next = new Set(folded)
+    if (!next.delete(id)) next.add(id)
+    setFolded(next)
+    localStorage.setItem(FOLDED, JSON.stringify([...next]))
+  }
+  // A folder is a line that folds what is under it; a line down the left shows how deep its pages are.
+  const pages = (sys: MySystem, entries: Entry[], parent: string): ReactNode =>
+    entries.map((e, i) => {
+      if (isManage(e))
+        return <PageLink key={i} sys={sys} page={{ path: '_users', title: t('nav.manageUsers') }} on={sys.code === here && !!current?.path.startsWith('_')} found={!!found && leaves(e.children!).includes(found)} onOpen={onOpen} muted />
+      if (!e.children) return <PageLink key={i} sys={sys} page={e as Page} on={sys.code === here && e === current} found={e === found} onOpen={onOpen} />
+      const id = `${parent}/${e.title}`
+      const shut = folded.has(id) && !query.trim()
+      return (
+        <Box key={i}>
+          <Box
+            as="button" onClick={() => toggle(id)} aria-expanded={!shut} display="flex" alignItems="center" justifyContent="space-between" gap="2" w="full" h="8" ps="2" pe="2" borderRadius="md"
+            color="fg.muted" textStyle="xs" fontWeight="semibold" cursor="pointer" _hover={{ bg: 'bg.muted', color: 'fg' }}
+          >
+            <Text truncate>{e.title}</Text>
+            <ChevronDown size={14} aria-hidden style={{ flexShrink: 0, transition: 'transform 150ms', transform: shut ? 'rotate(-90deg)' : undefined }} />
+          </Box>
+          {!shut && <Box ms="3" ps="1" borderInlineStartWidth="1px" borderColor="border">{pages(sys, e.children, id)}</Box>}
         </Box>
-      ))}
+      )
+    })
+  return (
+    <Box css={{ columnWidth: { base: 'auto', sm: '210px' }, columnGap: '32px' }}>
+      {shown.map(({ sys, entries }) => {
+        const loaded = menus[sys.code]
+        return (
+          <Box key={sys.code} as="section" aria-label={sys.name} pb="5" css={{ breakInside: 'avoid' }}>
+            <Link
+              href={`/${sys.code}`} onClick={follow(() => onOpen(sys))} display="flex" gap="2.5" h="9" px="1" mx="-1" borderRadius="md" color="fg" textDecoration="none" fontWeight="semibold"
+              _hover={{ bg: 'bg.muted' }}
+            >
+              <Mark {...sys} size={22} />
+              <Text truncate title={sys.name}>{sys.name}</Text>
+            </Link>
+            {!loaded ? <Skeleton h="4" w="60%" ms="32px" my="2" /> : loaded.error !== undefined && !sys.admin ? <Text ps="32px" color="fg.muted" textStyle="sm">{t('err.unreachable')}</Text> : <Box ms="6">{pages(sys, entries, sys.code)}</Box>}
+            {loaded?.error !== undefined && sys.admin && <Text ps="32px" pt="1" color="fg.muted" textStyle="xs">{t('err.unreachable')}</Text>}
+          </Box>
+        )
+      })}
     </Box>
   )
 }
 
-/** The list and what searches it; Enter opens the first that fits. */
-function useSystems(systems: MySystem[], onPick: (s: MySystem) => void, here?: string, dense?: boolean) {
+function PageLink({ sys, page, on, found, onOpen, muted }: { sys: MySystem; page: Page; on: boolean; found: boolean; onOpen(sys: MySystem, p?: Page): void; muted?: boolean }) {
+  return (
+    <Link
+      href={`/${sys.code}/${page.path}`} onClick={follow(() => onOpen(sys, page))} aria-current={on ? 'page' : undefined} display="flex" gap="1.5" h="8" px="2" borderRadius="md"
+      color={on ? undefined : muted ? 'fg.muted' : 'fg'} textDecoration="none" textStyle="sm" fontWeight={on ? 'semibold' : 'normal'} bg={found ? 'bg.muted' : undefined} _hover={{ bg: 'bg.muted' }}
+      style={on ? { background: tintOf(sys.color), color: colorOf(sys.color) } : undefined}
+    >
+      {muted && <UsersRound size={14} aria-hidden />}
+      <Text truncate title={page.title}>{page.title}</Text>
+    </Link>
+  )
+}
+
+/** The routes with a search over them; Enter opens the first page that fits. */
+function useRoutes(systems: MySystem[], menus: Record<string, Loaded>, onOpen: (sys: MySystem, p?: Page) => void, here?: string, current?: Page) {
   const [query, setQuery] = useState('')
-  const shown = systems.filter((s) => contains(query, s.name, s.code, s.project))
-  const found = query.trim() ? byProject(shown)[0]?.items[0] : undefined
+  const input = useRef<HTMLInputElement>(null)
+  let found: { sys: MySystem; page: Page } | undefined
+  if (query.trim())
+    for (const sys of systems) {
+      const all = entriesOf(sys, menus[sys.code]?.menu)
+      const page = leaves(contains(query, sys.name, sys.code) ? all : sift(all, query))[0]
+      if (page) {
+        found = { sys, page }
+        break
+      }
+    }
   return {
+    input,
     clear: () => setQuery(''),
-    search: systems.length > 8 && <form onSubmit={(e) => { e.preventDefault(); if (found) onPick(found) }}><Search label={t('nav.search')} value={query} onChange={setQuery} /></form>,
-    list: <SystemList systems={shown} here={here} found={found} dense={dense} onPick={onPick} />,
+    search: (
+      <form onSubmit={(e) => { e.preventDefault(); if (found) onOpen(found.sys, found.page) }}>
+        <Search label={t('nav.searchPages')} value={query} onChange={setQuery} inputRef={input} />
+      </form>
+    ),
+    list: <RouteList systems={systems} menus={menus} here={here} current={current} query={query} found={found?.page} onOpen={onOpen} />,
   }
 }
 
-/** The name of the system one is in. It opens a panel under the bar with all the others. */
-function Switch({ systems, here }: { systems: MySystem[]; here: MySystem }) {
-  const [open, setOpen] = useState(false)
+const isMac = typeof navigator !== 'undefined' && /Mac|iP/.test(navigator.platform)
+
+/** The button that opens every system and page, the panel itself, and Ctrl/⌘ K for it. */
+function RoutePanel({ systems, menus, here, current, open, setOpen, onOpen }: {
+  systems: MySystem[]; menus: Record<string, Loaded>; here?: string; current?: Page; open: boolean; setOpen(v: boolean): void; onOpen(sys: MySystem, p?: Page): void
+}) {
   const panel = useRef<HTMLDivElement>(null)
-  const { search, list, clear } = useSystems(systems, (s) => {
+  const { input, search, list, clear } = useRoutes(systems, menus, (sys, p) => {
     setOpen(false)
-    if (s.code !== here.code) navigate(`/${s.code}`)
-  }, here.code, true)
-  const name = (
-    <>
-      <Mark {...here} size={30} />
-      <Text fontWeight="semibold" textStyle="lg" truncate>{here.name}</Text>
-    </>
-  )
-  if (systems.length < 2) return <HStack px="2" gap="2.5" minW="0">{name}</HStack>
+    onOpen(sys, p)
+  }, here, current)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setOpen(true)
+      }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [setOpen])
   return (
     <Dialog.Root
       open={open} onOpenChange={(d) => setOpen(d.open)} onExitComplete={clear} size="full" scrollBehavior="inside"
-      initialFocusEl={() => (matchMedia('(pointer: coarse)').matches ? panel.current : null)} // no keyboard over the list on a phone
+      initialFocusEl={() => (matchMedia('(pointer: coarse)').matches ? panel.current : input.current)} // no keyboard over the list on a phone
     >
       <Dialog.Trigger asChild>
-        <Button variant="ghost" colorPalette="gray" px="2" gap="2.5" minW="0" maxW="full" borderRadius="lg" _hover={{ bg: 'blackAlpha.100' }} _expanded={{ bg: 'blackAlpha.100' }} title={t('nav.switch')}>
-          {name}
-          <ChevronDown size={16} style={{ transition: 'transform 200ms', transform: open ? 'rotate(180deg)' : undefined }} />
+        <Button variant="ghost" colorPalette="gray" px="2.5" gap="2" borderRadius="lg" fontWeight="semibold" _hover={{ bg: 'blackAlpha.100' }} _expanded={{ bg: 'blackAlpha.100' }} aria-label={t('nav.all')}>
+          <LayoutGrid size={18} />
+          <Text hideBelow="sm">{t('nav.all')}</Text>
+          <ChevronDown size={15} style={{ transition: 'transform 200ms', transform: open ? 'rotate(180deg)' : undefined }} />
         </Button>
       </Dialog.Trigger>
       <Portal>
         <Dialog.Backdrop top={`${BAR}px`} bg="blackAlpha.400" />
         <Dialog.Positioner top={`${BAR}px`} h={`calc(100dvh - ${BAR}px)`}>
-          <Dialog.Content ref={panel} aria-label={t('nav.switch')} minH="0" maxH="full" borderRadius="0" borderBottomRadius="2xl" boxShadow="lg" outline="none" _open={{ animationName: 'slide-from-top, fade-in', animationDuration: '200ms' }} _closed={{ animationName: 'fade-out', animationDuration: '120ms' }}>
-            <Dialog.Body px={{ base: '4', md: '6' }} pt="4" pb="5" overscrollBehavior="contain">
-              {search && <Box w={{ base: 'full', md: '280px' }} mb="3">{search}</Box>}
+          <Dialog.Content ref={panel} aria-label={t('nav.all')} minH="0" maxH="full" borderRadius="0" borderBottomRadius="2xl" boxShadow="lg" outline="none" _open={{ animationName: 'slide-from-top, fade-in', animationDuration: '200ms' }} _closed={{ animationName: 'fade-out', animationDuration: '120ms' }}>
+            <Dialog.Body px={{ base: '4', md: '6' }} pt="4" pb="3" overscrollBehavior="contain">
+              <Box w={{ base: 'full', md: '320px' }} mb="4">{search}</Box>
               {list}
             </Dialog.Body>
           </Dialog.Content>
@@ -226,12 +348,40 @@ function Switch({ systems, here }: { systems: MySystem[]; here: MySystem }) {
   )
 }
 
+/** Where one is: the system, the folders, the page. */
+function Trail({ sys, steps }: { sys: MySystem; steps: string[] }) {
+  return (
+    <HStack as="nav" aria-label={t('nav.where')} gap="2" minW="0" h="full" textStyle="sm" color="fg.muted">
+      <Link href={`/${sys.code}`} onClick={follow(() => navigate(`/${sys.code}`))} display="flex" gap="2" minW="0" flexShrink={0} color="fg" fontWeight="semibold" textDecoration="none" _hover={{ textDecoration: 'underline' }}>
+        <Mark {...sys} size={22} />
+        <Text truncate maxW="200px">{sys.name}</Text>
+      </Link>
+      {steps.map((s, i) => (
+        <HStack key={i} gap="2" minW="0" flexShrink={i === steps.length - 1 ? 1 : 2}>
+          <Text aria-hidden color="fg.subtle">/</Text>
+          <Text truncate color={i === steps.length - 1 ? 'fg' : undefined} fontWeight={i === steps.length - 1 ? 'medium' : undefined} aria-current={i === steps.length - 1 ? 'page' : undefined}>{s}</Text>
+        </HStack>
+      ))}
+    </HStack>
+  )
+}
+
+function SearchButton({ onClick }: { onClick(): void }) {
+  return (
+    <Button variant="outline" colorPalette="gray" size="sm" h="9" px={{ base: '2', md: '3' }} gap="2" borderRadius="lg" color="fg.muted" bg="whiteAlpha.700" fontWeight="normal" onClick={onClick} aria-label={t('nav.searchPages')}>
+      <SearchIcon size={16} />
+      <Text hideBelow="md" me="4">{t('nav.searchPages')}</Text>
+      <Text as="kbd" hideBelow="md" textStyle="xs" color="fg.subtle" fontFamily="inherit">{isMac ? '⌘K' : 'Ctrl K'}</Text>
+    </Button>
+  )
+}
+
 /** Where someone with several systems starts. */
-function Home({ systems }: { systems: MySystem[] }) {
-  const { search, list } = useSystems(systems, (s) => navigate(`/${s.code}`))
+function Home({ systems, menus, onOpen }: { systems: MySystem[]; menus: Record<string, Loaded>; onOpen(sys: MySystem, p?: Page): void }) {
+  const { search, list } = useRoutes(systems, menus, onOpen)
   return (
     <>
-      <PageHead title={t('nav.where')} search={search} />
+      <PageHead title={t('nav.all')} search={search} />
       <Box mt="6">{list}</Box>
     </>
   )
@@ -241,19 +391,54 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
   const code = splitPath(path)[0].replace(/[?#].*/, '')
   const sys = me.systems.find((s) => s.code === code)
   const only = me.systems.length === 1 ? me.systems[0] : undefined
+  const { menus, reload } = useMenus(me.systems)
+  const [panel, setPanel] = useState(false)
+  const frame = useRef<FrameHandle>(null)
   useEffect(() => {
     if (!code && only) navigate(`/${only.code}`, true)
     if (!sys) document.title = title
   }, [code, only, sys, title])
-  if (sys) return <InSystem key={sys.code} sys={sys} me={me} session={session} title={title} path={path} />
+
+  // A page of the system one is in moves the frame; anything else is a new address.
+  const open = (to: MySystem, p?: Page) => {
+    const href = p ? `/${to.code}/${p.path}` : `/${to.code}`
+    if (p && to.code === sys?.code && !p.path.startsWith('_') && frame.current) frame.current.open(href, menus[to.code]?.menu?.reload)
+    else navigate(href)
+  }
+
+  const rest = splitPath(path)[1]
+  const loaded = sys && menus[sys.code]
+  const entries = sys ? entriesOf(sys, loaded?.menu) : []
+  const current = sys ? matchPage(leaves(entries), rest) ?? matchPage(leaves(loaded?.menu?.pages ?? []), rest) : undefined
+  const steps = sys && current ? trail(entries, current) : []
+
   let body: ReactNode
-  if (code) body = <Empty title={t('notFound')} text={t('notFound.desc')}><Button onClick={() => navigate('/')}>{t('nav.where')}</Button></Empty>
-  else if (!me.systems.length) body = <Empty title={t('noSystem')} text={t('noSystem.desc')} />
-  else body = <Home systems={me.systems} />
+  if (sys) body = <InSystem key={sys.code} sys={sys} me={me} session={session} title={title} rest={rest} loaded={loaded} page={current} label={steps.at(-1)} frame={frame} retry={() => reload(sys.code)} />
+  else if (code) body = <Content><Empty title={t('notFound')} text={t('notFound.desc')}><Button onClick={() => navigate('/')}>{t('nav.all')}</Button></Empty></Content>
+  else if (!me.systems.length) body = <Content><Empty title={t('noSystem')} text={t('noSystem.desc')} /></Content>
+  else body = <Content><Home systems={me.systems} menus={menus} onOpen={open} /></Content>
+
   return (
     <Screen>
-      <Bar start={<Brand title={title} />} end={<AccountMenu me={me} session={session} />} />
-      <Content>{body}</Content>
+      <Bar
+        tint={sys && tintOf(sys.color)}
+        start={
+          <HStack gap="1">
+            <Link href="/" onClick={follow(() => navigate('/'))} px="2" aria-label={title}><Image src="/logo.svg" alt="" boxSize="7" /></Link>
+            {!!me.systems.length && <RoutePanel systems={me.systems} menus={menus} here={sys?.code} current={current} open={panel} setOpen={setPanel} onOpen={open} />}
+            {sys && <Box hideBelow="md" ms="2" h="5" borderInlineEndWidth="1px" borderColor="blackAlpha.300" />}
+          </HStack>
+        }
+        end={
+          <>
+            {sys && <SearchButton onClick={() => setPanel(true)} />}
+            <AccountMenu me={me} session={session} />
+          </>
+        }
+      >
+        {sys && <Flex align="center" px={{ base: '2', md: '0' }} minW="0" minH={{ base: '11', md: 'auto' }}><Trail sys={sys} steps={steps} /></Flex>}
+      </Bar>
+      {body}
     </Screen>
   )
 }
@@ -262,22 +447,13 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
 const MANAGE: Record<'_users' | '_roles' | '_audit', Section> = { _users: Users, _roles: Roles, _audit: Audit }
 const MANAGE_TABS: [keyof typeof MANAGE, Key][] = [['_users', 'users'], ['_roles', 'roles'], ['_audit', 'audit']]
 
-function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; session: Session; title: string; path: string }) {
-  const frame = useRef<FrameHandle>(null)
-  const menu = useLoad<Menu>(async () => {
-    const r = await fetch(`/app/${sys.code}/admin.json`, { cache: 'no-cache' })
-    const v = await r.json()
-    if (r.status === 502 && v.error === 'unreachable') throw new ApiError(502, 'unreachable', v.message)
-    return parseMenu(v)
-  }, [sys.code])
-  const rest = splitPath(path)[1]
+function InSystem({ sys, me, session, title, rest, loaded, page, label, frame, retry }: {
+  sys: MySystem; me: Me; session: Session; title: string; rest: string; loaded?: Loaded; page?: Page; label?: string; frame: RefObject<FrameHandle | null>; retry(): void
+}) {
   const manage = sys.admin ? (rest.replace(/[?#].*/, '') as keyof typeof MANAGE) : undefined
   const Manage = manage && Object.hasOwn(MANAGE, manage) ? MANAGE[manage] : undefined
-  const entries = visible(sys, menu.data?.pages ?? [])
-  const page = matchPage(leaves(menu.data?.pages ?? []), rest)
-  const first = leaves(entries)[0]
-  const color = colorOf(sys.color)
-  const ready = !!menu.data || menu.error !== undefined
+  const menu = loaded?.menu
+  const first = leaves(visible(sys, menu?.pages ?? []))[0]
   const bare = !rest
   // A page with the path '' is the root of the frontend: nothing to choose then, if it is open to them.
   const choose = bare && !!first && !(page && allowed(sys, page))
@@ -285,85 +461,12 @@ function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; se
   useEffect(() => {
     if (choose) navigate(`/${sys.code}/${first!.path}`, true)
   }, [choose, first, sys.code])
-  useEffect(() => void (menu.error !== undefined && console.warn(`AdminGate: no menu for ${sys.code}:`, menu.error)), [menu.error, sys.code])
-  const label = Manage ? t(MANAGE_TABS.find(([k]) => k === manage)![1]) : page?.title
   useEffect(() => void (document.title = [label, sys.name, title].filter(Boolean).join(' - ')), [label, sys.name, title])
 
-  const open = (p: Page) => {
-    const to = `/${sys.code}/${p.path}`
-    if (frame.current) frame.current.open(to, menu.data?.reload)
-    else navigate(to)
-  }
-
-  let body: ReactNode
-  if (Manage) body = <Siblings.Provider value={MANAGE_TABS.map(([k, title]) => ({ title: t(title), href: `/${sys.code}/${k}` }))}><Content key={manage}><Manage code={sys.code} me={me} /></Content></Siblings.Provider>
-  else if (menu.error instanceof ApiError) body = <Empty title={t('err.unreachable')} text={t('unreachable.desc')}><Button onClick={menu.reload}>{t('retry')}</Button></Empty>
-  else if (!ready || choose) body = <Loading />
-  else if (page && !allowed(sys, page)) body = <Empty title={t('denied')} text={t('denied.desc')} />
-  else if (bare && menu.data?.pages.length && !first) body = <Empty title={t('noPages')} text={t('noPages.desc')} />
-  else body = <Frame ref={frame} code={sys.code} title={sys.name} inert={session.unsure} />
-
-  return (
-    <Screen>
-      <Bar
-        tint={tintOf(sys.color)}
-        start={<><Switch systems={me.systems} here={sys} /><Box hideBelow="md" ms="4" h="5" borderInlineEndWidth="1px" borderColor="blackAlpha.300" /></>}
-        end={
-          <>
-            {sys.admin && (
-              <Button asChild variant="ghost" colorPalette="gray" px="3" borderRadius="lg" bg={Manage ? 'blackAlpha.100' : undefined} _hover={{ bg: 'blackAlpha.100' }}>
-                <a href={`/${sys.code}/_users`} onClick={follow(() => navigate(`/${sys.code}/_users`))} aria-label={t('nav.manage')}><UsersRound size={18} /><Text hideBelow="lg">{t('nav.manage')}</Text></a>
-              </Button>
-            )}
-            <AccountMenu me={me} session={session} />
-          </>
-        }
-      >
-        {entries.map((e, i) =>
-          e.children ? (
-            <TabMenu key={i} folder={e} current={Manage ? undefined : page} color={color} open={open} />
-          ) : (
-            <TabLink key={i} href={`/${sys.code}/${e.path}`} active={!Manage && e === page} color={color} go={() => open(e as Page)}>{e.title}</TabLink>
-          ),
-        )}
-      </Bar>
-      {body}
-    </Screen>
-  )
-}
-
-/** A folder of the menu. Its pages are listed; a folder in it becomes a heading over its own, a column each. */
-function TabMenu({ folder, current, color, open }: { folder: Entry; current?: Page; color: string; open(p: Page): void }) {
-  const active = !!current && leaves(folder.children!).includes(current)
-  const loose = folder.children!.filter((e) => !e.children) as Page[]
-  const parts = [...(loose.length ? [{ title: '', pages: loose }] : []), ...folder.children!.filter((e) => e.children).map((e) => ({ title: e.title, pages: leaves(e.children!) }))]
-  const item = (p: Page) => (
-    <Dropdown.Item key={p.path} value={p.path} px="3" py="2" fontWeight={p === current ? 'semibold' : undefined} onSelect={() => open(p)}>
-      <Text flex="1">{p.title}</Text>
-      {p === current && <Check size={15} color={color} aria-hidden />}
-    </Dropdown.Item>
-  )
-  return (
-    <Dropdown.Root>
-      <Dropdown.Trigger asChild>
-        <Box as="button" {...tabStyle(active)} style={active ? { borderBottomColor: color } : undefined}>
-          {folder.title}
-          <ChevronDown size={15} />
-        </Box>
-      </Dropdown.Trigger>
-      <Portal>
-        <Dropdown.Positioner>
-          <Dropdown.Content minW="180px" maxH="min(70dvh, 560px)" p="2" display="grid" gridAutoFlow={{ base: "row", md: "column" }} columnGap="2" alignItems="start" overflowY="auto">
-            {parts.map((part) => (
-              <Dropdown.ItemGroup key={part.title} minW="160px">
-                {/* Pages with no heading still start on the line of the others' first page. */}
-                {(part.title || parts.length > 1) && <Dropdown.ItemGroupLabel px="3" pt="1.5" pb="1" minH="26px" color="fg.muted" textStyle="xs" fontWeight="medium" aria-hidden={!part.title} hideBelow={part.title ? undefined : 'md'}>{part.title}</Dropdown.ItemGroupLabel>}
-                {part.pages.map(item)}
-              </Dropdown.ItemGroup>
-            ))}
-          </Dropdown.Content>
-        </Dropdown.Positioner>
-      </Portal>
-    </Dropdown.Root>
-  )
+  if (Manage) return <Siblings.Provider value={MANAGE_TABS.map(([k, title]) => ({ title: t(title), href: `/${sys.code}/${k}` }))}><Content key={manage}><Manage code={sys.code} me={me} /></Content></Siblings.Provider>
+  if (loaded?.error instanceof ApiError) return <Empty title={t('err.unreachable')} text={t('unreachable.desc')}><Button onClick={retry}>{t('retry')}</Button></Empty>
+  if (!loaded || choose) return <Loading />
+  if (page && !allowed(sys, page)) return <Empty title={t('denied')} text={t('denied.desc')} />
+  if (bare && menu?.pages.length && !first) return <Empty title={t('noPages')} text={t('noPages.desc')} />
+  return <Frame ref={frame} code={sys.code} title={sys.name} inert={session.unsure} />
 }

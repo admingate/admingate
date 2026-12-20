@@ -27,7 +27,7 @@ Any framework will do: it is an ordinary website with two requirements.
 
 **1. All files and routes are under `/app/<code>/`.** In Vite set `base: '/app/orders/'`, in React Router `basename={import.meta.env.BASE_URL}`; Vue Router, Next.js (`basePath`) and others have the same setting. Call the backend at `/app/orders/api/…`. The browser sends the session by itself, so there is nothing to do about signing in.
 
-**2. There is a file `/app/<code>/admin.json`** with the pages for the top bar (in Vite, put it in `public/`):
+**2. There is a file `/app/<code>/admin.json`** with its pages (in Vite, put it in `public/`). The shell lists the pages of all systems in one panel, a column per system, and shows where one is in the top bar:
 
 ```json
 {
@@ -53,7 +53,7 @@ Any framework will do: it is an ordinary website with two requirements.
 | `path` | The address after `/app/<code>/`. `list` also covers `list/12`. With a hash router write `#/list`, with pages told apart by a query `index.php?page=list` |
 | `title` | The name shown |
 | `perm` | The permission it takes; without one, everybody who may enter the system sees it |
-| `children` | Instead of `path`: a folder. In the top bar it opens a menu; a folder in it becomes a heading over its pages, a column each. Three levels at most. A folder whose pages someone may not open is hidden from them |
+| `children` | Instead of `path`: a folder, shown as a small heading over its pages. Three levels at most. A folder whose pages someone may not open is hidden from them |
 
 If the frontend is not a single-page app (each page is an HTML file), add `"reload": true` next to `pages`; changing the page then loads it.
 
@@ -137,7 +137,7 @@ Frontend and backend can be developed apart, and nobody needs AdminGate on their
 
 ## Add the system
 
-A top-level admin chooses "Add system" on the Systems page, and picks the project it belongs to. Projects ("New project" on the same page) are the headings systems are listed under when switching; they carry no permissions. The addresses are those AdminGate itself can reach, usually internal ones. An account `<code>-admin` is made along the way: hand it to whoever runs the system, who then manages its users and roles.
+A top-level admin chooses "Add system" on the Systems page. The addresses are those AdminGate itself can reach, usually internal ones. An account `<code>-admin` is made along the way: hand it to whoever runs the system, who then manages its users and roles.
 
 The list shows whether each system answers. Open one to see the reason if it does not:
 

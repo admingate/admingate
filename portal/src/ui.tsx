@@ -2,7 +2,7 @@ import {
   Alert, Avatar, Badge, Box, Button, Center, Checkbox, CloseButton, createToaster, Dialog, Drawer, Field, Flex, Grid, HStack, IconButton, Input, InputGroup, Link, Portal, Skeleton, Spinner, Stack, Text, Toast, Toaster,
 } from '@chakra-ui/react'
 import { ChevronRight, Copy, Eye, EyeOff, RefreshCw, Search as SearchIcon } from 'lucide-react'
-import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { errorText, t, time, type Key } from './i18n'
 import { follow, navigate } from './nav'
 
@@ -109,10 +109,10 @@ export function PageHead({ title, search, children }: { title: string; search?: 
   )
 }
 
-export function Search({ label, value, onChange }: { label: string; value: string; onChange(v: string): void }) {
+export function Search({ label, value, onChange, inputRef }: { label: string; value: string; onChange(v: string): void; inputRef?: Ref<HTMLInputElement> }) {
   return (
     <InputGroup startElement={<SearchIcon size={16} />}>
-      <Input type="search" autoComplete="off" placeholder={label} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
+      <Input ref={inputRef} type="search" autoComplete="off" placeholder={label} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />
     </InputGroup>
   )
 }

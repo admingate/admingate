@@ -16,7 +16,7 @@ flowchart LR
   G -->|/app/billing/api/…<br/>+ signed identity| BA[billing backend]
 ```
 
-1. The browser opens `/orders/list` and gets the shell: top bar, system switcher, account menu.
+1. The browser opens `/orders/list` and gets the shell: the top bar, the panel with every system and its pages, the account menu.
 2. The shell reads `/app/orders/admin.json`, draws the menu of the system and opens `/app/orders/list` in an iframe.
 3. For every request to `/app/orders/…` the gateway checks the session and whether it may enter this system.
 4. On the way to the backend the session cookie is replaced by a signed identity, valid for this one system and for 60 seconds.
@@ -36,7 +36,7 @@ flowchart LR
 
 | | Top-level admin | System admin | User |
 | --- | --- | --- | --- |
-| Add, disable and delete systems; sort them into projects | ✓ | | |
+| Add, disable and delete systems | ✓ | | |
 | Create top-level admins, system admins and shared accounts | ✓ | | |
 | Enter a system | | those they run, with all permissions | those they were added to, by role |
 | Manage the users and roles of a system, see its activity | | ✓ | |

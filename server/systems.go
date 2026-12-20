@@ -26,8 +26,6 @@ type perm struct {
 type system struct {
 	Code      string    `json:"code"`
 	Name      string    `json:"name"`
-	Project   *int64    `json:"project"`
-	InProject string    `json:"project_name"`
 	Icon      string    `json:"icon"`
 	WebURL    string    `json:"web_url"`
 	APIURL    string    `json:"api_url"`
@@ -38,12 +36,7 @@ type system struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-const (
-	systemCols = "y.code, y.name, y.project, coalesce(p.name, ''), y.icon, y.web_url, y.api_url, y.color, y.perms, y.sort, y.enabled, y.created_at" +
-		" from systems y left join projects p on p.id = y.project"
-	// Project by project, those in none last.
-	systemOrder = " order by p.sort nulls last, p.name nulls last, y.sort, y.name, y.code"
-)
+const systemCols = "code, name, icon, web_url, api_url, color, perms, sort, enabled, created_at"
 
 var (
 	codeRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
@@ -60,7 +53,7 @@ func (s *Server) systems(ctx context.Context) ([]system, error) {
 		return all, nil
 	}
 	gen := s.registry.generation()
-	all, err := collect[system](ctx, s.db, "select "+systemCols+systemOrder)
+	all, err := collect[system](ctx, s.db, "select "+systemCols+" from systems order by sort, name, code")
 	if err == nil {
 		s.registry.put("", all, 5*time.Second, gen)
 	}
@@ -89,11 +82,7 @@ type systemRow struct {
 }
 
 func (s *Server) handleSystems(w http.ResponseWriter, r *http.Request, _ *identity) error {
-	all, err := collect[system](r.Context(), s.db, "select "+systemCols+systemOrder)
-	if err != nil {
-		return err
-	}
-	projects, err := collect[project](r.Context(), s.db, "select id, name, sort from projects order by sort, name")
+	all, err := collect[system](r.Context(), s.db, "select "+systemCols+" from systems order by sort, name, code")
 	if err != nil {
 		return err
 	}
@@ -117,17 +106,16 @@ func (s *Server) handleSystems(w http.ResponseWriter, r *http.Request, _ *identi
 		}
 		rows = append(rows, row)
 	}
-	writeJSON(w, 200, map[string]any{"items": rows, "projects": projects})
+	writeJSON(w, 200, map[string]any{"items": rows})
 	return nil
 }
 
 type systemReq struct {
 	Name, Icon *string
-	Project    *int64 // 0 = none
-	WebURL            *string `json:"web_url"`
-	APIURL            *string `json:"api_url"`
-	Sort              *int
-	Enabled           *bool
+	WebURL     *string `json:"web_url"`
+	APIURL     *string `json:"api_url"`
+	Sort       *int
+	Enabled    *bool
 }
 
 // apply validates the request and writes it over y.
@@ -151,12 +139,6 @@ func (req systemReq) apply(y *system) error {
 	}
 	if req.Sort != nil {
 		y.Sort = *req.Sort
-	}
-	if req.Project != nil {
-		y.Project = req.Project
-		if *req.Project == 0 {
-			y.Project = nil
-		}
 	}
 	if req.Enabled != nil {
 		y.Enabled = *req.Enabled
@@ -208,8 +190,8 @@ func (s *Server) handleCreateSystem(w http.ResponseWriter, r *http.Request, p *i
 	}
 	admin := y.Code + "-admin"
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "insert into systems(code, name, project, icon, web_url, api_url, sort, enabled) values ($1, $2, $3, $4, $5, $6, $7, $8)",
-			y.Code, y.Name, y.Project, y.Icon, y.WebURL, y.APIURL, y.Sort, y.Enabled); err != nil {
+		if _, err := tx.Exec(ctx, "insert into systems(code, name, icon, web_url, api_url, sort, enabled) values ($1, $2, $3, $4, $5, $6, $7)",
+			y.Code, y.Name, y.Icon, y.WebURL, y.APIURL, y.Sort, y.Enabled); err != nil {
 			if pgCode(err) == "23505" {
 				return errf(409, "code_taken", "this code is taken")
 			}
@@ -249,7 +231,7 @@ func (s *Server) handleUpdateSystem(w http.ResponseWriter, r *http.Request, p *i
 	}
 	ctx := r.Context()
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		before, err := one[system](ctx, tx, "select "+systemCols+" where y.code = $1 for update of y", r.PathValue("code"))
+		before, err := one[system](ctx, tx, "select "+systemCols+" from systems where code = $1 for update", r.PathValue("code"))
 		if err != nil {
 			return err
 		}
@@ -257,8 +239,8 @@ func (s *Server) handleUpdateSystem(w http.ResponseWriter, r *http.Request, p *i
 		if err := req.apply(&y); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "update systems set name = $2, project = $3, icon = $4, web_url = $5, api_url = $6, sort = $7, enabled = $8 where code = $1",
-			y.Code, y.Name, y.Project, y.Icon, y.WebURL, y.APIURL, y.Sort, y.Enabled); err != nil {
+		if _, err := tx.Exec(ctx, "update systems set name = $2, icon = $3, web_url = $4, api_url = $5, sort = $6, enabled = $7 where code = $1",
+			y.Code, y.Name, y.Icon, y.WebURL, y.APIURL, y.Sort, y.Enabled); err != nil {
 			return err
 		}
 		return audit(ctx, tx, p.event(s, r, "", "system.updated", y.Code, changes(before, y)))
@@ -302,95 +284,6 @@ func (s *Server) handleDeleteSystem(w http.ResponseWriter, r *http.Request, p *i
 			return err
 		}
 		return audit(ctx, tx, p.event(s, r, "", "system.deleted", code, nil))
-	})
-	if err != nil {
-		return err
-	}
-	s.clearCaches()
-	w.WriteHeader(204)
-	return nil
-}
-
-// ---- projects: what the systems are listed under ----
-
-type project struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Sort int    `json:"sort"`
-}
-
-// handleSaveProject makes a project (POST) or changes one (PATCH).
-func (s *Server) handleSaveProject(w http.ResponseWriter, r *http.Request, p *identity) error {
-	var req struct {
-		Name *string
-		Sort *int
-	}
-	if err := decode(w, r, &req); err != nil {
-		return err
-	}
-	ctx := r.Context()
-	var after project
-	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		before, action := project{}, "project.created"
-		if r.Method == http.MethodPatch {
-			id, err := pathID(r)
-			if err != nil {
-				return err
-			}
-			if before, err = one[project](ctx, tx, "select id, name, sort from projects where id = $1 for update", id); err != nil {
-				return err
-			}
-			action = "project.updated"
-		}
-		after = before
-		if req.Name != nil {
-			after.Name = strings.TrimSpace(*req.Name)
-		}
-		if req.Sort != nil {
-			after.Sort = *req.Sort
-		}
-		if after.Name == "" || len(after.Name) > 100 {
-			return errf(400, "bad_request", "invalid name")
-		}
-		var err error
-		if after.ID == 0 {
-			err = tx.QueryRow(ctx, "insert into projects(name, sort) values ($1, $2) returning id", after.Name, after.Sort).Scan(&after.ID)
-		} else {
-			_, err = tx.Exec(ctx, "update projects set name = $2, sort = $3 where id = $1", after.ID, after.Name, after.Sort)
-		}
-		if pgCode(err) == "23505" {
-			return errf(409, "taken", "there is a project of this name")
-		}
-		if err != nil {
-			return err
-		}
-		return audit(ctx, tx, p.event(s, r, "", action, after.Name, changes(before, after)))
-	})
-	if err != nil {
-		return err
-	}
-	s.clearCaches()
-	writeJSON(w, map[bool]int{true: 201, false: 200}[r.Method == http.MethodPost], after)
-	return nil
-}
-
-// handleDeleteProject removes a project that no system is in any more.
-func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request, p *identity) error {
-	id, err := pathID(r)
-	if err != nil {
-		return err
-	}
-	ctx := r.Context()
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		var name string
-		err := tx.QueryRow(ctx, "delete from projects where id = $1 returning name", id).Scan(&name)
-		if pgCode(err) == "23503" {
-			return errf(409, "not_empty", "move its systems to another project first")
-		}
-		if err != nil {
-			return err
-		}
-		return audit(ctx, tx, p.event(s, r, "", "project.deleted", name, nil))
 	})
 	if err != nil {
 		return err
@@ -502,7 +395,7 @@ type menuEntry struct {
 // handleCheck reads the menu and the permissions of a system and says what is wrong with them.
 func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request, _ *identity) error {
 	ctx := r.Context()
-	y, err := one[system](ctx, s.db, "select "+systemCols+" where y.code = $1", r.PathValue("code"))
+	y, err := one[system](ctx, s.db, "select "+systemCols+" from systems where code = $1", r.PathValue("code"))
 	if err != nil {
 		return err
 	}

@@ -49,6 +49,16 @@ export const allowed = (sys: MySystem, p: { perm?: string }) => !p.perm || sys.a
 /** The pages of a menu, without the folders. */
 export const leaves = (entries: Entry[]): Page[] => entries.flatMap((e) => (e.children ? leaves(e.children) : [e as Page]))
 
+/** The titles from the top of the menu down to a page: its folders, then itself. */
+export function trail(entries: Entry[], page: Page): string[] {
+  for (const e of entries) {
+    if (e === page) return [e.title]
+    const below = e.children ? trail(e.children, page) : []
+    if (below.length) return [e.title, ...below]
+  }
+  return []
+}
+
 /** The menu as someone sees it: the pages they may open, and the folders that still hold some. */
 export const visible = (sys: MySystem, entries: Entry[]): Entry[] =>
   entries.flatMap((e) => {
@@ -69,13 +79,6 @@ export function matchPage(pages: Page[], rest: string): Page | undefined {
   let best: Page | undefined
   for (const p of pages) if (covers(p.path) && (!best || p.path.length > best.path.length)) best = p
   return best
-}
-
-/** Systems project by project, in the order the first of each comes; those in none last. */
-export function byProject<I extends { project: string }>(items: I[]): { name: string; items: I[] }[] {
-  const parts = new Map<string, I[]>()
-  for (const i of items) parts.set(i.project, [...(parts.get(i.project) ?? []), i])
-  return [...parts].map(([name, items]) => ({ name, items })).sort((a, b) => Number(!a.name) - Number(!b.name))
 }
 
 /** The hue of a system, from its number. The golden angle keeps any few systems far apart. */

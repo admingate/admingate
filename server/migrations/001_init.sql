@@ -4,18 +4,9 @@ create table signing_key (
   seed bytea not null
 );
 
--- What systems belong to: the shell lists them by project.
-create table projects (
-  id bigserial primary key,
-  name text not null unique,
-  sort int not null default 0,
-  created_at timestamptz not null default now()
-);
-
 create table systems (
   code text primary key,
   name text not null,
-  project bigint references projects(id), -- null = in none; a project with systems cannot be deleted
   icon text not null default '',
   web_url text not null,
   api_url text not null default '',       -- '' = a frontend only

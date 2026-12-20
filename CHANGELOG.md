@@ -11,7 +11,7 @@ A new design, much smaller than the one of the earlier candidates. **It does not
 - A frontend is an ordinary website under `/app/<code>/` with a menu in `admin.json`, shown in an iframe. It is deployed where you like, not uploaded.
 - Backends get a signed identity (a JWT, EdDSA) with each request and check it with a public key. The Go SDK is new; permissions are declared in code.
 - Three kinds of accounts: top-level admins look after systems and admins, system admins after the users and roles of their system, and shared accounts work in several systems.
-- Systems belong to projects, which the system switcher lists them under. A menu entry may be a folder (`children`), up to three levels.
+- One panel lists every system with its pages, a column each, searchable and opened with Ctrl/⌘ K; the top bar shows where one is. A menu entry may be a folder (`children`), up to three levels.
 - Local development against staging with a few lines of Vite configuration, or alone with `ADMINGATE_DEV`.
 
 ## 1.0.0-rc.1 to 1.0.0-rc.3
