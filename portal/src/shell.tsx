@@ -1,4 +1,4 @@
-import { Box, Button, Dialog, Flex, Grid, HStack, Image, Link, Menu as Dropdown, Portal, Text } from '@chakra-ui/react'
+import { Box, Button, Dialog, Flex, HStack, Image, Link, Menu as Dropdown, Portal, Text } from '@chakra-ui/react'
 import { Check, ChevronDown, KeyRound, Languages, LogOut, UsersRound } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { AccountPassword } from './account'
@@ -145,45 +145,43 @@ function Top({ me, session, title, path }: { me: Me; session: Session; title: st
 
 // ---- for everyone else: their systems ----
 
-/** Every system, a column for each group. Without groups they fill the columns one after the other. */
-function SystemList({ systems, here, found, onPick }: { systems: MySystem[]; here?: string; found?: MySystem; onPick(s: MySystem): void }) {
+/** Every system, as tight as it stays easy to read: newspaper columns of 170 px, as many as fit, filled from the
+ *  top left. A group of up to 10 keeps to one column; a longer one runs on into the next. */
+function SystemList({ systems, here, found, dense, onPick }: { systems: MySystem[]; here?: string; found?: MySystem; dense?: boolean; onPick(s: MySystem): void }) {
   const parts = byGroup(systems)
-  // As many columns as there is room for, from 160 px each, but no more than there are groups (4 to 6).
-  const most = Math.min(Math.max(parts.length, 4), 6)
-  const columns = { base: 'minmax(0, 1fr)', sm: `repeat(auto-fill, minmax(max(160px, (100% - ${(most - 1) * 32}px) / ${most}), 1fr))` }
   const item = (s: MySystem) => (
     <Link
-      key={s.code} href={`/${s.code}`} onClick={follow(() => onPick(s))} aria-current={s.code === here ? 'true' : undefined} display="flex" gap="3" h={here ? '12' : '16'} px="2.5" mx="-2.5" borderRadius="xl" color="fg" textDecoration="none"
-      fontWeight={s.code === here ? 'semibold' : 'normal'} bg={s === found ? 'bg.muted' : undefined} style={s.code === here ? { background: tintOf(s.color) } : undefined} transition="background 150ms" _hover={{ bg: 'bg.muted' }}
+      key={s.code} href={`/${s.code}`} onClick={follow(() => onPick(s))} aria-current={s.code === here ? 'true' : undefined} display="flex" gap={dense ? '2.5' : '3'} h={dense ? '9' : '11'} px="2" mx="-2" borderRadius="lg"
+      color="fg" textDecoration="none" textStyle={dense ? 'sm' : 'md'} fontWeight={s.code === here ? 'semibold' : 'normal'} css={{ breakInside: 'avoid' }}
+      bg={s === found ? 'bg.muted' : undefined} style={s.code === here ? { background: tintOf(s.color) } : undefined} transition="background 150ms" _hover={{ bg: 'bg.muted' }}
     >
-      <Mark {...s} size={here ? 32 : 42} />
-      <Text flex="1" minW="0" lineHeight="1.3" lineClamp={2}>{s.name}</Text>
-      {s.code === here && <Check size={18} color={colorOf(s.color)} aria-hidden />}
+      <Mark {...s} size={dense ? 24 : 32} />
+      <Text flex="1" minW="0" truncate title={s.name}>{s.name}</Text>
+      {s.code === here && <Check size={16} color={colorOf(s.color)} aria-hidden />}
     </Link>
   )
   if (!systems.length) return <Text color="fg.muted">{t('noMatch')}</Text>
-  if (parts.length === 1) return <Grid templateColumns={columns} columnGap="8">{systems.map(item)}</Grid>
   return (
-    <Grid templateColumns={columns} columnGap="8" rowGap="7">
-      {parts.map((part) => (
-        <Box key={part.name} as="section">
-          <Text as="h2" color="fg.muted" textStyle="sm" fontWeight="medium" mb="2">{part.name || t('nav.other')}</Text>
+    <Box css={{ columnWidth: { base: 'auto', sm: '170px' }, columnGap: dense ? '28px' : '40px' }}>
+      {parts.length === 1 && !parts[0]!.name ? systems.map(item) : parts.map((part) => (
+        <Box key={part.name} as="section" pb={dense ? '3' : '5'} css={{ breakInside: part.items.length > 10 ? 'auto' : 'avoid' }}>
+          <Text as="h2" color="fg.muted" textStyle="xs" fontWeight="medium" h={dense ? '6' : '7'} display="flex" alignItems="center" css={{ breakAfter: 'avoid' }}>{part.name || t('nav.other')}</Text>
           {part.items.map(item)}
         </Box>
       ))}
-    </Grid>
+    </Box>
   )
 }
 
 /** The list and what searches it; Enter opens the first that fits. */
-function useSystems(systems: MySystem[], onPick: (s: MySystem) => void, here?: string) {
+function useSystems(systems: MySystem[], onPick: (s: MySystem) => void, here?: string, dense?: boolean) {
   const [query, setQuery] = useState('')
   const shown = systems.filter((s) => contains(query, s.name, s.code, s.group))
   const found = query.trim() ? byGroup(shown)[0]?.items[0] : undefined
   return {
     clear: () => setQuery(''),
     search: systems.length > 8 && <form onSubmit={(e) => { e.preventDefault(); if (found) onPick(found) }}><Search label={t('nav.search')} value={query} onChange={setQuery} /></form>,
-    list: <SystemList systems={shown} here={here} found={found} onPick={onPick} />,
+    list: <SystemList systems={shown} here={here} found={found} dense={dense} onPick={onPick} />,
   }
 }
 
@@ -194,7 +192,7 @@ function Switch({ systems, here }: { systems: MySystem[]; here: MySystem }) {
   const { search, list, clear } = useSystems(systems, (s) => {
     setOpen(false)
     if (s.code !== here.code) navigate(`/${s.code}`)
-  }, here.code)
+  }, here.code, true)
   const name = (
     <>
       <Mark {...here} size={30} />
@@ -217,8 +215,8 @@ function Switch({ systems, here }: { systems: MySystem[]; here: MySystem }) {
         <Dialog.Backdrop top={`${BAR}px`} bg="blackAlpha.400" />
         <Dialog.Positioner top={`${BAR}px`} h={`calc(100dvh - ${BAR}px)`}>
           <Dialog.Content ref={panel} aria-label={t('nav.switch')} minH="0" maxH="full" borderRadius="0" borderBottomRadius="2xl" boxShadow="lg" outline="none" _open={{ animationName: 'slide-from-top, fade-in', animationDuration: '200ms' }} _closed={{ animationName: 'fade-out', animationDuration: '120ms' }}>
-            <Dialog.Body px={{ base: '4', md: '8' }} pt={{ base: '4', md: '6' }} pb={{ base: '6', md: '8' }} overscrollBehavior="contain">
-              {search && <Box w={{ base: 'full', md: '320px' }} mb="6">{search}</Box>}
+            <Dialog.Body px={{ base: '4', md: '6' }} pt="4" pb="5" overscrollBehavior="contain">
+              {search && <Box w={{ base: 'full', md: '280px' }} mb="3">{search}</Box>}
               {list}
             </Dialog.Body>
           </Dialog.Content>
@@ -234,7 +232,7 @@ function Home({ systems }: { systems: MySystem[] }) {
   return (
     <>
       <PageHead title={t('nav.where')} search={search} />
-      <Box mt="8">{list}</Box>
+      <Box mt="6">{list}</Box>
     </>
   )
 }
