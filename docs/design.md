@@ -36,7 +36,7 @@ flowchart LR
 
 | | Top-level admin | System admin | User |
 | --- | --- | --- | --- |
-| Add, disable and delete systems | ✓ | | |
+| Add, disable and delete systems; sort them into projects | ✓ | | |
 | Create top-level admins, system admins and shared accounts | ✓ | | |
 | Enter a system | | those they run, with all permissions | those they were added to, by role |
 | Manage the users and roles of a system, see its activity | | ✓ | |

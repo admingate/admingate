@@ -323,10 +323,25 @@ func TestSystems(t *testing.T) {
 	}
 	e.refused(409, "code_taken", add(nil))
 	boss := e.login(r.body["admin"].(string))
-	if me := e.ok(boss, "GET", "/api/me", nil); !strings.Contains(me.raw, `"code":"orders","name":"Orders","group":"","icon":"","color":1,"admin":true`) {
+	if me := e.ok(boss, "GET", "/api/me", nil); !strings.Contains(me.raw, `"code":"orders","name":"Orders","project":"","icon":"","color":1,"admin":true`) {
 		t.Fatal(me.raw)
 	}
 	if list := e.ok(root, "GET", "/api/systems", nil); !strings.Contains(list.raw, `"web_url"`) || !strings.Contains(list.raw, `"admins":["orders-admin-`) {
+		t.Fatal(list.raw)
+	}
+
+	// Projects: a system is listed under one; a project with systems stays.
+	shop := e.ok(root, "POST", "/api/projects", map[string]any{"name": " Shop "}).body["id"]
+	e.refused(409, "taken", e.call(root, "POST", "/api/projects", map[string]any{"name": "Shop"}))
+	e.refused(400, "bad_request", e.call(root, "PATCH", "/api/systems/orders", map[string]any{"project": 999}))
+	e.ok(root, "PATCH", "/api/systems/orders", map[string]any{"project": shop})
+	if me := e.ok(boss, "GET", "/api/me", nil); !strings.Contains(me.raw, `"project":"Shop"`) {
+		t.Fatal(me.raw)
+	}
+	e.refused(409, "not_empty", e.call(root, "DELETE", fmt.Sprint("/api/projects/", shop), nil))
+	e.ok(root, "PATCH", "/api/systems/orders", map[string]any{"project": 0})
+	e.ok(root, "DELETE", fmt.Sprint("/api/projects/", shop), nil)
+	if list := e.ok(root, "GET", "/api/systems", nil); !strings.Contains(list.raw, `"projects":[]`) || !strings.Contains(list.raw, `"project":null`) {
 		t.Fatal(list.raw)
 	}
 
@@ -682,7 +697,7 @@ func TestCheck(t *testing.T) {
 	e := newEnv(t)
 	root := e.login("root")
 	api := backend(t, "orders", "order:view")
-	status, ctype, body := 200, "application/json", `{"pages":[{"path":"list","title":"L","perm":"order:view"},{"path":"x","title":"X","perm":"order:gone"}]}`
+	status, ctype, body := 200, "application/json", `{"pages":[{"path":"list","title":"L","perm":"order:view"},{"title":"F","children":[{"path":"x","title":"X","perm":"order:gone"}]}]}`
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/app/orders/admin.json" {
 			t.Error(r.URL.Path)

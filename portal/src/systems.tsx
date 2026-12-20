@@ -1,15 +1,18 @@
-import { Box, Button, Center, Grid, HStack, Stack, Status, Text } from '@chakra-ui/react'
+import { Box, Button, Center, Grid, HStack, IconButton, NativeSelect, Stack, Status, Text } from '@chakra-ui/react'
+import { Pencil } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import { errorText, list, maybe, t } from './i18n'
 import { colorOf, ICONS, Mark } from './mark'
-import { byGroup, contains } from './route'
-import { Confirm, Empty, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, PartName, randomPassword, Row, Search, Table, TextLine, useLoad } from './ui'
+import { contains } from './route'
+import { Confirm, Empty, FormError, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, PartName, randomPassword, Row, Search, Table, TextLine, useLoad } from './ui'
 
 export interface System {
   code: string
   name: string
-  group: string
+  /** Its id; null = in none. */
+  project: number | null
+  project_name: string
   icon: string
   color: number
   web_url: string
@@ -19,13 +22,15 @@ export interface System {
   admins: string[]
   users: number
 }
+interface Project { id: number; name: string; sort: number }
 interface Trouble { code: string; url: string; detail: string }
 interface Check { web: Trouble | null; api: Trouble | null; pages: number; perms: number; unknown_perms: string[] }
 
-/** For the top level: every system, whether it answers, and where it is. */
+/** For the top level: every system, project by project, whether it answers, and where it is. */
 export function Systems() {
-  const load = useLoad(() => api<{ items: System[] }>('/systems'))
+  const load = useLoad(() => api<{ items: System[]; projects: Project[] }>('/systems'))
   const [open, setOpen] = useState<string | 'new' | null>(null)
+  const [project, setProject] = useState<Project | 'new' | null>(null)
   const [query, setQuery] = useState('')
   const [checks, setChecks] = useState<Record<string, Check | 'busy' | 'failed'>>({})
   const check = useCallback((code: string) => {
@@ -35,22 +40,39 @@ export function Systems() {
   const items = load.data?.items
   useEffect(() => items?.forEach((s) => s.enabled && check(s.code)), [items, check])
 
-  const shown = items?.filter((s) => contains(query, s.name, s.code, s.group, ...s.admins)) ?? []
-  const parts = byGroup(shown)
+  const projects = load.data?.projects ?? []
+  const shown = items?.filter((s) => contains(query, s.name, s.code, s.project_name, ...s.admins)) ?? []
+  // Every project, also one with no system yet, in the order the server gives; then the systems in none.
+  const parts: { project?: Project; items: System[] }[] = [
+    ...projects.map((p) => ({ project: p, items: shown.filter((s) => s.project === p.id) })).filter((part) => part.items.length || !query.trim()),
+  ]
+  const loose = shown.filter((s) => s.project === null)
+  if (loose.length) parts.push({ items: loose })
   const current = items?.find((s) => s.code === open)
   return (
     <>
-      <PageHead title={t('systems')} search={!!items && items.length > 8 && <Search label={t('nav.search')} value={query} onChange={setQuery} />}>{!!items?.length && <Button onClick={() => setOpen('new')}>{t('systems.new')}</Button>}</PageHead>
+      <PageHead title={t('systems')} search={!!items && items.length > 8 && <Search label={t('nav.search')} value={query} onChange={setQuery} />}>
+        {!!items?.length && <Button variant="outline" onClick={() => setProject('new')}>{t('projects.new')}</Button>}
+        {!!items?.length && <Button onClick={() => setOpen('new')}>{t('systems.new')}</Button>}
+      </PageHead>
       <Loaded load={load}>
         {({ items }) =>
           !items.length ? (
             <Empty title={t('systems.empty')} text={t('systems.emptyDesc')}><Button size="lg" onClick={() => setOpen('new')}>{t('systems.new')}</Button></Empty>
           ) : (
-            !shown.length ? <Text color="fg.muted">{t('noMatch')}</Text> : (
+            !parts.length ? <Text color="fg.muted">{t('noMatch')}</Text> : (
               <Table columns="minmax(0, 5fr) minmax(0, 3fr) minmax(0, 5fr)" heads={[t('systems'), t('status'), t('admins')]}>
                 {parts.map((part) => (
-                  <Fragment key={part.name}>
-                    {(parts.length > 1 || part.name) && <PartName>{part.name || t('nav.other')}</PartName>}
+                  <Fragment key={part.project?.id ?? 0}>
+                    {part.project ? (
+                      <PartName>
+                        <HStack gap="1">
+                          {part.project.name}
+                          <IconButton size="2xs" variant="ghost" colorPalette="gray" aria-label={t('projects.edit', { name: part.project.name })} title={t('projects.edit', { name: part.project.name })} onClick={() => setProject(part.project!)}><Pencil /></IconButton>
+                        </HStack>
+                      </PartName>
+                    ) : projects.length > 0 && <PartName>{t('projects.none')}</PartName>}
+                    {!part.items.length && <Box as="li" px={{ base: '4', md: '5' }} pb="4" color="fg.subtle" textStyle="sm">{t('projects.empty')}</Box>}
                     {part.items.map((s) => (
                       <Row key={s.code} mark={<Mark {...s} />} title={s.name} note={s.code} onOpen={() => setOpen(s.code)} cells={[<Health system={s} check={checks[s.code]} />, list(s.admins)]} />
                     ))}
@@ -61,13 +83,43 @@ export function Systems() {
           )
         }
       </Loaded>
-      {open === 'new' && <NewSystem groups={groupsOf(items)} onClose={() => setOpen(null)} onAdded={load.reload} />}
-      {current && <Details key={current.code} system={current} groups={groupsOf(items)} check={checks[current.code]} recheck={() => check(current.code)} onClose={() => setOpen(null)} onChanged={load.reload} />}
+      {open === 'new' && <NewSystem projects={projects} onClose={() => setOpen(null)} onAdded={load.reload} />}
+      {current && <Details key={current.code} system={current} projects={projects} check={checks[current.code]} recheck={() => check(current.code)} onClose={() => setOpen(null)} onChanged={load.reload} />}
+      {project && <ProjectPanel key={project === 'new' ? 0 : project.id} project={project === 'new' ? undefined : project} used={project !== 'new' && !!items?.some((s) => s.project === project.id)} onClose={() => setProject(null)} onChanged={load.reload} />}
     </>
   )
 }
 
-const groupsOf = (items: System[] = []) => [...new Set(items.map((s) => s.group).filter(Boolean))]
+function ProjectPanel({ project, used, onClose, onChanged }: { project?: Project; used: boolean; onClose(): void; onChanged(): void }) {
+  const [name, setName] = useState(project?.name ?? '')
+  const [sort, setSort] = useState(project?.sort ?? 0)
+  return (
+    <Panel
+      title={project ? t('projects.edit', { name: project.name }) : t('projects.new')} submit={project ? undefined : t('projects.new')} onClose={onClose}
+      onSubmit={async () => {
+        await api(project ? `/projects/${project.id}` : '/projects', project ? 'PATCH' : 'POST', { name, sort })
+        onChanged()
+        onClose()
+        notify(t('saved'))
+      }}
+      footer={project && (
+        <Confirm
+          label={t('systems.delete')} text={t('projects.deleteBody', { name: project.name })} danger
+          run={async () => {
+            if (used) throw new FormError(t('err.not_empty'))
+            await api(`/projects/${project.id}`, 'DELETE')
+            onClose()
+            onChanged()
+          }}
+        />
+      )}
+    >
+      <Text color="fg.muted">{t('projects.desc')}</Text>
+      <TextLine label={t('field.name')} value={name} onChange={setName} required />
+      <Box w="130px"><TextLine label={t('systems.sort')} hint={t('systems.sortHint')} type="number" value={String(sort)} onChange={(x) => setSort(Number(x) || 0)} /></Box>
+    </Panel>
+  )
+}
 const healthy = (c: Check) => !c.web && !c.api && !c.unknown_perms.length
 
 function Health({ system, check }: { system: System; check?: Check | 'busy' | 'failed' }) {
@@ -81,12 +133,25 @@ function Health({ system, check }: { system: System; check?: Check | 'busy' | 'f
 
 // ---- the fields both forms share ----
 
-type Fields = Pick<System, 'name' | 'group' | 'icon' | 'web_url' | 'api_url' | 'sort'>
+type Fields = Pick<System, 'name' | 'project' | 'icon' | 'web_url' | 'api_url' | 'sort'>
+const fieldsOf = ({ name, project, icon, web_url, api_url, sort }: Fields) => ({ name, project: project ?? 0, icon, web_url, api_url, sort })
 
-function SystemFields({ color, value: v, onChange, groups }: { color: string; value: Fields; onChange(v: Fields): void; groups: string[] }) {
+function SystemFields({ color, value: v, onChange, projects }: { color: string; value: Fields; onChange(v: Fields): void; projects: Project[] }) {
   const set = (k: keyof Fields) => (x: string) => onChange({ ...v, [k]: x })
   return (
     <>
+      <HStack gap="4" align="flex-start">
+        <Line label={t('systems.project')} hint={projects.length ? t('systems.projectHint') : t('systems.noProjects')}>
+          <NativeSelect.Root size="lg" disabled={!projects.length}>
+            <NativeSelect.Field value={v.project ?? 0} onChange={(e) => onChange({ ...v, project: Number(e.target.value) || null })}>
+              <option value={0}>{t('projects.none')}</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </NativeSelect.Field>
+            <NativeSelect.Indicator />
+          </NativeSelect.Root>
+        </Line>
+        <Box w="130px" flexShrink={0}><TextLine label={t('systems.sort')} hint={t('systems.sortHint')} type="number" value={String(v.sort)} onChange={(x) => onChange({ ...v, sort: Number(x) || 0 })} /></Box>
+      </HStack>
       <TextLine label={t('systems.web')} hint={t('systems.webHint')} value={v.web_url} onChange={set('web_url')} required placeholder="http://" />
       <TextLine label={t('systems.api')} hint={t('systems.apiHint')} value={v.api_url} onChange={set('api_url')} placeholder="http://" />
       <Line label={t('systems.icon')}>
@@ -101,18 +166,13 @@ function SystemFields({ color, value: v, onChange, groups }: { color: string; va
           ))}
         </Grid>
       </Line>
-      <HStack gap="4" align="flex-start">
-        <TextLine label={t('systems.group')} hint={t('systems.groupHint')} value={v.group} onChange={set('group')} list="admingate-groups" />
-        <Box w="130px" flexShrink={0}><TextLine label={t('systems.sort')} hint={t('systems.sortHint')} type="number" value={String(v.sort)} onChange={(x) => onChange({ ...v, sort: Number(x) || 0 })} /></Box>
-      </HStack>
-      <datalist id="admingate-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
     </>
   )
 }
 
-function NewSystem({ groups, onClose, onAdded }: { groups: string[]; onClose(): void; onAdded(): void }) {
+function NewSystem({ projects, onClose, onAdded }: { projects: Project[]; onClose(): void; onAdded(): void }) {
   const [code, setCode] = useState('')
-  const [fields, setFields] = useState<Fields>({ name: '', group: '', icon: '', web_url: '', api_url: '', sort: 0 })
+  const [fields, setFields] = useState<Fields>({ name: '', project: projects.length === 1 ? projects[0]!.id : null, icon: '', web_url: '', api_url: '', sort: 0 })
   const [password, setPassword] = useState(randomPassword)
   const [added, setAdded] = useState<{ admin: string } | null>(null)
   if (added)
@@ -125,19 +185,19 @@ function NewSystem({ groups, onClose, onAdded }: { groups: string[]; onClose(): 
     <Panel
       title={t('systems.new')} submit={t('systems.new')} onClose={onClose}
       onSubmit={async () => {
-        setAdded(await api<{ admin: string }>('/systems', 'POST', { ...fields, code, admin_password: password }))
+        setAdded(await api<{ admin: string }>('/systems', 'POST', { ...fieldsOf(fields), code, admin_password: password }))
         onAdded()
       }}
     >
       <TextLine label={t('field.name')} value={fields.name} onChange={(name) => setFields({ ...fields, name })} required />
       <TextLine label={t('systems.code')} hint={t('systems.codeHint', { code: code || 'orders' })} value={code} onChange={(v) => setCode(v.toLowerCase())} required />
-      <SystemFields color="var(--chakra-colors-brand-500)" value={fields} onChange={setFields} groups={groups} />
+      <SystemFields color="var(--chakra-colors-brand-500)" value={fields} onChange={setFields} projects={projects} />
       <NewPassword label={t('systems.adminPassword')} hint={t('systems.adminHint', { user: `${code || 'orders'}-admin` })} value={password} onChange={setPassword} />
     </Panel>
   )
 }
 
-function Details({ system: s, groups, check, recheck, onClose, onChanged }: { system: System; groups: string[]; check?: Check | 'busy' | 'failed'; recheck(): void; onClose(): void; onChanged(): void }) {
+function Details({ system: s, projects, check, recheck, onClose, onChanged }: { system: System; projects: Project[]; check?: Check | 'busy' | 'failed'; recheck(): void; onClose(): void; onChanged(): void }) {
   const [fields, setFields] = useState<Fields>(s)
   const patch = async (body: object) => {
     await api(`/systems/${s.code}`, 'PATCH', body)
@@ -148,8 +208,7 @@ function Details({ system: s, groups, check, recheck, onClose, onChanged }: { sy
     <Panel
       title={<HStack gap="3"><Mark {...s} size={40} />{s.name}</HStack>} onClose={onClose}
       onSubmit={async () => {
-        const { name, group, icon, web_url, api_url, sort } = fields
-        await patch({ name, group, icon, web_url, api_url, sort })
+        await patch(fieldsOf(fields))
       }}
       footer={
         s.enabled ? (
@@ -183,7 +242,7 @@ function Details({ system: s, groups, check, recheck, onClose, onChanged }: { sy
         </Stack>
       </Box>
       <TextLine label={t('field.name')} value={fields.name} onChange={(name) => setFields({ ...fields, name })} required />
-      <SystemFields color={colorOf(s.color)} value={fields} onChange={setFields} groups={groups} />
+      <SystemFields color={colorOf(s.color)} value={fields} onChange={setFields} projects={projects} />
     </Panel>
   )
 }

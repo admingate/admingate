@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
-import { allowed, byGroup, hueOf, matchPage, parseMenu, safeNext, splitPath, tabs } from '../src/route'
+import { allowed, byProject, hueOf, leaves, matchPage, parseMenu, safeNext, splitPath, visible } from '../src/route'
 
-const pages = [{ path: 'list', title: 'L' }, { path: 'list/open', title: 'O' }, { path: 'r', title: 'R', perm: 'a:b', group: 'G' }, { path: 's', title: 'S', group: 'G' }]
+const pages = [{ path: 'list', title: 'L' }, { path: 'list/open', title: 'O' }, { path: 'r', title: 'R', perm: 'a:b' }, { path: 's', title: 'S' }]
+const menu = [pages[0]!, { title: 'F', children: [pages[1]!, { title: 'G', children: [pages[2]!, pages[3]!] }] }]
 
 test('the page of an address', () => {
   expect(splitPath('/orders/list/12')).toEqual(['orders', 'list/12'])
@@ -14,20 +15,24 @@ test('the page of an address', () => {
 })
 
 test('who sees a page', () => {
-  const sys = { code: 'o', name: '', group: '', icon: '', admin: false, perms: ['a:b'] }
+  const sys = { code: 'o', name: '', project: '', icon: '', color: 1, admin: false, perms: ['a:b'] }
   expect(pages.every((p) => allowed(sys, p))).toBe(true)
   expect(allowed({ ...sys, perms: [] }, pages[2]!)).toBe(false)
   expect(allowed({ ...sys, perms: [], admin: true }, pages[2]!)).toBe(true)
 })
 
-test('tabs and groups keep the order', () => {
-  expect(tabs(pages).map((x) => [x.title, x.pages.length])).toEqual([['L', 1], ['O', 1], ['G', 2]])
-  expect(byGroup([{ group: '' }, { group: 'a' }, { group: 'b' }, { group: 'a' }]).map((g) => [g.name, g.items.length])).toEqual([['a', 2], ['b', 1], ['', 1]])
+test('folders and projects keep the order', () => {
+  expect(leaves(menu)).toEqual(pages)
+  const sys = { code: 'o', name: '', project: '', icon: '', color: 1, admin: false, perms: [] }
+  // Folders left with nothing are dropped.
+  expect(JSON.stringify(visible(sys, [...menu, { title: 'H', children: [{ title: 'I', children: [pages[2]!] }] }]))).toBe(JSON.stringify([pages[0], { title: 'F', children: [pages[1], { title: 'G', children: [pages[3]] }] }]))
+  expect(byProject([{ project: '' }, { project: 'a' }, { project: 'b' }, { project: 'a' }]).map((g) => [g.name, g.items.length])).toEqual([['a', 2], ['b', 1], ['', 1]])
 })
 
 test('a menu that cannot be used is refused', () => {
-  expect(parseMenu({ pages }).pages.length).toBe(4)
-  for (const bad of [null, {}, { pages: [{}] }, { pages: [{ path: '/x', title: 'x' }] }, { pages: [{ path: '_users', title: 'x' }] }]) expect(() => parseMenu(bad)).toThrow()
+  expect(parseMenu({ pages: menu }).pages.length).toBe(2)
+  const deep = { title: 'a', children: [{ title: 'b', children: [{ title: 'c', children: [{ path: 'x', title: 'x' }] }] }] }
+  for (const bad of [null, {}, { pages: [{}] }, { pages: [{ path: '/x', title: 'x' }] }, { pages: [{ path: '_users', title: 'x' }] }, { pages: [{ title: 'x' }] }, { pages: [{ title: 'x', children: {} }] }, { pages: [deep] }]) expect(() => parseMenu(bad)).toThrow()
 })
 
 test('after signing in only this shell is opened', () => {

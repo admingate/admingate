@@ -34,8 +34,16 @@
   "pages": [
     { "path": "list", "title": "订单列表", "perm": "order:view" },
     { "path": "refunds", "title": "退款审核", "perm": "refund:view" },
-    { "path": "settings/shop", "title": "店铺设置", "group": "设置" },
-    { "path": "settings/print", "title": "打印模板", "group": "设置" }
+    {
+      "title": "设置",
+      "children": [
+        { "path": "settings/shop", "title": "店铺设置" },
+        { "title": "打印", "children": [
+          { "path": "settings/print", "title": "打印模板" },
+          { "path": "settings/printers", "title": "打印机" }
+        ] }
+      ]
+    }
   ]
 }
 ```
@@ -45,7 +53,7 @@
 | `path` | 页面地址，`/app/<代号>/` 后面的部分。`list` 也包括 `list/12`。用 hash 路由的写 `#/list`，靠参数区分页面的写 `index.php?page=list` |
 | `title` | 显示的名字 |
 | `perm` | 需要的权限；不写就是能进这个系统的人都能看到 |
-| `group` | 相同的几页在顶栏收成一个下拉菜单 |
+| `children` | 不写 `path` 而写它，就是一个目录。顶栏上点开是下拉菜单；目录里再套的目录变成小标题，各占一栏。最多三层。某人一页都打不开的目录不显示给他 |
 
 前端不是单页应用（每个页面是一个独立的 HTML）时，在最外层加 `"reload": true`，切换页面就会重新加载。
 
@@ -129,7 +137,7 @@ AdminGate 转发给后端的每个请求都带一个 `X-Admingate-User` 头，�
 
 ## 添加系统
 
-顶层管理员在“系统”页面点“添加系统”。地址填 AdminGate 所在机器访问得到的，一般是内网地址。添加后会自动创建 `<代号>-admin` 账号，把它交给系统的负责人，之后的用户和角色由对方自己管理。
+顶层管理员在“系统”页面点“添加系统”，选好它属于哪个项目。项目（同一页的“新建项目”）就是切换系统时的分栏标题，不带权限。地址填 AdminGate 所在机器访问得到的，一般是内网地址。添加后会自动创建 `<代号>-admin` 账号，把它交给系统的负责人，之后的用户和角色由对方自己管理。
 
 列表上会显示连接是否正常；点开能看到具体原因：
 

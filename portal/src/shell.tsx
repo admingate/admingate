@@ -11,7 +11,7 @@ import { Login } from './login'
 import { colorOf, Mark, tintOf } from './mark'
 import { follow, navigate, usePath } from './nav'
 import { Roles } from './roles'
-import { allowed, byGroup, contains, matchPage, parseMenu, safeNext, splitPath, tabs, type Menu, type Page } from './route'
+import { allowed, byProject, contains, leaves, matchPage, parseMenu, safeNext, splitPath, visible, type Entry, type Menu, type Page } from './route'
 import { useSession, type Session } from './session'
 import { Systems } from './systems'
 import { Empty, Face, Loading, notify, PageHead, Search, Siblings, Toasts, useLoad } from './ui'
@@ -145,10 +145,10 @@ function Top({ me, session, title, path }: { me: Me; session: Session; title: st
 
 // ---- for everyone else: their systems ----
 
-/** Every system, as tight as it stays easy to read: newspaper columns of 170 px, as many as fit, filled from the
- *  top left. A group of up to 10 keeps to one column; a longer one runs on into the next. */
+/** Every system, project by project, as tight as it stays easy to read: newspaper columns of 170 px, as many as fit,
+ *  filled from the top left. A project of up to 10 keeps to one column; a longer one runs on into the next. */
 function SystemList({ systems, here, found, dense, onPick }: { systems: MySystem[]; here?: string; found?: MySystem; dense?: boolean; onPick(s: MySystem): void }) {
-  const parts = byGroup(systems)
+  const parts = byProject(systems)
   const item = (s: MySystem) => (
     <Link
       key={s.code} href={`/${s.code}`} onClick={follow(() => onPick(s))} aria-current={s.code === here ? 'true' : undefined} display="flex" gap={dense ? '2.5' : '3'} h={dense ? '9' : '11'} px="2" mx="-2" borderRadius="lg"
@@ -176,8 +176,8 @@ function SystemList({ systems, here, found, dense, onPick }: { systems: MySystem
 /** The list and what searches it; Enter opens the first that fits. */
 function useSystems(systems: MySystem[], onPick: (s: MySystem) => void, here?: string, dense?: boolean) {
   const [query, setQuery] = useState('')
-  const shown = systems.filter((s) => contains(query, s.name, s.code, s.group))
-  const found = query.trim() ? byGroup(shown)[0]?.items[0] : undefined
+  const shown = systems.filter((s) => contains(query, s.name, s.code, s.project))
+  const found = query.trim() ? byProject(shown)[0]?.items[0] : undefined
   return {
     clear: () => setQuery(''),
     search: systems.length > 8 && <form onSubmit={(e) => { e.preventDefault(); if (found) onPick(found) }}><Search label={t('nav.search')} value={query} onChange={setQuery} /></form>,
@@ -273,9 +273,9 @@ function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; se
   const rest = splitPath(path)[1]
   const manage = sys.admin ? (rest.replace(/[?#].*/, '') as keyof typeof MANAGE) : undefined
   const Manage = manage && Object.hasOwn(MANAGE, manage) ? MANAGE[manage] : undefined
-  const pages = (menu.data?.pages ?? []).filter((p) => allowed(sys, p))
-  const page = matchPage(menu.data?.pages ?? [], rest)
-  const first = pages[0]
+  const entries = visible(sys, menu.data?.pages ?? [])
+  const page = matchPage(leaves(menu.data?.pages ?? []), rest)
+  const first = leaves(entries)[0]
   const color = colorOf(sys.color)
   const ready = !!menu.data || menu.error !== undefined
   const bare = !rest
@@ -319,11 +319,11 @@ function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; se
           </>
         }
       >
-        {tabs(pages).map((tab) =>
-          tab.pages.length === 1 && tab.title === tab.pages[0]!.title ? (
-            <TabLink key={tab.title} href={`/${sys.code}/${tab.pages[0]!.path}`} active={!Manage && tab.pages[0] === page} color={color} go={() => open(tab.pages[0]!)}>{tab.title}</TabLink>
+        {entries.map((e, i) =>
+          e.children ? (
+            <TabMenu key={i} folder={e} current={Manage ? undefined : page} color={color} open={open} />
           ) : (
-            <TabMenu key={tab.title} title={tab.title} pages={tab.pages} current={Manage ? undefined : page} color={color} open={open} />
+            <TabLink key={i} href={`/${sys.code}/${e.path}`} active={!Manage && e === page} color={color} go={() => open(e as Page)}>{e.title}</TabLink>
           ),
         )}
       </Bar>
@@ -332,21 +332,34 @@ function InSystem({ sys, me, session, title, path }: { sys: MySystem; me: Me; se
   )
 }
 
-function TabMenu({ title, pages, current, color, open }: { title: string; pages: Page[]; current?: Page; color: string; open(p: Page): void }) {
-  const active = !!current && pages.includes(current)
+/** A folder of the menu. Its pages are listed; a folder in it becomes a heading over its own, a column each. */
+function TabMenu({ folder, current, color, open }: { folder: Entry; current?: Page; color: string; open(p: Page): void }) {
+  const active = !!current && leaves(folder.children!).includes(current)
+  const loose = folder.children!.filter((e) => !e.children) as Page[]
+  const parts = [...(loose.length ? [{ title: '', pages: loose }] : []), ...folder.children!.filter((e) => e.children).map((e) => ({ title: e.title, pages: leaves(e.children!) }))]
+  const item = (p: Page) => (
+    <Dropdown.Item key={p.path} value={p.path} px="3" py="2" fontWeight={p === current ? 'semibold' : undefined} onSelect={() => open(p)}>
+      <Text flex="1">{p.title}</Text>
+      {p === current && <Check size={15} color={color} aria-hidden />}
+    </Dropdown.Item>
+  )
   return (
     <Dropdown.Root>
       <Dropdown.Trigger asChild>
         <Box as="button" {...tabStyle(active)} style={active ? { borderBottomColor: color } : undefined}>
-          {active ? current!.title : title}
+          {folder.title}
           <ChevronDown size={15} />
         </Box>
       </Dropdown.Trigger>
       <Portal>
         <Dropdown.Positioner>
-          <Dropdown.Content minW="180px" p="2">
-            {pages.map((p) => (
-              <Dropdown.Item key={p.path} value={p.path} px="3" py="2.5" fontWeight={p === current ? 'semibold' : undefined} onSelect={() => open(p)}>{p.title}</Dropdown.Item>
+          <Dropdown.Content minW="180px" maxH="min(70dvh, 560px)" p="2" display="grid" gridAutoFlow={{ base: "row", md: "column" }} columnGap="2" alignItems="start" overflowY="auto">
+            {parts.map((part) => (
+              <Dropdown.ItemGroup key={part.title} minW="160px">
+                {/* Pages with no heading still start on the line of the others' first page. */}
+                {(part.title || parts.length > 1) && <Dropdown.ItemGroupLabel px="3" pt="1.5" pb="1" minH="26px" color="fg.muted" textStyle="xs" fontWeight="medium" aria-hidden={!part.title} hideBelow={part.title ? undefined : 'md'}>{part.title}</Dropdown.ItemGroupLabel>}
+                {part.pages.map(item)}
+              </Dropdown.ItemGroup>
             ))}
           </Dropdown.Content>
         </Dropdown.Positioner>

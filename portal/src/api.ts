@@ -2,7 +2,8 @@
 export interface MySystem {
   code: string
   name: string
-  group: string
+  /** The name of its project; '' = in none. */
+  project: string
   icon: string
   color: number
   admin: boolean

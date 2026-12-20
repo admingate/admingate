@@ -34,8 +34,16 @@ Any framework will do: it is an ordinary website with two requirements.
   "pages": [
     { "path": "list", "title": "Orders", "perm": "order:view" },
     { "path": "refunds", "title": "Refunds", "perm": "refund:view" },
-    { "path": "settings/shop", "title": "Shop", "group": "Settings" },
-    { "path": "settings/print", "title": "Print templates", "group": "Settings" }
+    {
+      "title": "Settings",
+      "children": [
+        { "path": "settings/shop", "title": "Shop" },
+        { "title": "Printing", "children": [
+          { "path": "settings/print", "title": "Templates" },
+          { "path": "settings/printers", "title": "Printers" }
+        ] }
+      ]
+    }
   ]
 }
 ```
@@ -45,7 +53,7 @@ Any framework will do: it is an ordinary website with two requirements.
 | `path` | The address after `/app/<code>/`. `list` also covers `list/12`. With a hash router write `#/list`, with pages told apart by a query `index.php?page=list` |
 | `title` | The name shown |
 | `perm` | The permission it takes; without one, everybody who may enter the system sees it |
-| `group` | Pages with the same group share a menu in the top bar |
+| `children` | Instead of `path`: a folder. In the top bar it opens a menu; a folder in it becomes a heading over its pages, a column each. Three levels at most. A folder whose pages someone may not open is hidden from them |
 
 If the frontend is not a single-page app (each page is an HTML file), add `"reload": true` next to `pages`; changing the page then loads it.
 
@@ -129,7 +137,7 @@ Frontend and backend can be developed apart, and nobody needs AdminGate on their
 
 ## Add the system
 
-A top-level admin chooses "Add system" on the Systems page. The addresses are those AdminGate itself can reach, usually internal ones. An account `<code>-admin` is made along the way: hand it to whoever runs the system, who then manages its users and roles.
+A top-level admin chooses "Add system" on the Systems page, and picks the project it belongs to. Projects ("New project" on the same page) are the headings systems are listed under when switching; they carry no permissions. The addresses are those AdminGate itself can reach, usually internal ones. An account `<code>-admin` is made along the way: hand it to whoever runs the system, who then manages its users and roles.
 
 The list shows whether each system answers. Open one to see the reason if it does not:
 

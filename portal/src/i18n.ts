@@ -17,7 +17,7 @@ const en = {
 
   systems: 'Systems', 'systems.new': 'Add system', 'systems.empty': 'Add your first system', 'systems.emptyDesc': 'It takes the addresses of its frontend and its backend.',
   'systems.admins': 'Admins: {list}. {n} users in all.', 'systems.code': 'Code', 'systems.codeHint': 'In its addresses: /{code}/… Lowercase letters, digits and dashes; cannot be changed later.',
-  'systems.icon': 'Icon', 'systems.group': 'Group', 'systems.groupHint': 'The heading it is listed under.', 'systems.sort': 'Order', 'systems.sortHint': 'Smaller comes first.',
+  'systems.icon': 'Icon', 'systems.project': 'Project', 'systems.projectHint': 'Where it is listed when switching systems.', 'systems.noProjects': 'Create a project first to list systems by it.', 'projects.new': 'New project', 'projects.edit': 'Edit {name}', 'projects.none': 'In no project', 'projects.empty': 'No system yet.', 'projects.desc': 'Systems are listed project by project. A project is only a heading: who may do what stays with each system.', 'projects.deleteBody': 'Delete the project {name}? Its systems are not touched.', 'systems.sort': 'Order', 'systems.sortHint': 'Smaller comes first.',
   'systems.web': 'Frontend address', 'systems.webHint': 'Where AdminGate reaches it, such as http://orders-web. Not the address for browsers.',
   'systems.api': 'Backend address', 'systems.apiHint': 'Such as http://orders-api:9000. Empty for a frontend without one.',
   'systems.adminPassword': 'Password of its admin', 'systems.adminHint': 'An account {user} is made to run it.',
@@ -49,16 +49,16 @@ const en = {
 
   audit: 'Activity', 'audit.search': 'Search who or what', 'audit.empty': 'Nothing has happened yet', 'audit.ip': 'Address', 'audit.by': 'Who', 'audit.action': 'What', 'audit.at': 'Time', 'audit.target': 'Concerning', 'audit.from': 'before', 'audit.to': 'after',
   'action.login': 'Signed in', 'action.login.failed': 'Failed to sign in', 'action.logout': 'Signed out', 'action.password.changed': 'Changed the password',
-  'action.system.created': 'Added a system', 'action.system.updated': 'Changed a system', 'action.system.deleted': 'Deleted a system', 'action.admin.created': 'Created an account', 'action.admin.updated': 'Changed an account',
+  'action.system.created': 'Added a system', 'action.system.updated': 'Changed a system', 'action.system.deleted': 'Deleted a system', 'action.project.created': 'Created a project', 'action.project.updated': 'Changed a project', 'action.project.deleted': 'Deleted a project', 'action.admin.created': 'Created an account', 'action.admin.updated': 'Changed an account',
   'action.user.created': 'Created a user', 'action.user.added': 'Let an account in', 'action.user.updated': 'Changed a user', 'action.user.removed': 'Removed a user', 'action.role.created': 'Created a role', 'action.role.updated': 'Changed a role', 'action.role.deleted': 'Deleted a role',
-  'field.name': 'Name', 'field.group': 'Group', 'field.icon': 'Icon', 'field.web_url': 'Frontend address', 'field.api_url': 'Backend address', 'field.sort': 'Order', 'field.enabled': 'Enabled', 'field.roles': 'Roles', 'field.perms': 'Permissions',
+  'field.name': 'Name', 'field.project': 'Project', 'field.icon': 'Icon', 'field.web_url': 'Frontend address', 'field.api_url': 'Backend address', 'field.sort': 'Order', 'field.enabled': 'Enabled', 'field.roles': 'Roles', 'field.perms': 'Permissions',
   'field.password_reset': 'Password reset', 'field.systems': 'Systems', 'field.admin_of': 'Runs', 'field.top': 'Top-level admin', 'field.reason': 'Reason', 'field.code': 'Code', yes: 'yes', no: 'no',
 
   'err.network': 'AdminGate cannot be reached. Check the connection.', 'err.unknown': 'Something went wrong.', 'err.internal': 'Server error. Try again later.', 'err.bad_request': 'Something in the form is not valid.',
   'err.unauthenticated': 'You are signed out. Sign in again.', 'err.forbidden': 'You may not do this.', 'err.not_found': 'It no longer exists. Reload the page.', 'err.cross_site': 'The request came from another site and was refused.',
   'err.wrong_login': 'Wrong username or password.', 'err.no_cookie': 'The password is right, but the browser did not keep the sign-in. Open this page over https. Only to try it out over http, start AdminGate with ADMINGATE_COOKIE_SECURE=false.', 'err.someone_else': 'Someone else has signed in. The page reloads.', 'err.rate_limited': 'Too many attempts. Wait a minute.', 'err.account_locked': 'Too many wrong passwords. Try again in 15 minutes, or have the password reset.',
   'err.wrong_password': 'The current password is wrong.', 'err.password_too_short': 'A password has 10 to 200 characters.', 'err.invalid_username': 'Usernames are letters, digits and . _ @ -', 'err.username_taken': 'This username is taken.',
-  'err.invalid_code': 'This code is not valid or is reserved.', 'err.code_taken': 'This code is taken.', 'err.invalid_url': 'Addresses look like http://host:port', 'err.still_enabled': 'Disable the system first.', 'err.yourself': 'You cannot do this to your own account.',
+  'err.invalid_code': 'This code is not valid or is reserved.', 'err.code_taken': 'This code is taken.', 'err.invalid_url': 'Addresses look like http://host:port', 'err.still_enabled': 'Disable the system first.', 'err.not_empty': 'Move its systems to another project first.', 'err.yourself': 'You cannot do this to your own account.',
   'err.no_such_account': 'There is no shared account of this name. For someone new, create a user.', 'err.already_member': 'This account is in the system already.', 'err.role_taken': 'There is a role of this name already.', 'err.unknown_perm': 'The backend no longer declares one of these permissions. Reload the page.',
   'err.is_admin': 'Admins of the system are managed by the top level.', 'err.shared_account': 'This account is managed by the top level.', 'err.taken': 'It exists already.',
 }
@@ -81,7 +81,7 @@ const zh: Record<Key, string> = {
 
   systems: '系统', 'systems.new': '添加系统', 'systems.empty': '添加第一个系统', 'systems.emptyDesc': '只要填它的前端地址和后端地址。',
   'systems.admins': '管理员：{list}。共 {n} 个用户。', 'systems.code': '代号', 'systems.codeHint': '用在网址里：/{code}/…。小写字母、数字、短横线，以后不能改。',
-  'systems.icon': '图标', 'systems.group': '分组', 'systems.groupHint': '在系统列表里归到哪个标题下。', 'systems.sort': '排序', 'systems.sortHint': '数字小的在前。',
+  'systems.icon': '图标', 'systems.project': '所属项目', 'systems.projectHint': '切换系统时列在哪个项目下。', 'systems.noProjects': '先新建项目，系统就能按项目排列。', 'projects.new': '新建项目', 'projects.edit': '编辑{name}', 'projects.none': '未归项目', 'projects.empty': '还没有系统。', 'projects.desc': '系统按项目排列。项目只是一个标题，权限仍由各系统自己管。', 'projects.deleteBody': '删除项目{name}？里面的系统不受影响。', 'systems.sort': '排序', 'systems.sortHint': '数字小的在前。',
   'systems.web': '前端地址', 'systems.webHint': 'AdminGate 访问得到的地址，例如 http://orders-web，不是给浏览器用的。',
   'systems.api': '后端地址', 'systems.apiHint': '例如 http://orders-api:9000。只有前端时留空。',
   'systems.adminPassword': '管理员密码', 'systems.adminHint': '会自动创建账号 {user} 来管理它。',
@@ -113,16 +113,16 @@ const zh: Record<Key, string> = {
 
   audit: '操作记录', 'audit.search': '搜索操作人或对象', 'audit.empty': '还没有记录', 'audit.ip': 'IP 地址', 'audit.by': '操作人', 'audit.action': '操作', 'audit.at': '时间', 'audit.target': '对象', 'audit.from': '之前', 'audit.to': '之后',
   'action.login': '登录', 'action.login.failed': '登录失败', 'action.logout': '退出登录', 'action.password.changed': '修改了密码',
-  'action.system.created': '添加了系统', 'action.system.updated': '修改了系统', 'action.system.deleted': '删除了系统', 'action.admin.created': '新建了账号', 'action.admin.updated': '修改了账号',
+  'action.system.created': '添加了系统', 'action.system.updated': '修改了系统', 'action.system.deleted': '删除了系统', 'action.project.created': '新建了项目', 'action.project.updated': '修改了项目', 'action.project.deleted': '删除了项目', 'action.admin.created': '新建了账号', 'action.admin.updated': '修改了账号',
   'action.user.created': '新建了用户', 'action.user.added': '加入了账号', 'action.user.updated': '修改了用户', 'action.user.removed': '移出了用户', 'action.role.created': '新建了角色', 'action.role.updated': '修改了角色', 'action.role.deleted': '删除了角色',
-  'field.name': '名称', 'field.group': '分组', 'field.icon': '图标', 'field.web_url': '前端地址', 'field.api_url': '后端地址', 'field.sort': '排序', 'field.enabled': '启用', 'field.roles': '角色', 'field.perms': '权限',
+  'field.name': '名称', 'field.project': '所属项目', 'field.icon': '图标', 'field.web_url': '前端地址', 'field.api_url': '后端地址', 'field.sort': '排序', 'field.enabled': '启用', 'field.roles': '角色', 'field.perms': '权限',
   'field.password_reset': '重置了密码', 'field.systems': '系统', 'field.admin_of': '管理的系统', 'field.top': '顶层管理员', 'field.reason': '原因', 'field.code': '代号', yes: '是', no: '否',
 
   'err.network': '连不上服务器，请检查网络。', 'err.unknown': '出错了，请重试。', 'err.internal': '服务器出错了，请稍后再试。', 'err.bad_request': '有内容填得不对，请检查。',
   'err.unauthenticated': '登录已失效，请重新登录。', 'err.forbidden': '你没有权限这样做。', 'err.not_found': '它已经不存在了，请刷新页面。', 'err.cross_site': '请求来自其他网站，已拒绝。',
   'err.wrong_login': '用户名或密码不对。', 'err.no_cookie': '密码是对的，但浏览器没有保存登录状态。请用 https 打开；只是用 http 试用的话，启动 AdminGate 时设 ADMINGATE_COOKIE_SECURE=false。', 'err.someone_else': '已经换了人登录，页面会重新加载。', 'err.rate_limited': '尝试太频繁，请过一分钟再试。', 'err.account_locked': '密码错误次数太多，请 15 分钟后再试，或请管理员重置密码。',
   'err.wrong_password': '当前密码不对。', 'err.password_too_short': '密码要 10 到 200 位。', 'err.invalid_username': '用户名只能用字母、数字和 . _ @ -', 'err.username_taken': '这个用户名已经有人用了。',
-  'err.invalid_code': '代号不符合要求，或是保留的词。', 'err.code_taken': '这个代号已经用过了。', 'err.invalid_url': '地址要像这样：http://主机:端口', 'err.still_enabled': '请先停用这个系统。', 'err.yourself': '不能对自己的账号这样做。',
+  'err.invalid_code': '代号不符合要求，或是保留的词。', 'err.code_taken': '这个代号已经用过了。', 'err.invalid_url': '地址要像这样：http://主机:端口', 'err.still_enabled': '请先停用这个系统。', 'err.not_empty': '请先把里面的系统移到别的项目。', 'err.yourself': '不能对自己的账号这样做。',
   'err.no_such_account': '没有这个跨系统账号。如果是新人，请用“新建用户”。', 'err.already_member': '这个账号已经在本系统里了。', 'err.role_taken': '已经有同名的角色了。', 'err.unknown_perm': '有权限已经不在后端的代码里了，请刷新页面。',
   'err.is_admin': '系统管理员由顶层管理。', 'err.shared_account': '这个账号由顶层管理。', 'err.taken': '已经存在了。',
 }
