@@ -4,9 +4,9 @@
 
 [中文说明](README.zh-CN.md) · [Connect a system](docs/connect.md) · [Deploy](docs/deploy.md) · [Design](docs/design.md) · [Security](SECURITY.md)
 
-![Switching between systems](docs/images/switch.en.jpg)
+![Every system and page in one panel](docs/images/switch.en.jpg)
 
-- **One way in.** People sign in once, see the systems they may enter and switch between them. Every system has its own colour, icon and pages.
+- **One way in.** People sign in once and find every system and page they may open in one panel, a column per system, searchable and opened with Ctrl/⌘ K. Every system has its own colour, icon and menu, up to three levels.
 - **Easy to connect.** A frontend is an ordinary website with one menu file. A Go backend adds a few lines, any other language checks a standard JWT. No keys, no registration, no publish command.
 - **Every system runs itself.** It declares its permissions in its code, and its own admins manage its users and roles. The top level only looks after the systems and their admins.
 - **Developed apart.** Frontend and backend run on your machine alone, together, or against staging, with hot reload and without installing AdminGate.
