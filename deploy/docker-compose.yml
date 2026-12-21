@@ -21,7 +21,7 @@ services:
 
   # orders: a React app and a Go backend with the SDK.
   orders-web:
-    build: ../examples/orders-web
+    build: { context: .., dockerfile: examples/orders-web/Dockerfile }
   orders-api:
     build: { context: .., dockerfile: examples/orders-api/Dockerfile }
     environment: { ADMINGATE_URL: "http://admingate:8080" }

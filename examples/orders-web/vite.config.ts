@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, type ProxyOptions } from 'vite'
+import { admingate as menu } from '../../sdk/vite/admingate' // in your project: a copy of that file
 
 // The same address in development and in production: /app/<code>/.
 const base = '/app/orders/'
@@ -26,7 +27,7 @@ const toAdmingate: ProxyOptions = {
 
 export default defineConfig({
   base,
-  plugins: [react()],
+  plugins: [react(), menu({ routes: './src/routes.tsx' })], // writes admin.json from the routes
   server: {
     allowedHosts: ['host.docker.internal'], // an AdminGate in Docker that uses this dev server as the frontend
     proxy: {

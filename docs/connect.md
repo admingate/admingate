@@ -57,6 +57,17 @@ Any framework will do: it is an ordinary website with two requirements.
 
 If the frontend is not a single-page app (each page is an HTML file), add `"reload": true` next to `pages`; changing the page then loads it.
 
+**With Vite the file can be written from your routes.** Copy [sdk/vite/admingate.ts](../sdk/vite/admingate.ts) into the project (one file, nothing but Vite) and add `admingate({ routes: './src/routes.tsx' })` to the plugins in `vite.config.ts`. Titles and permissions go on the routes: in `handle` for React Router, in `meta` for Vue Router:
+
+```tsx
+export const routes: RouteObject[] = [
+  { path: 'list', element: <List />, handle: { title: 'Orders', perm: 'order:view' } },
+  { path: 'list/:id', element: <Detail /> }, // no title: not in the menu
+]
+```
+
+A route with a title is a page; one with titled routes under it is a folder. Routes without a title, such as layouts, are left out and their pages move up a level. `bun dev` writes the file from the routes as they are at each request, `vite build` puts it in the output. The routes module is loaded outside a browser: keep `window` and `document` inside components. [orders-web](../examples/orders-web) does it this way.
+
 To know who is signed in, for example to decide which buttons to show, request `/app/<code>/api/_admingate/me`:
 
 ```json

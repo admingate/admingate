@@ -65,6 +65,7 @@ The top-level admin is still the highest trust: they can reset the password of a
 | `server/` | The program: accounts, systems, roles, gateway |
 | `portal/` | The shell, React and Chakra UI, built into the program |
 | `sdk/go/` | The package for Go backends, standard library only |
+| `sdk/vite/` | A Vite plugin that writes `admin.json` from a router's routes; one file to copy |
 | `examples/` | Two example systems |
 | `deploy/` | The image and an environment to try it |
 | `scripts/e2e.sh` | Starts everything from nothing and walks through it |

@@ -10,7 +10,7 @@
 
 没有密钥要交换，也没有注册或发布命令。系统更新时照自己的流程部署，AdminGate 不用动。
 
-可以直接照着改的例子：[orders-web](../../examples/orders-web)（React）、[orders-api](../../examples/orders-api)（Go）、[billing-web](../../examples/billing-web)（普通 HTML）、[billing-api](../../examples/billing-api)（Node，没有用接入包）。
+可以直接照着改的例子：[orders-web](../../examples/orders-web)（React，菜单从路由生成）、[orders-api](../../examples/orders-api)（Go）、[billing-web](../../examples/billing-web)（普通 HTML）、[billing-api](../../examples/billing-api)（Node，没有用接入包）。
 
 ## 地址
 
@@ -56,6 +56,17 @@
 | `children` | 不写 `path` 而写它，就是一个目录，在面板里显示成页面上方的小标题。最多三层。某人一页都打不开的目录不显示给他 |
 
 前端不是单页应用（每个页面是一个独立的 HTML）时，在最外层加 `"reload": true`，切换页面就会重新加载。
+
+**用 Vite 可以不手写这个文件，从路由生成。** 把 [sdk/vite/admingate.ts](../../sdk/vite/admingate.ts) 复制到项目里（一个文件，只依赖 Vite），在 `vite.config.ts` 里加上 `admingate({ routes: './src/routes.tsx' })`。标题和权限写在路由上：React Router 写在 `handle`，Vue Router 写在 `meta`：
+
+```tsx
+export const routes: RouteObject[] = [
+  { path: 'list', element: <List />, handle: { title: '订单列表', perm: 'order:view' } },
+  { path: 'list/:id', element: <Detail /> }, // 没有 title：不进菜单
+]
+```
+
+带 title 的路由就是一页；它下面还有带 title 的路由时，它就是目录。没有 title 的路由（比如布局）不出现，它下面的页面提到上一层。开发时 `bun dev` 每次请求都按当前路由生成，`vite build` 把文件放进构建结果。路由文件会在浏览器之外加载，所以 `window`、`document` 只在组件里用。完整例子见 [orders-web](../../examples/orders-web)。
 
 页面里需要知道当前是谁、有什么权限时（比如决定显示哪个按钮），请求 `/app/<代号>/api/_admingate/me`：
 

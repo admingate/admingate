@@ -1,6 +1,0 @@
-{
-  "pages": [
-    { "path": "list", "title": "订单列表", "perm": "order:view" },
-    { "path": "refunds", "title": "退款审核", "perm": "refund:view" }
-  ]
-}

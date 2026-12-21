@@ -2,6 +2,10 @@
 
 The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is out, candidates may differ from each other.
 
+## Unreleased
+
+- A Vite plugin, `sdk/vite/admingate.ts`, writes `admin.json` from the routes of React Router (`handle`) or Vue Router (`meta`), so the menu is kept in one place. The orders example uses it.
+
 ## 1.0.0-rc.4 (2026-12-21)
 
 A new design, much smaller than the one of the earlier candidates. **It does not upgrade them**: start with an empty database (the server refuses an old one) and connect the systems again.

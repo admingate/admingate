@@ -8,6 +8,6 @@
   "scripts": {
     "build": "bun run --cwd portal build",
     "typecheck": "bun run --cwd portal typecheck && bun run --cwd examples/orders-web typecheck",
-    "test": "bun run --cwd portal test"
+    "test": "bun run --cwd portal test && bun test sdk/vite"
   }
 }

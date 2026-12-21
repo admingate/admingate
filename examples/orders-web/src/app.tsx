@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { api, can, type Me, type Order } from './api'
 
 const STATUS = { paid: '待发货', shipped: '已发货', refunding: '待退款', refunded: '已退款' }
@@ -17,7 +17,7 @@ function useApi<T>(path: string) {
 
 const State = ({ error, children }: { error: string; children?: ReactNode }) => <p className="state">{error ? `没能加载：${error}` : (children ?? '加载中…')}</p>
 
-function List() {
+export function List() {
   const [query, setQuery] = useState('')
   const { data, error } = useApi<{ items: Order[] }>(`/orders?q=${encodeURIComponent(query)}`)
   return (
@@ -42,7 +42,7 @@ function List() {
   )
 }
 
-function Detail() {
+export function Detail() {
   const { id } = useParams()
   const { data: o, error } = useApi<Order>(`/orders/${id}`)
   return (
@@ -58,7 +58,8 @@ function Detail() {
   )
 }
 
-function Refunds({ me }: { me?: Me }) {
+export function Refunds() {
+  const { data: me } = useApi<Me>('/_admingate/me')
   const { data, error, reload } = useApi<{ items: Order[] }>('/refunds')
   const [failed, setFailed] = useState('')
   const approve = (o: Order) => api(`/refunds/${o.id}/approve`, 'POST').then(() => setFailed(''), (e: Error) => setFailed(e.message)).then(reload)
@@ -77,21 +78,5 @@ function Refunds({ me }: { me?: Me }) {
         </ul>
       )}
     </>
-  )
-}
-
-export function App() {
-  const { data: me } = useApi<Me>('/_admingate/me')
-  return (
-    <BrowserRouter basename={import.meta.env.BASE_URL}>
-      <main>
-        <Routes>
-          <Route path="/list" element={<List />} />
-          <Route path="/list/:id" element={<Detail />} />
-          <Route path="/refunds" element={<Refunds me={me} />} />
-          <Route path="*" element={<Navigate to="/list" replace />} />
-        </Routes>
-      </main>
-    </BrowserRouter>
   )
 }
