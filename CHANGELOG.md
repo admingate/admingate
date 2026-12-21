@@ -2,7 +2,7 @@
 
 The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is out, candidates may differ from each other.
 
-## Unreleased (1.0.0-rc.4)
+## 1.0.0-rc.4 (2026-12-21)
 
 A new design, much smaller than the one of the earlier candidates. **It does not upgrade them**: start with an empty database (the server refuses an old one) and connect the systems again.
 
