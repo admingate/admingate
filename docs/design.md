@@ -38,14 +38,14 @@ flowchart LR
 | --- | --- | --- | --- |
 | Add, disable and delete systems | ✓ | | |
 | Create top-level admins, system admins and shared accounts | ✓ | | |
-| Enter a system | | those they run, with all permissions | those they were added to, by role |
-| Manage the users and roles of a system, see its activity | | ✓ | |
+| Enter a system | every one that is on, with all permissions | those they run, with all permissions | those they were added to, by role |
+| Manage the users and roles of a system, see its activity | every one that is on | those they run | |
 
-- The levels do not reach into each other: the top level does not see the users, roles and activity of the systems, and the admin of a system does not see other systems.
+- A top-level admin counts as an admin in every system, without being listed among its users. What they change about its users and roles is in the activity of that system. The admin of a system does not see other systems.
 - System admins are appointed by the top level. They cannot appoint or change other admins.
 - **Users a system creates** belong to that system alone. **Shared accounts** are created by the top level for people who work in several systems: the admin of each adds them by username and gives them roles there, but cannot change their name or password.
 
-The top-level admin is still the highest trust: they can reset the password of a system admin and change the addresses of a system. Both are logged.
+The top-level admin is the highest trust, for those who need to see everything. Whoever looks after a few systems only needs to be their system admin.
 
 ## Security
 

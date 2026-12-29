@@ -460,12 +460,24 @@ func TestBoundaries(t *testing.T) {
 	ofSystem := [][2]string{{"GET", "/users"}, {"POST", "/users"}, {"PATCH", fmt.Sprint("/users/", annID)}, {"DELETE", fmt.Sprint("/users/", annID)}, {"GET", "/perms"},
 		{"GET", "/roles"}, {"POST", "/roles"}, {"PATCH", fmt.Sprint("/roles/", view)}, {"DELETE", fmt.Sprint("/roles/", view)}, {"GET", "/audit"}}
 	for _, x := range ofSystem {
-		for _, tok := range []string{root, bAdmin, ann} { // not even the top level
+		for _, tok := range []string{bAdmin, ann} {
 			e.refused(403, "forbidden", e.call(tok, x[0], "/api/systems/orders"+x[1], map[string]any{}))
 		}
 	}
-	// The top level enters no system, and its lists do not show the systems' users.
-	e.refused(403, "forbidden", e.call(root, "GET", "/app/orders/api/x", nil))
+	// The top level is an admin of every system that is on; its own lists do not show the systems' users.
+	if r := e.ok(root, "GET", "/api/systems/orders/users", nil); !strings.Contains(r.raw, "ann") || strings.Contains(r.raw, `"root"`) {
+		t.Fatal(r.raw)
+	}
+	for _, code := range []string{"orders", "billing"} {
+		r := e.ok(root, "GET", "/app/"+code+"/api/x", nil)
+		if c := e.claims(r.body["header"].(map[string]any)["X-Admingate-User"].([]any)[0].(string)); c["admin"] != true || c["username"] != "root" || c["aud"] != code {
+			t.Fatal(c)
+		}
+	}
+	e.ok(root, "PATCH", "/api/systems/billing", map[string]any{"enabled": false})
+	e.refused(403, "forbidden", e.call(root, "GET", "/app/billing/api/x", nil))
+	e.refused(403, "forbidden", e.call(root, "GET", "/api/systems/billing/users", nil))
+	e.ok(root, "PATCH", "/api/systems/billing", map[string]any{"enabled": true})
 	if r := e.ok(root, "GET", "/api/admins", nil); strings.Contains(r.raw, "ann") || !strings.Contains(r.raw, "orders-admin") {
 		t.Fatal(r.raw)
 	}

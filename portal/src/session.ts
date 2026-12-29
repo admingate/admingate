@@ -16,6 +16,8 @@ export interface Session {
   unsure: boolean
   login(username: string, password: string): Promise<void>
   logout(): Promise<void>
+  /** Asks again who is signed in and what they may enter: a system was added or changed. */
+  refresh(): void
 }
 
 export function useSession(): Session {
@@ -71,6 +73,7 @@ export function useSession(): Session {
 
   return {
     me, offline, unsure,
+    refresh: () => void check(),
     async login(username, password) {
       await api('/login', 'POST', { username, password })
       await api('/me').catch((e) => {

@@ -1,5 +1,5 @@
 import { Accordion, Box, Button, Dialog, Flex, HStack, Image, Link, Menu as Dropdown, Portal, Skeleton, Stack, Text, useBreakpointValue } from '@chakra-ui/react'
-import { ChevronDown, KeyRound, Languages, LayoutGrid, LogOut, Search as SearchIcon, UsersRound } from 'lucide-react'
+import { ChevronDown, KeyRound, Languages, LayoutGrid, LogOut, Search as SearchIcon, Settings2, UsersRound } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
 import { AccountPassword } from './account'
 import { Admins } from './admins'
@@ -28,7 +28,7 @@ export function Shell({ title }: { title: string }) {
       const next = safeNext(new URLSearchParams(location.search).get('next'))
       const first = splitPath(next)[0]
       // The page may be one the previous person had open.
-      navigate((me.top ? Object.hasOwn(TOP, first) : me.systems.some((s) => s.code === first)) ? next : '/', true)
+      navigate(isTop(me, first) || me.systems.some((s) => s.code === first) ? next : '/', true)
     }
   }, [me, atLogin, path])
   useEffect(() => void (!me && (document.title = title)), [me, title])
@@ -37,8 +37,7 @@ export function Shell({ title }: { title: string }) {
   if (me === null) body = <Login title={title} onLogin={session.login} />
   else if (!me) body = session.offline ? <Empty title={t('offline')} text={t('offline.desc')} /> : <Loading />
   else if (atLogin) body = <Loading />
-  else if (me.top) body = <Top me={me} session={session} title={title} path={path} />
-  else body = <Member me={me} session={session} title={title} path={path} />
+  else body = <Inside me={me} session={session} title={title} path={path} />
   return (
     <>
       {body}
@@ -114,36 +113,14 @@ const Content = ({ children }: { children: ReactNode }) => (
 )
 const Screen = ({ children }: { children: ReactNode }) => <Flex direction="column" h="100dvh">{children}</Flex>
 
-const Brand = ({ title }: { title: string }) => (
-  <Link href="/" onClick={follow(() => navigate('/'))} color="fg" textDecoration="none" px="2" gap="2" minH="11">
-    <Image src="/logo.svg" alt="" boxSize="7" />
-    <Text fontWeight="semibold" textStyle="lg" truncate>{title}</Text>
-  </Link>
-)
-
 // ---- for the top level: systems, admins, activity ----
 
-type Section = ComponentType<{ code?: string; me?: Me }>
+type Section = ComponentType<{ code?: string; me?: Me; refresh?: () => void }>
 const TOP: Record<'systems' | 'admins' | 'audit', Section> = { systems: Systems, admins: Admins, audit: Audit }
 
-function Top({ me, session, title, path }: { me: Me; session: Session; title: string; path: string }) {
-  const section = splitPath(path)[0].replace(/[?#].*/, '') as keyof typeof TOP
-  const Section = Object.hasOwn(TOP, section) ? TOP[section] : undefined
-  useEffect(() => {
-    if (!Section) navigate('/systems', true)
-    else document.title = `${t(section as Key)} - ${title}`
-  }, [Section, section, title])
-  return (
-    <Screen>
-      <Bar start={<Brand title={title} />} end={<AccountMenu me={me} session={session} />}>
-        {(Object.keys(TOP) as (keyof typeof TOP)[]).map((k) => <TabLink key={k} href={`/${k}`} active={k === section}>{t(k)}</TabLink>)}
-      </Bar>
-      {Section && <Content key={section}><Section me={me} /></Content>}
-    </Screen>
-  )
-}
+const isTop = (me: Me, section: string): section is keyof typeof TOP => me.top && Object.hasOwn(TOP, section)
 
-// ---- for everyone else: their systems and the pages in them ----
+// ---- for everyone: their systems and the pages in them ----
 
 interface Loaded { menu?: Menu; error?: unknown }
 /** The folder of the shell's own pages about a system: the panel shows it as one line. */
@@ -338,8 +315,8 @@ function useRoutes(systems: MySystem[], menus: Record<string, Loaded>, onOpen: (
 const isMac = typeof navigator !== 'undefined' && /Mac|iP/.test(navigator.platform)
 
 /** The button that opens every system and page, the panel itself, and Ctrl/⌘ K for it. */
-function RoutePanel({ systems, menus, here, current, open, setOpen, onOpen }: {
-  systems: MySystem[]; menus: Record<string, Loaded>; here?: string; current?: Page; open: boolean; setOpen(v: boolean): void; onOpen(sys: MySystem, p?: Page): void
+function RoutePanel({ systems, menus, here, current, open, setOpen, onOpen, manage }: {
+  systems: MySystem[]; menus: Record<string, Loaded>; here?: string; current?: Page; open: boolean; setOpen(v: boolean): void; onOpen(sys: MySystem, p?: Page): void; manage: boolean
 }) {
   const panel = useRef<HTMLDivElement>(null)
   const { input, search, list, clear } = useRoutes(systems, menus, (sys, p) => {
@@ -373,7 +350,10 @@ function RoutePanel({ systems, menus, here, current, open, setOpen, onOpen }: {
         <Dialog.Positioner top={`${BAR}px`} h={`calc(100dvh - ${BAR}px)`}>
           <Dialog.Content ref={panel} aria-label={t('nav.all')} minH="0" maxH="full" borderRadius="0" borderBottomRadius="2xl" boxShadow="lg" outline="none" css={ROUND} _open={{ animationName: 'slide-from-top, fade-in' }} _closed={{ animationName: 'fade-out' }}>
             <Dialog.Body px={{ base: '4', md: '6' }} py="4" overscrollBehavior="contain">
-              <Box w={{ base: 'full', md: '320px' }} mb="4">{search}</Box>
+              <Flex gap="2" mb="4" justify="space-between">
+                <Box flex={{ base: '1', md: '0 1 320px' }} minW="0">{search}</Box>
+                {manage && here && <Button variant="outline" colorPalette="gray" h={{ base: '11', md: '10' }} onClick={() => { setOpen(false); navigate('/systems') }}><Settings2 size={16} />{t('nav.manageSystems')}</Button>}
+              </Flex>
               {list}
             </Dialog.Body>
           </Dialog.Content>
@@ -422,10 +402,13 @@ function Home({ systems, menus, onOpen }: { systems: MySystem[]; menus: Record<s
   )
 }
 
-function Member({ me, session, title, path }: { me: Me; session: Session; title: string; path: string }) {
+function Inside({ me, session, title, path }: { me: Me; session: Session; title: string; path: string }) {
   const code = splitPath(path)[0].replace(/[?#].*/, '')
   const sys = me.systems.find((s) => s.code === code)
-  const only = me.systems.length === 1 ? me.systems[0] : undefined
+  const section = isTop(me, code) ? code : undefined
+  const Section = section && TOP[section]
+  // Where the logo leads: whoever manages the systems starts there, someone with a single one in it.
+  const home = me.top ? '/systems' : me.systems.length === 1 ? `/${me.systems[0]!.code}` : undefined
   const { menus, reload } = useMenus(me.systems)
   const [panel, setPanel] = useState(false)
   // A system may have been updated, or be back, since the menus were read.
@@ -435,9 +418,9 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
   }, [me.systems, reload])
   const frame = useRef<FrameHandle>(null)
   useEffect(() => {
-    if (!code && only) navigate(`/${only.code}`, true)
-    if (!sys) document.title = title
-  }, [code, only, sys, title])
+    if (!code && home) navigate(home, true)
+    if (!sys) document.title = section ? `${t(section)} - ${title}` : title
+  }, [code, home, section, sys, title])
 
   // A page of the system one is in moves the frame; anything else is a new address.
   const open = (to: MySystem, p?: Page) => {
@@ -454,7 +437,9 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
 
   let body: ReactNode
   if (sys) body = <InSystem key={sys.code} sys={sys} me={me} session={session} title={title} rest={rest} loaded={loaded} page={current} label={steps.at(-1)} frame={frame} retry={() => reload(sys.code)} />
+  else if (Section) body = <Content key={section}><Section me={me} refresh={session.refresh} /></Content>
   else if (code) body = <Content><Empty title={t('notFound')} text={t('notFound.desc')}><Button onClick={() => navigate('/')}>{t('nav.all')}</Button></Empty></Content>
+  else if (home) body = <Loading />
   else if (!me.systems.length) body = <Content><Empty title={t('noSystem')} text={t('noSystem.desc')} /></Content>
   else body = <Content><Home systems={me.systems} menus={menus} onOpen={open} /></Content>
 
@@ -464,9 +449,12 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
         tint={sys && tintOf(sys.color)}
         start={
           <HStack gap="1">
-            <Link href="/" onClick={follow(() => navigate('/'))} px="2" minH="11" aria-label={title}><Image src="/logo.svg" alt="" boxSize="7" /></Link>
-            {!!me.systems.length && <RoutePanel systems={me.systems} menus={menus} here={sys?.code} current={current} open={panel} setOpen={showPanel} onOpen={open} />}
-            {sys && <Box hideBelow="md" ms="2" h="5" borderInlineEndWidth="1px" borderColor="blackAlpha.300" />}
+            <Link href="/" onClick={follow(() => navigate('/'))} color="fg" textDecoration="none" px="2" gap="2" minH="11" aria-label={title}>
+              <Image src="/logo.svg" alt="" boxSize="7" />
+              {section && <Text hideBelow="lg" fontWeight="semibold" textStyle="lg" truncate>{title}</Text>}
+            </Link>
+            {!!me.systems.length && <RoutePanel systems={me.systems} menus={menus} here={sys?.code} current={current} open={panel} setOpen={showPanel} onOpen={open} manage={me.top} />}
+            {(sys || section) && <Box hideBelow="md" ms="2" h="5" borderInlineEndWidth="1px" borderColor="blackAlpha.300" />}
           </HStack>
         }
         end={
@@ -476,6 +464,7 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
           </>
         }
       >
+        {section && (Object.keys(TOP) as (keyof typeof TOP)[]).map((k) => <TabLink key={k} href={`/${k}`} active={k === section}>{t(k)}</TabLink>)}
         {sys && <Flex align="center" px={{ base: '2', md: '0' }} minW="0" minH={{ base: '11', md: 'auto' }}><Trail sys={sys} steps={steps} /></Flex>}
       </Bar>
       {body}

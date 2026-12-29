@@ -42,7 +42,8 @@ ROLE=$(jq .id "$T/body")
 req orders-admin 201 POST /api/systems/orders/users "{\"username\":\"ann\",\"name\":\"Ann\",\"password\":\"$NEW\",\"role_ids\":[$ROLE]}"
 ANN=$(jq .id "$T/body")
 req orders-admin 403 GET /api/systems/billing/users
-req root 403 GET /api/systems/orders/users
+req root 200 GET /api/systems/orders/users; has ann   # the top level runs every system
+req root 200 GET /app/orders/api/_admingate/me; has '"admin":true'
 
 step "the backend knows who asks, and refuses what the role does not grant"
 login ann $NEW

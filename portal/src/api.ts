@@ -11,7 +11,7 @@ export interface Me {
   id: string
   username: string
   name: string
-  /** Of the top level: manages systems and admins, enters no system. */
+  /** Of the top level: manages systems and admins, and is an admin of every system. */
   top: boolean
   systems: MySystem[]
 }

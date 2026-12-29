@@ -84,7 +84,7 @@ func (s *Server) handleCreateAdmin(w http.ResponseWriter, r *http.Request, p *id
 		return err
 	}
 	if req.Top && len(req.AdminOf) > 0 {
-		return errf(400, "bad_request", "a top-level admin enters no system")
+		return errf(400, "bad_request", "a top-level admin runs every system already")
 	}
 	ctx := r.Context()
 	hash, err := s.newHash(ctx, req.Password)
@@ -167,7 +167,7 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *id
 			return err
 		}
 		if before.Top && req.AdminOf != nil && len(*req.AdminOf) > 0 {
-			return errf(400, "bad_request", "a top-level admin enters no system")
+			return errf(400, "bad_request", "a top-level admin runs every system already")
 		}
 		if err := updateAccount(ctx, tx, id, req.Name, hash, req.Enabled); err != nil {
 			return err

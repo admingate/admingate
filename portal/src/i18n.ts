@@ -12,7 +12,7 @@ const en = {
   offline: 'AdminGate cannot be reached', 'offline.desc': 'Check the connection. This page tries again by itself.',
 
   'login.title': 'Sign in', 'login.slogan': 'One account for all your systems', 'login.remember': 'Remember username and password', 'login.forgot': 'Forgot your password? Ask an admin to reset it.',
-  'nav.where': 'You are here', 'nav.all': 'All systems', 'nav.searchPages': 'Search pages', 'nav.search': 'Search systems', 'nav.manage': 'Manage', 'nav.manageUsers': 'Users and roles', 'nav.account': 'Account', 'nav.pages': 'Pages',
+  'nav.where': 'You are here', 'nav.manageSystems': 'Manage systems', 'systems.enter': 'Open', 'systems.enterOne': 'Open {name}', 'nav.all': 'All systems', 'nav.searchPages': 'Search pages', 'nav.search': 'Search systems', 'nav.manage': 'Manage', 'nav.manageUsers': 'Users and roles', 'nav.account': 'Account', 'nav.pages': 'Pages',
   'account.password': 'Change password', 'account.logout': 'Sign out', 'account.old': 'Current password', 'account.new': 'New password', 'account.again': 'New password again',
   'account.mismatch': 'The two do not match.', 'account.changed': 'Password changed. Your other devices are signed out.',
 
@@ -35,7 +35,7 @@ const en = {
 
   admins: 'Admins', 'admins.new': 'New account', 'admins.search': 'Search name or username', 'admins.all': 'All', 'admins.top': 'Top-level admins', 'admins.system': 'System admins', 'admins.shared': 'Shared accounts',
   'admins.topOne': 'Top-level admin', 'admins.systemOne': 'System admin', 'admins.sharedOne': 'Shared account',
-  'admins.topHint': 'Manages systems and admins. Enters no system.', 'admins.systemHint': 'Runs the systems you choose: all their permissions, their users and roles.', 'admins.sharedHint': 'For someone who works in several systems. The admin of each lets the account in and gives it roles there.',
+  'admins.topHint': 'Manages systems and admins, and enters every system with all permissions.', 'admins.systemHint': 'Runs the systems you choose: all their permissions, their users and roles.', 'admins.sharedHint': 'For someone who works in several systems. The admin of each lets the account in and gives it roles there.',
   'admins.runs': 'Runs', 'admins.enters': 'Enters', 'admins.nowhere': 'Not in any system yet', 'admins.adminOf': 'Runs these systems', 'admins.adminOfHint': 'Where unticked, the account leaves the system.',
   'admins.pick': 'Choose at least one system.', 'admins.created': 'The account is ready', 'admins.you': 'You', 'admins.deleteBody': 'The account of {name} is deleted, with its roles in all systems. This cannot be undone. What it did stays in the activity.',
 
@@ -77,7 +77,7 @@ const zh: Record<Key, string> = {
   offline: '暂时连不上服务器', 'offline.desc': '请检查网络，恢复后会自动继续。',
 
   'login.title': '登录', 'login.slogan': '一个账号，进入所有系统', 'login.remember': '记住账号密码', 'login.forgot': '忘记密码？请联系管理员重置。',
-  'nav.where': '当前位置', 'nav.all': '全部系统', 'nav.searchPages': '搜索页面', 'nav.search': '搜索系统', 'nav.manage': '管理', 'nav.manageUsers': '用户与角色', 'nav.account': '账号', 'nav.pages': '页面',
+  'nav.where': '当前位置', 'nav.manageSystems': '管理系统', 'systems.enter': '进入', 'systems.enterOne': '进入 {name}', 'nav.all': '全部系统', 'nav.searchPages': '搜索页面', 'nav.search': '搜索系统', 'nav.manage': '管理', 'nav.manageUsers': '用户与角色', 'nav.account': '账号', 'nav.pages': '页面',
   'account.password': '修改密码', 'account.logout': '退出登录', 'account.old': '当前密码', 'account.new': '新密码', 'account.again': '再输一次新密码',
   'account.mismatch': '两次输入的不一样。', 'account.changed': '密码已修改，其他设备已退出登录',
 
@@ -100,7 +100,7 @@ const zh: Record<Key, string> = {
 
   admins: '管理员', 'admins.new': '新建账号', 'admins.search': '搜索姓名或用户名', 'admins.all': '全部', 'admins.top': '顶层管理员', 'admins.system': '系统管理员', 'admins.shared': '跨系统账号',
   'admins.topOne': '顶层管理员', 'admins.systemOne': '系统管理员', 'admins.sharedOne': '跨系统账号',
-  'admins.topHint': '管理系统和管理员，不进入任何系统。', 'admins.systemHint': '管理选中的系统：拥有全部权限，并管理它的用户和角色。', 'admins.sharedHint': '给需要用多个系统的人。由各系统的管理员加进去，各自分配角色。',
+  'admins.topHint': '管理系统和管理员，也能进入所有系统，拥有全部权限。', 'admins.systemHint': '管理选中的系统：拥有全部权限，并管理它的用户和角色。', 'admins.sharedHint': '给需要用多个系统的人。由各系统的管理员加进去，各自分配角色。',
   'admins.runs': '管理', 'admins.enters': '使用', 'admins.nowhere': '还没有加入任何系统', 'admins.adminOf': '管理这些系统', 'admins.adminOfHint': '取消勾选，就会移出那个系统。',
   'admins.pick': '请至少选一个系统。', 'admins.created': '账号已创建', 'admins.you': '你自己', 'admins.deleteBody': '{name}的账号和在各系统的角色会一起删除，无法恢复。以前的操作记录会保留。',
 

@@ -2,6 +2,10 @@
 
 The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is out, candidates may differ from each other.
 
+## Unreleased
+
+- Top-level admins enter every system that is on, with all permissions, and manage its users and roles: from the list of systems or the panel. Before, they only looked after the systems.
+
 ## 1.0.0-rc.7 (2026-12-29)
 
 - The panel lists the systems on the left and the pages of one of them side by side, so a system with many pages fits on one screen. On a phone its folders open one at a time.

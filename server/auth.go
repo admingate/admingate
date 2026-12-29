@@ -133,10 +133,11 @@ func (s *Server) identify(ctx context.Context, token string, fresh bool) (*ident
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, `select m.system, m.is_admin, array(
+	// The top level is an admin of every system.
+	rows, err := s.db.Query(ctx, `select y.code, $2 or m.is_admin, array(
 			select distinct unnest(r.perms) from member_roles mr join roles r on r.id = mr.role_id
 			where mr.system = m.system and mr.account_id = m.account_id order by 1)
-		from members m join systems y on y.code = m.system where m.account_id = $1 and m.enabled and y.enabled`, p.ID)
+		from systems y left join members m on m.system = y.code and m.account_id = $1 where y.enabled and ($2 or m.enabled)`, p.ID, p.Top)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +220,7 @@ func (s *Server) top(h handler) http.HandlerFunc {
 	})
 }
 
-// systemAdmin requires an admin of the system {code}. The top level is none: every system runs itself.
+// systemAdmin requires an admin of the system {code}; the top level is one of every system.
 func (s *Server) systemAdmin(h handler) http.HandlerFunc {
 	return s.signedIn(func(w http.ResponseWriter, r *http.Request, p *identity) error {
 		if a := p.Systems[r.PathValue("code")]; a == nil || !a.Admin {

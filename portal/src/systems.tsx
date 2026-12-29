@@ -1,8 +1,9 @@
 import { Box, Button, Center, Grid, HStack, Stack, Status, Text } from '@chakra-ui/react'
 import { useCallback, useEffect, useState } from 'react'
-import { api } from './api'
+import { api, type Me } from './api'
 import { errorText, list, maybe, t } from './i18n'
 import { colorOf, ICONS, Mark } from './mark'
+import { follow, navigate } from './nav'
 import { contains } from './route'
 import { Confirm, Empty, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Search, Table, TextLine, useLoad } from './ui'
 
@@ -22,7 +23,7 @@ interface Trouble { code: string; url: string; detail: string }
 interface Check { web: Trouble | null; api: Trouble | null; pages: number; perms: number; unknown_perms: string[] }
 
 /** For the top level: every system, whether it answers, and where it is. */
-export function Systems() {
+export function Systems({ me, refresh }: { me?: Me; refresh?: () => void }) {
   const load = useLoad(() => api<{ items: System[] }>('/systems'))
   const [open, setOpen] = useState<string | 'new' | null>(null)
   const [query, setQuery] = useState('')
@@ -32,6 +33,10 @@ export function Systems() {
     api<Check>(`/systems/${code}/check`, 'POST').then((r) => setChecks((c) => ({ ...c, [code]: r })), () => setChecks((c) => ({ ...c, [code]: 'failed' })))
   }, [])
   const items = load.data?.items
+  const changed = () => {
+    load.reload()
+    refresh?.() // the systems one may enter
+  }
   useEffect(() => items?.forEach((s) => s.enabled && check(s.code)), [items, check])
 
   const shown = items?.filter((s) => contains(query, s.name, s.code, ...s.admins)) ?? []
@@ -45,17 +50,19 @@ export function Systems() {
             <Empty title={t('systems.empty')} text={t('systems.emptyDesc')}><Button size="lg" onClick={() => setOpen('new')}>{t('systems.new')}</Button></Empty>
           ) : (
             !shown.length ? <Text color="fg.muted">{t('noMatch')}</Text> : (
-              <Table columns="minmax(0, 5fr) minmax(0, 3fr) minmax(0, 5fr)" heads={[t('systems'), t('status'), t('admins')]}>
+              <Table columns="minmax(0, 5fr) minmax(0, 3fr) minmax(0, 5fr)" action="80px" heads={[t('systems'), t('status'), t('admins')]}>
                 {shown.map((s) => (
-                  <Row key={s.code} mark={<Mark {...s} />} title={s.name} note={s.code} onOpen={() => setOpen(s.code)} cells={[<Health system={s} check={checks[s.code]} />, list(s.admins)]} />
+                  <Row key={s.code} mark={<Mark {...s} />} title={s.name} note={s.code} onOpen={() => setOpen(s.code)} cells={[<Health system={s} check={checks[s.code]} />, list(s.admins)]}
+                    action={me?.systems.some((x) => x.code === s.code) && <Button asChild size="sm" variant="outline" h={{ base: '11', md: '9' }}><a href={`/${s.code}`} aria-label={t('systems.enterOne', { name: s.name })} onClick={follow(() => navigate(`/${s.code}`))}>{t('systems.enter')}</a></Button>}
+                  />
                 ))}
               </Table>
             )
           )
         }
       </Loaded>
-      {open === 'new' && <NewSystem onClose={() => setOpen(null)} onAdded={load.reload} />}
-      {current && <Details key={current.code} system={current} check={checks[current.code]} recheck={() => check(current.code)} onClose={() => setOpen(null)} onChanged={load.reload} />}
+      {open === 'new' && <NewSystem onClose={() => setOpen(null)} onAdded={changed} />}
+      {current && <Details key={current.code} system={current} check={checks[current.code]} recheck={() => check(current.code)} onClose={() => setOpen(null)} onChanged={changed} />}
     </>
   )
 }

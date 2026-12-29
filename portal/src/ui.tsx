@@ -134,11 +134,12 @@ export function Search({ label, value, onChange, inputRef }: { label: string; va
 }
 
 /** The rows of a list under the names of their columns. On a phone a row stacks its cells, and the names go. */
-export function Table({ columns, heads, children }: { columns: string; heads: string[]; children: ReactNode }) {
+/** `action`: the width its rows need for theirs. */
+export function Table({ columns, heads, action = '0px', children }: { columns: string; heads: string[]; action?: string; children: ReactNode }) {
   return (
-    <Box borderWidth="1px" borderRadius="xl" overflow="hidden" css={{ '--columns': columns }}>
+    <Box borderWidth="1px" borderRadius="xl" overflow="hidden" css={{ '--columns': columns, '--action': action }}>
       <Flex hideBelow="md" px="5" h="11" align="center" bg="bg.subtle" color="fg.muted" textStyle="sm" aria-hidden>
-        <Grid flex="1" templateColumns="var(--columns)" gap="6">{heads.map((h) => <span key={h}>{h}</span>)}</Grid>
+        <Grid flex="1" me="var(--action)" templateColumns="var(--columns)" gap="6">{heads.map((h) => <span key={h}>{h}</span>)}</Grid>
         <Box w="22px" />
       </Flex>
       <Box as="ul" m="0" p="0" listStyleType="none" css={{ '& > li': { borderTopWidth: '1px' }, '& > li:first-of-type': { borderTopWidth: { base: '0', md: '1px' } }, '& > li[data-part-name] + li': { borderTopWidth: '0' } }}>{children}</Box>
@@ -149,15 +150,15 @@ export function Table({ columns, heads, children }: { columns: string; heads: st
 /** The name of the rows below it. */
 export const PartName = ({ children }: { children: ReactNode }) => <Box as="li" data-part-name="" px={{ base: '4', md: '5' }} pt="4" pb="1" color="fg.muted" textStyle="sm" fontWeight="medium">{children}</Box>
 
-/** A row of a table: the whole of it opens the details. The title is its first cell. */
-export function Row({ mark, title, note, cells = [], badge, onOpen }: { mark?: ReactNode; title: string; note?: ReactNode; cells?: ReactNode[]; badge?: ReactNode; onOpen(): void }) {
+/** A row of a table: the whole of it opens the details, but for an `action` of its own. The title is its first cell. */
+export function Row({ mark, title, note, cells = [], badge, action, onOpen }: { mark?: ReactNode; title: string; note?: ReactNode; cells?: ReactNode[]; badge?: ReactNode; action?: ReactNode; onOpen(): void }) {
   return (
-    <li>
+    <Box as="li" position="relative">
       <Flex
         as="button" onClick={onOpen} w="full" textAlign="start" align="center" gap="1" py="3" px={{ base: '4', md: '5' }} cursor="pointer" transition="background 150ms"
         _hover={{ bg: 'bg.subtle' }} _focusVisible={{ outline: '2px solid', outlineColor: 'brand.focusRing', outlineOffset: '-2px' }}
       >
-        <Grid flex="1" minW="0" templateColumns={{ base: 'minmax(0, 1fr)', md: 'var(--columns)' }} columnGap="6" rowGap="1" alignItems="center" minH="10">
+        <Grid flex="1" minW="0" me="var(--action)" templateColumns={{ base: 'minmax(0, 1fr)', md: 'var(--columns)' }} columnGap="6" rowGap="1" alignItems="center" minH="10">
           <HStack gap="3" minW="0">
             {mark}
             <Box minW="0">
@@ -175,7 +176,9 @@ export function Row({ mark, title, note, cells = [], badge, onOpen }: { mark?: R
         </Grid>
         <Box color="fg.subtle" flexShrink={0}><ChevronRight size={18} /></Box>
       </Flex>
-    </li>
+      {/* A button cannot be inside of another: over the room left for it, before the arrow. */}
+      {action && <Flex position="absolute" insetY="0" insetEnd={{ base: '44px', md: '48px' }} align="center" pointerEvents="none" css={{ '& > *': { pointerEvents: 'auto' } }}>{action}</Flex>}
+    </Box>
   )
 }
 
