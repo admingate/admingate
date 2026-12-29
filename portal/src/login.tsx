@@ -66,7 +66,7 @@ export function Login({ title, onLogin }: { title: string; onLogin(username: str
               <Field.Label>{t('password')}</Field.Label>
               <PasswordInput value={password} onChange={setPassword} autoFocus={!!username} />
             </Field.Root>
-            <Checkbox.Root checked={keep} onCheckedChange={(e) => setKeep(!!e.checked)} alignSelf="flex-start">
+            <Checkbox.Root checked={keep} onCheckedChange={(e) => setKeep(!!e.checked)} alignSelf="flex-start" minH={{ base: '11', md: 'auto' }}>
               <Checkbox.HiddenInput />
               <Checkbox.Control />
               <Checkbox.Label fontWeight="normal">{t('login.remember')}</Checkbox.Label>

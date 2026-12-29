@@ -1,4 +1,4 @@
-import { Box, Button, Stack, Text } from '@chakra-ui/react'
+import { Box, Button, Checkbox, Flex, Stack, Text } from '@chakra-ui/react'
 import { useState } from 'react'
 import { api } from './api'
 import { list, t } from './i18n'
@@ -48,6 +48,32 @@ export function Roles({ code = '' }: { code?: string }) {
   )
 }
 
+/** Permissions by what comes first in their codes, 'order' of 'order:view'; a few stay in one list. */
+function partsOf(perms: Perm[], many: boolean): [string, Perm[]][] {
+  const parts = new Map<string, Perm[]>()
+  for (const p of perms) {
+    const part = many ? p.code.split(/[:./]/)[0]! : ''
+    parts.set(part, [...(parts.get(part) ?? []), p])
+  }
+  return [...parts]
+}
+
+/** The heading of a part takes or leaves all of it. */
+function Part({ name, codes, chosen, onChange }: { name: string; codes: string[]; chosen: string[]; onChange(v: string[]): void }) {
+  const n = codes.filter((c) => chosen.includes(c)).length
+  const all = n === codes.length
+  return (
+    <Checkbox.Root
+      checked={all || (n > 0 && 'indeterminate')} onCheckedChange={() => onChange(all ? chosen.filter((c) => !codes.includes(c)) : [...new Set([...chosen, ...codes])])}
+      display="flex" minH={{ base: '11', md: '9' }} px="2" mx="-2" bg="bg.subtle" borderRadius="md"
+    >
+      <Checkbox.HiddenInput aria-label={t('roles.all', { name })} />
+      <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+      <Checkbox.Label asChild><Flex flex="1" justify="space-between" fontWeight="medium"><span>{name}</span><Text as="span" color="fg.muted" fontWeight="normal">{n}/{codes.length}</Text></Flex></Checkbox.Label>
+    </Checkbox.Root>
+  )
+}
+
 function Details({ at, role: r, perms, onClose, onChanged }: { at: string; role: Role; perms: Perm[]; onClose(): void; onChanged(): void }) {
   const [name, setName] = useState(r.name)
   const [chosen, setChosen] = useState(r.perms)
@@ -55,7 +81,7 @@ function Details({ at, role: r, perms, onClose, onChanged }: { at: string; role:
   const gone = r.perms.filter((c) => !perms.some((p) => p.code === c))
   return (
     <Panel
-      title={r.id ? r.name : t('roles.new')} submit={r.id ? undefined : t('roles.new')} onClose={onClose}
+      title={r.id ? r.name : t('roles.new')} submit={r.id ? undefined : t('roles.new')} onClose={onClose} draft={[name, [...chosen].sort()]}
       onSubmit={async () => {
         await api(`${at}/roles${r.id ? `/${r.id}` : ''}`, r.id ? 'PATCH' : 'POST', { name, perms: chosen })
         notify(t('saved'))
@@ -75,11 +101,16 @@ function Details({ at, role: r, perms, onClose, onChanged }: { at: string; role:
     >
       <TextLine label={t('roles.name')} value={name} onChange={setName} required />
       <Box as="fieldset">
-        <Text as="legend" fontWeight="medium" textStyle="sm" mb="1.5">{t('roles.perms')}</Text>
+        <Text as="legend" fontWeight="medium" textStyle="sm" mb="2">{t('roles.perms')}</Text>
         {perms.length > 12 && <Box mb="3"><Search label={t('roles.search')} value={query} onChange={setQuery} /></Box>}
         {!perms.length && <Text color="fg.muted">{t('roles.noPerms')}</Text>}
-        {perms.filter((p) => contains(query, p.name, p.code)).map((p) => (
-          <Tick key={p.code} checked={chosen.includes(p.code)} onChange={(on) => setChosen(toggled(chosen, p.code, on))} note={p.code}>{p.name}</Tick>
+        {partsOf(perms.filter((p) => contains(query, p.name, p.code)), perms.length > 6).map(([part, items]) => (
+          <Box key={part} mb={part ? '4' : undefined}>
+            {part && <Part name={part} codes={items.map((p) => p.code)} chosen={chosen} onChange={setChosen} />}
+            {items.map((p) => (
+              <Tick key={p.code} checked={chosen.includes(p.code)} onChange={(on) => setChosen(toggled(chosen, p.code, on))} note={p.code}>{p.name}</Tick>
+            ))}
+          </Box>
         ))}
         {gone.map((c) => <Tick key={c} checked={chosen.includes(c)} onChange={(on) => setChosen(toggled(chosen, c, on))} note={t('roles.gone')}>{c}</Tick>)}
       </Box>

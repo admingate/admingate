@@ -1,5 +1,5 @@
 import {
-  Alert, Avatar, Badge, Box, Button, Center, Checkbox, CloseButton, createToaster, Dialog, Drawer, Field, Flex, Grid, HStack, IconButton, Input, InputGroup, Link, Portal, Skeleton, Spinner, Stack, Text, Toast, Toaster,
+  Alert, Avatar, Badge, Box, Button, Center, Checkbox, CloseButton, createToaster, Dialog, Drawer, Field, Flex, Grid, HStack, IconButton, Input, InputGroup, Link, Popover, Portal, Skeleton, Spinner, Stack, Text, Toast, Toaster,
 } from '@chakra-ui/react'
 import { ChevronRight, Copy, Eye, EyeOff, RefreshCw, Search as SearchIcon } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode, type Ref } from 'react'
@@ -13,6 +13,19 @@ export interface Load<D> {
   error?: unknown
   reload(): void
 }
+/** Waits are shown from 300 ms on (see Late), and then for half a second at least: no flicker. */
+export async function steady<D>(wait: Promise<D>): Promise<D> {
+  const from = performance.now()
+  try {
+    return await wait
+  } finally {
+    const took = performance.now() - from
+    if (took > 300 && took < 800) await new Promise((r) => setTimeout(r, 800 - took))
+  }
+}
+/** What shows a wait, once it is one. */
+const Late = ({ children }: { children: ReactNode }) => <Box display="contents" css={{ '& > *': { animation: 'fade-in 150ms 300ms backwards' } }}>{children}</Box>
+
 /** Runs fn now and whenever deps change. A reload keeps the old data on the screen until the new is there, and
  *  also when it fails: what is open on top of a list, such as a password to hand over, must not vanish with it. */
 export function useLoad<D>(fn: () => Promise<D>, deps: unknown[] = []): Load<D> {
@@ -20,23 +33,26 @@ export function useLoad<D>(fn: () => Promise<D>, deps: unknown[] = []): Load<D> 
   const [n, setN] = useState(0)
   useEffect(() => {
     let live = true
-    fn().then((data) => live && setState({ data }), (error) => live && setState((old) => ({ data: old.data, error })))
+    ;(n ? fn() : steady(fn())).then((data) => live && setState({ data }), (error) => live && setState((old) => ({ data: old.data, error })))
     return () => void (live = false)
   }, [...deps, n]) // eslint-disable-line react-hooks/exhaustive-deps
   return { ...state, reload: useCallback(() => setN((x) => x + 1), []) }
 }
 
-export const Loading = () => <Center flex="1" py="20"><Spinner color="brand.solid" /></Center>
+export const Loading = () => <Late><Center flex="1" py="20" aria-busy><Spinner color="brand.solid" /></Center></Late>
 
 /** A list, what went wrong with it, or the wait for it. */
 export function Loaded<D>({ load, children }: { load: Load<D>; children(data: D): ReactNode }) {
   return (
     <>
       {load.error !== undefined && <Box mb="5"><Problem text={errorText(load.error)} retry={load.reload} /></Box>}
-      {load.data !== undefined ? children(load.data) : load.error === undefined && <Stack gap="3" aria-busy>{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} h="14" borderRadius="lg" />)}</Stack>}
+      {load.data !== undefined ? children(load.data) : load.error === undefined && <Rows />}
     </>
   )
 }
+
+/** Where a list is going to be. */
+export const Rows = () => <Late><Stack gap="3" aria-busy>{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} h="14" borderRadius="lg" />)}</Stack></Late>
 
 export function Problem({ text, retry }: { text: string; retry?: () => void }) {
   return (
@@ -89,7 +105,7 @@ export function PageHead({ title, search, children }: { title: string; search?: 
   return (
     <Flex align="center" gap="3" wrap={{ base: 'wrap', md: 'nowrap' }} mb="5" borderBottomWidth={siblings.length ? { md: '1px' } : undefined}>
       {siblings.length ? (
-        <HStack as="nav" aria-label={t('nav.manage')} gap="7" flex="1" minW="0" alignSelf="stretch">
+        <HStack as="nav" aria-label={t('nav.manage')} gap="6" flex="1" minW="0" alignSelf="stretch">
           {siblings.map((s) => {
             const here = s.title === title
             return (
@@ -141,7 +157,7 @@ export function Row({ mark, title, note, cells = [], badge, onOpen }: { mark?: R
         as="button" onClick={onOpen} w="full" textAlign="start" align="center" gap="1" py="3" px={{ base: '4', md: '5' }} cursor="pointer" transition="background 150ms"
         _hover={{ bg: 'bg.subtle' }} _focusVisible={{ outline: '2px solid', outlineColor: 'brand.focusRing', outlineOffset: '-2px' }}
       >
-        <Grid flex="1" minW="0" templateColumns={{ base: 'minmax(0, 1fr)', md: 'var(--columns)' }} columnGap="6" rowGap="1.5" alignItems="center" minH="10">
+        <Grid flex="1" minW="0" templateColumns={{ base: 'minmax(0, 1fr)', md: 'var(--columns)' }} columnGap="6" rowGap="1" alignItems="center" minH="10">
           <HStack gap="3" minW="0">
             {mark}
             <Box minW="0">
@@ -172,7 +188,7 @@ export interface Choice<V> { value: V; label: string }
 /** A few choices, one of them taken. */
 export function Switcher<V extends string>({ label, value, choices, onChange }: { label: string; value: V; choices: Choice<NoInfer<V>>[]; onChange(v: NoInfer<V>): void }) {
   return (
-    <HStack role="group" aria-label={label} gap="1" overflowX="auto" p="0.5" m="-0.5" css={{ scrollbarWidth: 'none' }}>
+    <HStack role="group" aria-label={label} gap="1" overflowX="auto" p="1" m="-1" css={{ scrollbarWidth: 'none' }}>
       {choices.map((c) => (
         <Button key={c.value} size="sm" flexShrink={0} colorPalette={c.value === value ? 'brand' : 'gray'} variant={c.value === value ? 'subtle' : 'ghost'} color={c.value === value ? undefined : 'fg.muted'} aria-pressed={c.value === value} onClick={() => onChange(c.value)}>
           {c.label}
@@ -182,42 +198,54 @@ export function Switcher<V extends string>({ label, value, choices, onChange }: 
   )
 }
 
-// ---- the panel at the right: details and forms ----
+/** The corners of what is rounded by 16 px and more, where the browser knows them. */
+export const ROUND = { cornerShape: 'superellipse(1.25)' }
 
-export function Panel({ title, onClose, onSubmit, submit, children, footer }: {
+// ---- the panel at the right, on a phone from below: details and forms ----
+
+export function Panel({ title, onClose, onSubmit, submit, draft, children, footer }: {
   title: ReactNode
   onClose(): void
   /** Makes it a form. An error is shown above the button; closing is up to the caller. */
   onSubmit?(): Promise<unknown>
   submit?: string
+  /** What was filled in so far. Once it differs from the start, closing asks first. */
+  draft?: unknown
   children: ReactNode
   footer?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [leaving, setLeaving] = useState(false)
+  const now = JSON.stringify(draft)
+  const [saved, setSaved] = useState(now)
   const send = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setError('')
     try {
       await onSubmit?.()
+      setSaved(now)
     } catch (x) {
       setError(x instanceof FormError ? x.message : errorText(x))
     }
     setBusy(false)
   }
   return (
-    // A click beside it must not throw away what was typed, or a password that is shown only once.
-    <Drawer.Root open onOpenChange={(d) => !d.open && onClose()} size="md" closeOnInteractOutside={!onSubmit && !footer}>
+    // A click beside it must not throw away what was typed, nor may Escape take a password that is shown only once.
+    <Drawer.Root
+      open onOpenChange={(d) => !d.open && (now === saved ? onClose() : setLeaving(true))} size="md" placement={{ mdDown: 'bottom', md: 'end' }}
+      closeOnInteractOutside={!onSubmit && !footer} closeOnEscape={!!onSubmit || !footer}
+    >
       <Portal>
         <Drawer.Backdrop />
         <Drawer.Positioner>
-          <Drawer.Content asChild>
+          <Drawer.Content asChild maxH={{ base: '92dvh', md: '100dvh' }} borderTopRadius={{ base: '2xl', md: '0' }} css={ROUND}>
             <form onSubmit={send}>
-              <Drawer.Header px={{ base: '5', md: '8' }} pt="7" pb="2"><Drawer.Title textStyle="xl">{title}</Drawer.Title></Drawer.Header>
-              <Drawer.Body px={{ base: '5', md: '8' }} py="5"><Stack gap="6">{children}</Stack></Drawer.Body>
+              <Drawer.Header px={{ base: '5', md: '6' }} pt={{ base: '5', md: '6' }} pb="2" pe="16"><Drawer.Title textStyle="xl">{title}</Drawer.Title></Drawer.Header>
+              <Drawer.Body px={{ base: '5', md: '6' }} pt="4" pb={{ base: '5', md: '6' }}><Stack gap="6">{children}</Stack></Drawer.Body>
               {(onSubmit || footer) && (
-                <Drawer.Footer px={{ base: '5', md: '8' }} py="5" borderTopWidth="1px" flexDirection="column" alignItems="stretch" gap="3">
+                <Drawer.Footer p={{ base: '5', md: '6' }} borderTopWidth="1px" flexDirection="column" alignItems="stretch" gap="3">
                   {error && <Text color="fg.error" role="alert">{error}</Text>}
                   <HStack gap="2">
                     {onSubmit && <Button type="submit" loading={busy} flex="1">{submit ?? t('save')}</Button>}
@@ -225,20 +253,20 @@ export function Panel({ title, onClose, onSubmit, submit, children, footer }: {
                   </HStack>
                 </Drawer.Footer>
               )}
-              <Drawer.CloseTrigger asChild><CloseButton size="lg" top="5" insetEnd="4" type="button" aria-label={t('close')} /></Drawer.CloseTrigger>
+              <Drawer.CloseTrigger asChild><CloseButton size="lg" top="4" insetEnd="4" type="button" aria-label={t('close')} /></Drawer.CloseTrigger>
             </form>
           </Drawer.Content>
         </Drawer.Positioner>
       </Portal>
+      <Ask open={leaving} setOpen={setLeaving} title={t('discard')} text={t('discard.desc')} label={t('discard.yes')} cancel={t('discard.no')} danger run={onClose} />
     </Drawer.Root>
   )
 }
 /** An error whose text is ready to be shown. */
 export class FormError extends Error {}
 
-/** A button that says what will happen, and does it once confirmed. */
-export function Confirm({ label, text, run, danger, children }: { label: string; text?: string; run(): Promise<unknown>; danger?: boolean; children?: ReactNode }) {
-  const [open, setOpen] = useState(false)
+/** Runs what was agreed to: busy meanwhile, and open with the error if it fails. */
+function useAgree(run: () => unknown, setOpen: (v: boolean) => void) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const go = async () => {
@@ -252,31 +280,77 @@ export function Confirm({ label, text, run, danger, children }: { label: string;
     }
     setBusy(false)
   }
+  return { busy, go, error: error && <Text color="fg.error" role="alert">{error}</Text> }
+}
+
+/** A question over everything, for what reaches far. */
+function Ask({ open, setOpen, title, text, label, cancel, run, danger, children }: {
+  open: boolean; setOpen(v: boolean): void; title: string; text?: string; label: string; cancel?: string; run(): unknown; danger?: boolean; children?: ReactNode
+}) {
+  const { busy, go, error } = useAgree(run, setOpen)
+  return (
+    <Dialog.Root open={open} onOpenChange={(d) => setOpen(d.open)} placement="center" role="alertdialog" size={{ mdDown: 'xs', md: 'sm' }}>
+      <Portal>
+        <Dialog.Backdrop />
+        <Dialog.Positioner px="4">
+          <Dialog.Content>
+            <Dialog.Header><Dialog.Title>{title}</Dialog.Title></Dialog.Header>
+            <Dialog.Body>
+              <Stack gap="4">
+                {text && <Text>{text}</Text>}
+                {children}
+                {error}
+              </Stack>
+            </Dialog.Body>
+            <Dialog.Footer>
+              <Button variant="outline" colorPalette="gray" onClick={() => setOpen(false)}>{cancel ?? t('cancel')}</Button>
+              <Button colorPalette={danger ? 'red' : 'brand'} loading={busy} onClick={go}>{label}</Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
+  )
+}
+
+interface Confirmed { label: string; text?: string; run(): Promise<unknown>; danger?: boolean }
+
+/** A button that says what will happen, and does it once confirmed. */
+export function Confirm({ children, ...c }: Confirmed & { children?: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
     <>
-      <Button type="button" variant="outline" colorPalette={danger ? 'red' : 'gray'} onClick={() => setOpen(true)}>{label}</Button>
-      <Dialog.Root open={open} onOpenChange={(d) => setOpen(d.open)} placement="center" role="alertdialog" size="sm">
-        <Portal>
-          <Dialog.Backdrop />
-          <Dialog.Positioner>
-            <Dialog.Content>
-              <Dialog.Header><Dialog.Title>{label}</Dialog.Title></Dialog.Header>
-              <Dialog.Body>
-                <Stack gap="4">
-                  {text && <Text>{text}</Text>}
-                  {children}
-                  {error && <Text color="fg.error" role="alert">{error}</Text>}
-                </Stack>
-              </Dialog.Body>
-              <Dialog.Footer>
-                <Button variant="outline" colorPalette="gray" onClick={() => setOpen(false)}>{t('cancel')}</Button>
-                <Button colorPalette={danger ? 'red' : 'brand'} loading={busy} onClick={go}>{label}</Button>
-              </Dialog.Footer>
-            </Dialog.Content>
-          </Dialog.Positioner>
-        </Portal>
-      </Dialog.Root>
+      <Button type="button" variant="outline" colorPalette={c.danger ? 'red' : 'gray'} onClick={() => setOpen(true)}>{c.label}</Button>
+      <Ask {...c} title={c.label} open={open} setOpen={setOpen}>{children}</Ask>
     </>
+  )
+}
+
+/** The same for what concerns one person: the question comes up beside the button. */
+export function ConfirmHere({ label, text, run, danger }: Confirmed) {
+  const [open, setOpen] = useState(false)
+  const { busy, go, error } = useAgree(run, setOpen)
+  return (
+    <Popover.Root open={open} onOpenChange={(d) => setOpen(d.open)} positioning={{ placement: 'top-end' }} lazyMount unmountOnExit>
+      <Popover.Trigger asChild><Button type="button" variant="outline" colorPalette={danger ? 'red' : 'gray'}>{label}</Button></Popover.Trigger>
+      <Portal>
+        <Popover.Positioner>
+          <Popover.Content role="alertdialog" aria-label={label} maxW="calc(100vw - 32px)">
+            <Popover.Arrow />
+            <Popover.Body p="4">
+              <Stack gap="4">
+                <Text>{text}</Text>
+                {error}
+                <HStack justify="flex-end" gap="2">
+                  <Button type="button" size="sm" variant="outline" colorPalette="gray" onClick={() => setOpen(false)}>{t('cancel')}</Button>
+                  <Button type="button" size="sm" colorPalette={danger ? 'red' : 'brand'} loading={busy} onClick={go}>{label}</Button>
+                </HStack>
+              </Stack>
+            </Popover.Body>
+          </Popover.Content>
+        </Popover.Positioner>
+      </Portal>
+    </Popover.Root>
   )
 }
 
@@ -353,7 +427,7 @@ export function HandOver({ text, username, password }: { text: string; username:
       <Box bg="bg.subtle" borderRadius="lg" p="5">
         <Facts items={[['username', username], ['password', password]]} mono />
         {/* Browsers offer the clipboard over https only. */}
-        {!!navigator.clipboard && <Button type="button" mt="4" variant="outline" bg="white" onClick={copy}><Copy />{t('copy')}</Button>}
+        {!!navigator.clipboard && <Button type="button" mt="4" variant="outline" bg="bg" onClick={copy}><Copy />{t('copy')}</Button>}
       </Box>
     </Stack>
   )
@@ -361,7 +435,7 @@ export function HandOver({ text, username, password }: { text: string; username:
 
 export function Facts({ items, mono }: { items: [Key, ReactNode][]; mono?: boolean }) {
   return (
-    <Box as="dl" display="grid" gridTemplateColumns="auto 1fr" columnGap="6" rowGap="2.5">
+    <Box as="dl" display="grid" gridTemplateColumns="auto 1fr" columnGap="6" rowGap="2">
       {items.map(([k, v]) => (
         <Box key={k} display="contents">
           <Text as="dt" color="fg.muted">{t(k)}</Text>
@@ -374,9 +448,9 @@ export function Facts({ items, mono }: { items: [Key, ReactNode][]; mono?: boole
 
 export function Tick({ checked, onChange, children, note, disabled }: { checked: boolean; onChange(v: boolean): void; children: ReactNode; note?: ReactNode; disabled?: boolean }) {
   return (
-    <Checkbox.Root checked={checked} disabled={disabled} onCheckedChange={(e) => onChange(!!e.checked)} display="flex" alignItems="flex-start" py="1.5">
+    <Checkbox.Root checked={checked} disabled={disabled} onCheckedChange={(e) => onChange(!!e.checked)} display="flex" alignItems={note ? 'flex-start' : 'center'} minH={{ base: '11', md: '9' }} py="1">
       <Checkbox.HiddenInput />
-      <Checkbox.Control mt="0.5" />
+      <Checkbox.Control mt={note ? '1' : undefined} />
       <Checkbox.Label fontWeight="normal" lineHeight="1.5" textStyle="md">
         {children}
         {note && <Text color="fg.muted" textStyle="xs">{note}</Text>}

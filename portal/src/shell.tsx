@@ -14,7 +14,7 @@ import { Roles } from './roles'
 import { allowed, contains, leaves, matchPage, parseMenu, safeNext, splitPath, trail, visible, type Entry, type Menu, type Page } from './route'
 import { useSession, type Session } from './session'
 import { Systems } from './systems'
-import { Empty, Face, Loading, notify, PageHead, Search, Siblings, Toasts } from './ui'
+import { Empty, Face, Loading, notify, PageHead, ROUND, Search, Siblings, steady, Toasts } from './ui'
 import { Users } from './users'
 
 export function Shell({ title }: { title: string }) {
@@ -54,7 +54,7 @@ const BAR = 60
 function Bar({ start, children, end, tint }: { start: ReactNode; children?: ReactNode; end: ReactNode; tint?: string }) {
   return (
     // Above the sheet that lies under an open menu: one click goes from one menu to the next.
-    <Box as="header" position="relative" zIndex="950" borderBottomWidth="1px" flexShrink={0} bg="white" style={{ background: tint }}>
+    <Box as="header" position="relative" zIndex="950" borderBottomWidth="1px" flexShrink={0} bg="bg" style={{ background: tint }}>
       <Flex minH={`${BAR}px`} align="center" px={{ base: '2', md: '6' }} gap={{ base: '1', md: '4' }} wrap={{ base: 'wrap', md: 'nowrap' }}>
         <Flex order={1} align="center" minW="0" flexShrink={{ md: 0 }} h={`${BAR}px`}>{start}</Flex>
         {/* On a phone the pages get a line of their own. */}
@@ -67,7 +67,7 @@ function Bar({ start, children, end, tint }: { start: ReactNode; children?: Reac
 
 const tabStyle = (active: boolean) =>
   ({
-    display: 'flex', alignItems: 'center', gap: '1', px: { base: '3', md: '3.5' }, minH: { base: '11', md: `${BAR}px` }, whiteSpace: 'nowrap', textDecoration: 'none', outlineOffset: '-3px', cursor: 'pointer',
+    display: 'flex', alignItems: 'center', gap: '1', px: { base: '3', md: '4' }, minH: { base: '11', md: `${BAR}px` }, whiteSpace: 'nowrap', textDecoration: 'none', outlineOffset: '-3px', cursor: 'pointer',
     color: active ? 'fg' : 'fg.muted', fontWeight: active ? 'semibold' : 'normal', borderBlockWidth: '2px', borderColor: 'transparent', _hover: { color: 'fg' },
   }) as const
 
@@ -95,9 +95,9 @@ function AccountMenu({ me, session }: { me: Me; session: Session }) {
                 <Text textStyle="sm" color="fg.muted" wordBreak="break-all">{me.username}</Text>
               </Box>
               <Dropdown.Separator />
-              <Dropdown.Item value="password" px="3" py="2.5" onSelect={() => setPassword(true)}><KeyRound size={17} />{t('account.password')}</Dropdown.Item>
-              <Dropdown.Item value="language" px="3" py="2.5" onSelect={switchLanguage}><Languages size={17} />{otherLanguage}</Dropdown.Item>
-              <Dropdown.Item value="logout" px="3" py="2.5" onSelect={() => void session.logout().catch((e) => notify(errorText(e), 'error'))}><LogOut size={17} />{t('account.logout')}</Dropdown.Item>
+              <Dropdown.Item value="password" px="3" py="3" onSelect={() => setPassword(true)}><KeyRound size={17} />{t('account.password')}</Dropdown.Item>
+              <Dropdown.Item value="language" px="3" py="3" onSelect={switchLanguage}><Languages size={17} />{otherLanguage}</Dropdown.Item>
+              <Dropdown.Item value="logout" px="3" py="3" onSelect={() => void session.logout().catch((e) => notify(errorText(e), 'error'))}><LogOut size={17} />{t('account.logout')}</Dropdown.Item>
             </Dropdown.Content>
           </Dropdown.Positioner>
         </Portal>
@@ -115,7 +115,7 @@ const Content = ({ children }: { children: ReactNode }) => (
 const Screen = ({ children }: { children: ReactNode }) => <Flex direction="column" h="100dvh">{children}</Flex>
 
 const Brand = ({ title }: { title: string }) => (
-  <Link href="/" onClick={follow(() => navigate('/'))} color="fg" textDecoration="none" px="2" gap="2.5">
+  <Link href="/" onClick={follow(() => navigate('/'))} color="fg" textDecoration="none" px="2" gap="2" minH="11">
     <Image src="/logo.svg" alt="" boxSize="7" />
     <Text fontWeight="semibold" textStyle="lg" truncate>{title}</Text>
   </Link>
@@ -160,12 +160,13 @@ async function loadMenu(code: string): Promise<Menu> {
 /** The menus of all systems, read once at the start: the panel shows them all. */
 function useMenus(systems: MySystem[]) {
   const [menus, setMenus] = useState<Record<string, Loaded>>({})
+  // A menu once read stays if it cannot be read again: a page may be open in its frame.
   const load = useCallback((code: string) => {
-    loadMenu(code).then(
+    steady(loadMenu(code)).then(
       (menu) => setMenus((x) => ({ ...x, [code]: { menu } })),
       (error) => {
         console.warn(`AdminGate: no menu for ${code}:`, error)
-        setMenus((x) => ({ ...x, [code]: { error } }))
+        setMenus((x) => (x[code]?.menu ? x : { ...x, [code]: { error } }))
       },
     )
   }, [])
@@ -229,11 +230,11 @@ function RouteList({ systems, menus, here, current, query, found, onOpen }: {
       return (
         <Box key={i}>
           <Box
-            as="button" onClick={() => toggle(id)} aria-expanded={!shut} display="flex" alignItems="center" justifyContent="space-between" gap="2" w="full" h="8" ps="2" pe="2" borderRadius="md"
+            as="button" onClick={() => toggle(id)} aria-expanded={!shut} display="flex" alignItems="center" justifyContent="space-between" gap="2" w="full" h={{ base: '11', md: '8' }} px="2" borderRadius="md"
             color="fg.muted" textStyle="xs" fontWeight="semibold" cursor="pointer" _hover={{ bg: 'bg.muted', color: 'fg' }}
           >
             <Text truncate>{e.title}</Text>
-            <ChevronDown size={14} aria-hidden style={{ flexShrink: 0, transition: 'transform 150ms', transform: shut ? 'rotate(-90deg)' : undefined }} />
+            <ChevronDown size={14} aria-hidden style={{ flexShrink: 0, transition: 'transform 250ms ease-in-out', transform: shut ? 'rotate(-90deg)' : undefined }} />
           </Box>
           {!shut && <Box ms="3" ps="1" borderInlineStartWidth="1px" borderColor="border">{pages(sys, e.children, id)}</Box>}
         </Box>
@@ -246,14 +247,14 @@ function RouteList({ systems, menus, here, current, query, found, onOpen }: {
         return (
           <Box key={sys.code} as="section" aria-label={sys.name} pb="5" css={{ breakInside: 'avoid' }}>
             <Link
-              href={`/${sys.code}`} onClick={follow(() => onOpen(sys))} display="flex" gap="2.5" h="9" px="1" mx="-1" borderRadius="md" color="fg" textDecoration="none" fontWeight="semibold"
+              href={`/${sys.code}`} onClick={follow(() => onOpen(sys))} display="flex" gap="2" h={{ base: '11', md: '9' }} px="1" mx="-1" borderRadius="md" color="fg" textDecoration="none" fontWeight="semibold"
               _hover={{ bg: 'bg.muted' }}
             >
-              <Mark {...sys} size={22} />
+              <Mark {...sys} size={24} />
               <Text truncate title={sys.name}>{sys.name}</Text>
             </Link>
-            {!loaded ? <Skeleton h="4" w="60%" ms="32px" my="2" /> : loaded.error !== undefined && !sys.admin ? <Text ps="32px" color="fg.muted" textStyle="sm">{t('err.unreachable')}</Text> : <Box ms="6">{pages(sys, entries, sys.code)}</Box>}
-            {loaded?.error !== undefined && sys.admin && <Text ps="32px" pt="1" color="fg.muted" textStyle="xs">{t('err.unreachable')}</Text>}
+            {!loaded ? <Skeleton h="4" w="60%" ms="32px" my="2" /> : <Box ms="6">{pages(sys, entries, sys.code)}</Box>}
+            {loaded?.error !== undefined && <Text ps="32px" pt="1" color="fg.muted" textStyle="xs">{t(loaded.error instanceof ApiError ? 'err.unreachable' : 'nav.noMenu')}</Text>}
           </Box>
         )
       })}
@@ -264,7 +265,7 @@ function RouteList({ systems, menus, here, current, query, found, onOpen }: {
 function PageLink({ sys, page, on, found, onOpen, muted }: { sys: MySystem; page: Page; on: boolean; found: boolean; onOpen(sys: MySystem, p?: Page): void; muted?: boolean }) {
   return (
     <Link
-      href={`/${sys.code}/${page.path}`} onClick={follow(() => onOpen(sys, page))} aria-current={on ? 'page' : undefined} display="flex" gap="1.5" h="8" px="2" borderRadius="md"
+      href={`/${sys.code}/${page.path}`} onClick={follow(() => onOpen(sys, page))} aria-current={on ? 'page' : undefined} display="flex" gap="2" h={{ base: '11', md: '8' }} px="2" borderRadius="md"
       color={on ? undefined : muted ? 'fg.muted' : 'fg'} textDecoration="none" textStyle="sm" fontWeight={on ? 'semibold' : 'normal'} bg={found ? 'bg.muted' : undefined} _hover={{ bg: 'bg.muted' }}
       style={on ? { background: tintOf(sys.color), color: colorOf(sys.color) } : undefined}
     >
@@ -327,17 +328,17 @@ function RoutePanel({ systems, menus, here, current, open, setOpen, onOpen }: {
       initialFocusEl={() => (matchMedia('(pointer: coarse)').matches ? panel.current : input.current)} // no keyboard over the list on a phone
     >
       <Dialog.Trigger asChild>
-        <Button variant="ghost" colorPalette="gray" px="2.5" gap="2" borderRadius="lg" fontWeight="semibold" _hover={{ bg: 'blackAlpha.100' }} _expanded={{ bg: 'blackAlpha.100' }} aria-label={t('nav.all')}>
+        <Button variant="ghost" colorPalette="gray" px="3" gap="2" borderRadius="lg" fontWeight="semibold" _hover={{ bg: 'blackAlpha.100' }} _expanded={{ bg: 'blackAlpha.100' }} aria-label={t('nav.all')}>
           <LayoutGrid size={18} />
           <Text hideBelow="sm">{t('nav.all')}</Text>
-          <ChevronDown size={15} style={{ transition: 'transform 200ms', transform: open ? 'rotate(180deg)' : undefined }} />
+          <ChevronDown size={15} style={{ transition: 'transform 250ms ease-in-out', transform: open ? 'rotate(180deg)' : undefined }} />
         </Button>
       </Dialog.Trigger>
       <Portal>
         <Dialog.Backdrop top={`${BAR}px`} bg="blackAlpha.400" />
         <Dialog.Positioner top={`${BAR}px`} h={`calc(100dvh - ${BAR}px)`}>
-          <Dialog.Content ref={panel} aria-label={t('nav.all')} minH="0" maxH="full" borderRadius="0" borderBottomRadius="2xl" boxShadow="lg" outline="none" _open={{ animationName: 'slide-from-top, fade-in', animationDuration: '200ms' }} _closed={{ animationName: 'fade-out', animationDuration: '120ms' }}>
-            <Dialog.Body px={{ base: '4', md: '6' }} pt="4" pb="3" overscrollBehavior="contain">
+          <Dialog.Content ref={panel} aria-label={t('nav.all')} minH="0" maxH="full" borderRadius="0" borderBottomRadius="2xl" boxShadow="lg" outline="none" css={ROUND} _open={{ animationName: 'slide-from-top, fade-in' }} _closed={{ animationName: 'fade-out' }}>
+            <Dialog.Body px={{ base: '4', md: '6' }} py="4" overscrollBehavior="contain">
               <Box w={{ base: 'full', md: '320px' }} mb="4">{search}</Box>
               {list}
             </Dialog.Body>
@@ -352,7 +353,7 @@ function RoutePanel({ systems, menus, here, current, open, setOpen, onOpen }: {
 function Trail({ sys, steps }: { sys: MySystem; steps: string[] }) {
   return (
     <HStack as="nav" aria-label={t('nav.where')} gap="2" minW="0" h="full" textStyle="sm" color="fg.muted">
-      <Link href={`/${sys.code}`} onClick={follow(() => navigate(`/${sys.code}`))} display="flex" gap="2" minW="0" flexShrink={0} color="fg" fontWeight="semibold" textDecoration="none" _hover={{ textDecoration: 'underline' }}>
+      <Link href={`/${sys.code}`} onClick={follow(() => navigate(`/${sys.code}`))} display="flex" alignItems="center" h="full" minH={{ base: '11', md: 'auto' }} gap="2" minW="0" flexShrink={0} color="fg" fontWeight="semibold" textDecoration="none" _hover={{ textDecoration: 'underline' }}>
         <Mark {...sys} size={22} />
         <Text truncate maxW="200px">{sys.name}</Text>
       </Link>
@@ -368,7 +369,7 @@ function Trail({ sys, steps }: { sys: MySystem; steps: string[] }) {
 
 function SearchButton({ onClick }: { onClick(): void }) {
   return (
-    <Button variant="outline" colorPalette="gray" size="sm" h="9" px={{ base: '2', md: '3' }} gap="2" borderRadius="lg" color="fg.muted" bg="whiteAlpha.700" fontWeight="normal" onClick={onClick} aria-label={t('nav.searchPages')}>
+    <Button variant="outline" colorPalette="gray" size="sm" px={{ base: '2', md: '3' }} gap="2" borderRadius="lg" color="fg.muted" bg="whiteAlpha.700" fontWeight="normal" onClick={onClick} aria-label={t('nav.searchPages')}>
       <SearchIcon size={16} />
       <Text hideBelow="md" me="4">{t('nav.searchPages')}</Text>
       <Text as="kbd" hideBelow="md" textStyle="xs" color="fg.subtle" fontFamily="inherit">{isMac ? '⌘K' : 'Ctrl K'}</Text>
@@ -393,6 +394,11 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
   const only = me.systems.length === 1 ? me.systems[0] : undefined
   const { menus, reload } = useMenus(me.systems)
   const [panel, setPanel] = useState(false)
+  // A system may have been updated, or be back, since the menus were read.
+  const showPanel = useCallback((v: boolean) => {
+    setPanel(v)
+    if (v) me.systems.forEach((s) => reload(s.code))
+  }, [me.systems, reload])
   const frame = useRef<FrameHandle>(null)
   useEffect(() => {
     if (!code && only) navigate(`/${only.code}`, true)
@@ -424,14 +430,14 @@ function Member({ me, session, title, path }: { me: Me; session: Session; title:
         tint={sys && tintOf(sys.color)}
         start={
           <HStack gap="1">
-            <Link href="/" onClick={follow(() => navigate('/'))} px="2" aria-label={title}><Image src="/logo.svg" alt="" boxSize="7" /></Link>
-            {!!me.systems.length && <RoutePanel systems={me.systems} menus={menus} here={sys?.code} current={current} open={panel} setOpen={setPanel} onOpen={open} />}
+            <Link href="/" onClick={follow(() => navigate('/'))} px="2" minH="11" aria-label={title}><Image src="/logo.svg" alt="" boxSize="7" /></Link>
+            {!!me.systems.length && <RoutePanel systems={me.systems} menus={menus} here={sys?.code} current={current} open={panel} setOpen={showPanel} onOpen={open} />}
             {sys && <Box hideBelow="md" ms="2" h="5" borderInlineEndWidth="1px" borderColor="blackAlpha.300" />}
           </HStack>
         }
         end={
           <>
-            {sys && <SearchButton onClick={() => setPanel(true)} />}
+            {sys && <SearchButton onClick={() => showPanel(true)} />}
             <AccountMenu me={me} session={session} />
           </>
         }

@@ -7,6 +7,7 @@ const en = {
   noMatch: 'Nothing matches', notFound: 'There is no such page', 'notFound.desc': 'Check the address, or pick a page above.',
   denied: 'You may not open this page', 'denied.desc': 'Ask the admin of this system for the permission.',
   noSystem: 'No system yet', 'noSystem.desc': 'Ask an admin to let you into one.', noPages: 'Nothing here for you yet', 'noPages.desc': 'Ask the admin of this system for a role.',
+  'discard': 'Discard the changes?', 'discard.desc': 'What you filled in here is not saved yet.', 'discard.yes': 'Discard', 'discard.no': 'Keep editing', 'nav.noMenu': 'Its menu cannot be read', 'roles.all': 'All of “{name}”',
   'err.unreachable': 'This system cannot be reached', 'unreachable.desc': 'It may be busy updating. Try again in a moment; the other systems are not affected.',
   offline: 'AdminGate cannot be reached', 'offline.desc': 'Check the connection. This page tries again by itself.',
 
@@ -71,6 +72,7 @@ const zh: Record<Key, string> = {
   noMatch: '没有匹配的结果', notFound: '没有这个页面', 'notFound.desc': '请检查地址，或从上方选择页面。',
   denied: '你没有这个页面的权限', 'denied.desc': '需要的话，请联系本系统的管理员。',
   noSystem: '还没有可以进入的系统', 'noSystem.desc': '请联系管理员把你加进系统。', noPages: '这里还没有你能用的页面', 'noPages.desc': '请联系本系统的管理员分配角色。',
+  'discard': '放弃修改？', 'discard.desc': '这里填的内容还没有保存。', 'discard.yes': '放弃', 'discard.no': '继续编辑', 'nav.noMenu': '读不到它的菜单', 'roles.all': '“{name}”的全部权限',
   'err.unreachable': '这个系统暂时连不上', 'unreachable.desc': '它可能正在更新或维护，请稍后再试。其他系统不受影响。',
   offline: '暂时连不上服务器', 'offline.desc': '请检查网络，恢复后会自动继续。',
 

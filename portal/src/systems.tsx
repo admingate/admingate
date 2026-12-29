@@ -68,7 +68,7 @@ function Health({ system, check }: { system: System; check?: Check | 'busy' | 'f
     : check === 'failed' ? ['orange', t('err.unknown')]
     : healthy(check) ? ['green', t('systems.ok')]
     : ['red', check.web ? maybe(`problem.web.${check.web.code}`) : check.api ? maybe(`problem.api.${check.api.code}`) : t('systems.bad')]
-  return <Status.Root colorPalette={tone} gap="2.5"><Status.Indicator />{text}</Status.Root>
+  return <Status.Root colorPalette={tone} gap="2"><Status.Indicator />{text}</Status.Root>
 }
 
 // ---- the fields both forms share ----
@@ -82,10 +82,10 @@ function SystemFields({ color, value: v, onChange }: { color: string; value: Fie
       <TextLine label={t('systems.web')} hint={t('systems.webHint')} value={v.web_url} onChange={set('web_url')} required placeholder="http://" />
       <TextLine label={t('systems.api')} hint={t('systems.apiHint')} value={v.api_url} onChange={set('api_url')} placeholder="http://" />
       <Line label={t('systems.icon')}>
-        <Grid role="radiogroup" aria-label={t('systems.icon')} templateColumns="repeat(auto-fill, 42px)" gap="1" w="full">
+        <Grid role="radiogroup" aria-label={t('systems.icon')} templateColumns="repeat(auto-fill, 44px)" gap="1" w="full">
           {Object.entries(ICONS).map(([name, I]) => (
             <Center
-              key={name} as="button" {...{ type: 'button' }} role="radio" aria-checked={v.icon === name} aria-label={name} title={name} boxSize="42px" borderRadius="lg" cursor="pointer" color="fg.muted" _hover={{ bg: 'bg.muted' }}
+              key={name} as="button" {...{ type: 'button' }} role="radio" aria-checked={v.icon === name} aria-label={name} title={name} boxSize="11" borderRadius="lg" cursor="pointer" color="fg.muted" _hover={{ bg: 'bg.muted' }}
               onClick={() => onChange({ ...v, icon: v.icon === name ? '' : name })} style={v.icon === name ? { background: color, color: 'white' } : undefined}
             >
               <I size={20} strokeWidth={1.8} />
@@ -105,13 +105,13 @@ function NewSystem({ onClose, onAdded }: { onClose(): void; onAdded(): void }) {
   const [added, setAdded] = useState<{ admin: string } | null>(null)
   if (added)
     return (
-      <Panel title={t('systems.added', { name: fields.name })} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
+      <Panel key="done" title={t('systems.added', { name: fields.name })} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
         <HandOver text={t('systems.handOver')} username={added.admin} password={password} />
       </Panel>
     )
   return (
     <Panel
-      title={t('systems.new')} submit={t('systems.new')} onClose={onClose}
+      title={t('systems.new')} submit={t('systems.new')} onClose={onClose} draft={[code, fields]}
       onSubmit={async () => {
         setAdded(await api<{ admin: string }>('/systems', 'POST', { ...fields, code, admin_password: password }))
         onAdded()
@@ -126,7 +126,7 @@ function NewSystem({ onClose, onAdded }: { onClose(): void; onAdded(): void }) {
 }
 
 function Details({ system: s, check, recheck, onClose, onChanged }: { system: System; check?: Check | 'busy' | 'failed'; recheck(): void; onClose(): void; onChanged(): void }) {
-  const [fields, setFields] = useState<Fields>(s)
+  const [fields, setFields] = useState<Fields>(() => ({ name: s.name, icon: s.icon, web_url: s.web_url, api_url: s.api_url, sort: s.sort }))
   const patch = async (body: object) => {
     await api(`/systems/${s.code}`, 'PATCH', body)
     onChanged()
@@ -134,11 +134,8 @@ function Details({ system: s, check, recheck, onClose, onChanged }: { system: Sy
   }
   return (
     <Panel
-      title={<HStack gap="3"><Mark {...s} size={40} />{s.name}</HStack>} onClose={onClose}
-      onSubmit={async () => {
-        const { name, icon, web_url, api_url, sort } = fields
-        await patch({ name, icon, web_url, api_url, sort })
-      }}
+      title={<HStack gap="3"><Mark {...s} size={40} />{s.name}</HStack>} onClose={onClose} draft={fields}
+      onSubmit={() => patch(fields)}
       footer={
         s.enabled ? (
           <Confirm label={t('systems.disable')} text={t('systems.disableBody', { name: s.name })} danger run={() => patch({ enabled: false })} />
@@ -157,7 +154,7 @@ function Details({ system: s, check, recheck, onClose, onChanged }: { system: Sy
         )
       }
     >
-      <Box bg="bg.subtle" borderRadius="lg" p="5">
+      <Box bg="bg.subtle" borderRadius="lg" p="4">
         <Stack gap="3">
           {!s.enabled || !check || check === 'busy' || check === 'failed' ? <Health system={s} check={check} /> : (
             <>
@@ -167,7 +164,7 @@ function Details({ system: s, check, recheck, onClose, onChanged }: { system: Sy
             </>
           )}
           <Text color="fg.muted" textStyle="sm">{t('systems.admins', { list: list(s.admins) || t('none'), n: s.users })}</Text>
-          {s.enabled && <Button type="button" size="sm" variant="outline" bg="white" alignSelf="flex-start" loading={check === 'busy'} onClick={recheck}>{t('systems.recheck')}</Button>}
+          {s.enabled && <Button type="button" size="sm" variant="outline" bg="bg" alignSelf="flex-start" loading={check === 'busy'} onClick={recheck}>{t('systems.recheck')}</Button>}
         </Stack>
       </Box>
       <TextLine label={t('field.name')} value={fields.name} onChange={(name) => setFields({ ...fields, name })} required />
@@ -177,10 +174,10 @@ function Details({ system: s, check, recheck, onClose, onChanged }: { system: Sy
 }
 
 function Side({ side, trouble, ok }: { side: 'web' | 'api'; trouble: Trouble | null; ok: string }) {
-  if (!trouble) return <Status.Root colorPalette="green" gap="2.5"><Status.Indicator />{ok}</Status.Root>
+  if (!trouble) return <Status.Root colorPalette="green" gap="2"><Status.Indicator />{ok}</Status.Root>
   return (
     <Box>
-      <Status.Root colorPalette="red" gap="2.5"><Status.Indicator />{maybe(`problem.${side}.${trouble.code}`) ?? trouble.code}</Status.Root>
+      <Status.Root colorPalette="red" gap="2"><Status.Indicator />{maybe(`problem.${side}.${trouble.code}`) ?? trouble.code}</Status.Root>
       <Text color="fg.muted" textStyle="sm" ms="5" wordBreak="break-all">{trouble.url}<br />{trouble.detail}</Text>
     </Box>
   )

@@ -5,6 +5,10 @@ The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is o
 ## Unreleased
 
 - A Vite plugin, `sdk/vite/admingate.ts`, writes `admin.json` from the routes of React Router (`handle`) or Vue Router (`meta`), so the menu is kept in one place. The orders example uses it.
+- The shell asks before a form with unsaved changes is closed, and keeps a password that is shown only once from being closed with Escape.
+- Many permissions are grouped in a role by the first part of their code (`order` of `order:view`), and a group can be taken as a whole.
+- On a phone everything to tap is 44 px high, and details and forms come up from below.
+- Opening the panel reads the menus again, so an updated system shows its new pages without a reload.
 
 ## 1.0.0-rc.4 (2026-12-21)
 

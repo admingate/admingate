@@ -5,7 +5,7 @@ import { errorText, list, t, time } from './i18n'
 import { Mark } from './mark'
 import { contains } from './route'
 import type { System } from './systems'
-import { Account, Confirm, Face, FormError, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Search, Switcher, Table, Tag, TextLine, Tick, toggled, useLoad } from './ui'
+import { Account, Confirm, ConfirmHere, Face, FormError, HandOver, Line, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Search, Switcher, Table, Tag, TextLine, Tick, toggled, useLoad } from './ui'
 
 interface Admin {
   id: number
@@ -68,7 +68,7 @@ function Where({ admin, systems }: { admin: Admin; systems: System[] }) {
   if (!admin.systems.length) return t('admins.nowhere')
   const of = (runs: boolean) => systems.filter((s) => admin.systems.some((x) => x.system === s.code && x.admin === runs))
   return (
-    <Flex gap="5" rowGap="1" wrap={{ base: 'wrap', md: 'nowrap' }}>
+    <Flex gap="4" rowGap="1" wrap={{ base: 'wrap', md: 'nowrap' }}>
       {([['admins.runs', of(true)], ['admins.enters', of(false)]] as const).map(([label, items]) => !!items.length && (
         <HStack key={label} gap="2" minW="0">
           {t(label)}
@@ -78,7 +78,7 @@ function Where({ admin, systems }: { admin: Admin; systems: System[] }) {
               {items.slice(0, SHOWN).map((s) => <Mark key={s.code} {...s} size={22} />)}
               {items.length > SHOWN && `+${items.length - SHOWN}`}
             </HStack>
-          ) : items.map((s) => <HStack key={s.code} gap="1.5" color="fg" minW="0"><Mark {...s} size={22} /><Text truncate>{s.name}</Text></HStack>)}
+          ) : items.map((s) => <HStack key={s.code} gap="2" color="fg" minW="0"><Mark {...s} size={22} /><Text truncate>{s.name}</Text></HStack>)}
         </HStack>
       ))}
     </Flex>
@@ -88,7 +88,7 @@ function Where({ admin, systems }: { admin: Admin; systems: System[] }) {
 function PickSystems({ systems, value, onChange, hint }: { systems: System[]; value: string[]; onChange(v: string[]): void; hint?: string }) {
   return (
     <Box as="fieldset">
-      <Text as="legend" fontWeight="medium" textStyle="sm" mb="1.5">{t('admins.adminOf')}</Text>
+      <Text as="legend" fontWeight="medium" textStyle="sm" mb="2">{t('admins.adminOf')}</Text>
       <Grid templateColumns={{ sm: 'repeat(2, minmax(0, 1fr))' }} columnGap="4">
         {systems.map((s) => <Tick key={s.code} checked={value.includes(s.code)} onChange={(on) => onChange(toggled(value, s.code, on))}><HStack gap="2"><Mark {...s} size={22} />{s.name}</HStack></Tick>)}
       </Grid>
@@ -107,13 +107,13 @@ function NewAdmin({ systems, onClose, onAdded }: { systems: System[]; onClose():
   const [created, setCreated] = useState<string | null>(null)
   if (created)
     return (
-      <Panel title={t('admins.created')} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
+      <Panel key="done" title={t('admins.created')} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
         <HandOver text={t('users.resetDone')} username={created} password={password} />
       </Panel>
     )
   return (
     <Panel
-      title={t('admins.new')} submit={t('admins.new')} onClose={onClose}
+      title={t('admins.new')} submit={t('admins.new')} onClose={onClose} draft={[kind, runs, name, username]}
       onSubmit={async () => {
         if (kind === 'system' && !runs.length) throw new FormError(t('admins.pick'))
         setCreated((await api<Admin>('/admins', 'POST', { username, name, password, top: kind === 'top', admin_of: kind === 'system' ? runs : [] })).username)
@@ -155,8 +155,8 @@ function Details({ admin: a, systems, self, onClose, onChanged }: { admin: Admin
   }
   return (
     <Panel
-      title={a.name} onClose={onClose} onSubmit={() => save(a.top ? { name } : { name, admin_of: runs })}
-      footer={!self && (a.enabled ? <Confirm label={t('users.disable')} text={t('users.disableBody', { name: a.name })} danger run={() => save({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void save({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('users.enable')}</Button>)}
+      title={a.name} onClose={onClose} onSubmit={() => save(a.top ? { name } : { name, admin_of: runs })} draft={[name, [...runs].sort()]}
+      footer={!self && (a.enabled ? <ConfirmHere label={t('users.disable')} text={t('users.disableBody', { name: a.name })} danger run={() => save({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void save({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('users.enable')}</Button>)}
     >
       <Account username={a.username} at={a.last_login_at} />
       <TextLine label={t('name')} value={name} onChange={setName} required />

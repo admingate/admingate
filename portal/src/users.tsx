@@ -5,7 +5,7 @@ import { api } from './api'
 import { errorText, list, t, time } from './i18n'
 import type { Role } from './roles'
 import { contains } from './route'
-import { Account, Confirm, Empty, Face, HandOver, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Search, Switcher, Table, Tag, TextLine, Tick, toggled, useLoad } from './ui'
+import { Account, ConfirmHere, Empty, Face, HandOver, Loaded, NewPassword, notify, PageHead, Panel, randomPassword, Row, Search, Switcher, Table, Tag, TextLine, Tick, toggled, useLoad } from './ui'
 
 interface User {
   id: number
@@ -66,7 +66,7 @@ export function Users({ code = '' }: { code?: string }) {
 function PickRoles({ roles, value, onChange }: { roles: Role[]; value: number[]; onChange(v: number[]): void }) {
   return (
     <Box as="fieldset">
-      <Text as="legend" fontWeight="medium" textStyle="sm" mb="1.5">{t('roles')}</Text>
+      <Text as="legend" fontWeight="medium" textStyle="sm" mb="2">{t('roles')}</Text>
       {roles.map((r) => <Tick key={r.id} checked={value.includes(r.id)} onChange={(on) => onChange(toggled(value, r.id, on))}>{r.name}</Tick>)}
       {!roles.length && <Text color="fg.muted">{t('users.rolesNone')}</Text>}
     </Box>
@@ -82,13 +82,13 @@ function NewUser({ at, roles, onClose, onAdded }: { at: string; roles: Role[]; o
   const [created, setCreated] = useState<string | null>(null)
   if (created)
     return (
-      <Panel title={t('admins.created')} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
+      <Panel key="done" title={t('admins.created')} onClose={onClose} footer={<Button type="button" flex="1" onClick={onClose}>{t('done')}</Button>}>
         <HandOver text={t('users.resetDone')} username={created} password={password} />
       </Panel>
     )
   return (
     <Panel
-      title={t('users.add')} submit={t('users.add')} onClose={onClose}
+      title={t('users.add')} submit={t('users.add')} onClose={onClose} draft={[name, username, role_ids]}
       onSubmit={async () => {
         const u = await api<User>(`${at}/users`, 'POST', join === 'join' ? { username, role_ids } : { username, name, password, role_ids })
         onAdded()
@@ -120,11 +120,11 @@ function Details({ at, user: u, roles, onClose, onChanged }: { at: string; user:
   if (u.admin) return <Panel title={u.name} onClose={onClose}>{about}<Text>{t('users.adminNote')}</Text></Panel>
   return (
     <Panel
-      title={u.name} onClose={onClose} onSubmit={() => save(u.own ? { name, role_ids } : { role_ids })}
+      title={u.name} onClose={onClose} onSubmit={() => save(u.own ? { name, role_ids } : { role_ids })} draft={[name, [...role_ids].sort()]}
       footer={
         <>
-          {u.enabled ? <Confirm label={t('users.disable')} text={t('users.disableBody', { name: u.name })} danger run={() => save({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void save({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('users.enable')}</Button>}
-          <Confirm
+          {u.enabled ? <ConfirmHere label={t('users.disable')} text={t('users.disableBody', { name: u.name })} danger run={() => save({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void save({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('users.enable')}</Button>}
+          <ConfirmHere
             label={t('users.remove')} text={t('users.removeBody', { name: u.name })} danger
             run={async () => {
               await api(path, 'DELETE')

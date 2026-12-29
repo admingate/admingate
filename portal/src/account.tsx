@@ -14,7 +14,7 @@ export function AccountPassword({ onClose }: { onClose(): void }) {
     onClose()
   }
   return (
-    <Panel title={t('account.password')} onClose={onClose} onSubmit={submit}>
+    <Panel title={t('account.password')} onClose={onClose} onSubmit={submit} draft={[old, next, again]}>
       <Line label={t('account.old')} required><PasswordInput value={old} onChange={setOld} autoFocus /></Line>
       <Line label={t('account.new')} hint={t('password.min')} required><PasswordInput value={next} onChange={setNext} fresh /></Line>
       <Line label={t('account.again')} required><PasswordInput value={again} onChange={setAgain} fresh /></Line>

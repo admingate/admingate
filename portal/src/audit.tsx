@@ -1,9 +1,8 @@
 import { Box, Button, Center, Stack, Text } from '@chakra-ui/react'
 import { useEffect, useState } from 'react'
 import { api } from './api'
-import { list, maybe, t, time } from './i18n'
-import { Empty, Facts, notify, PageHead, Panel, Problem, Row, Search, Table, Loading } from './ui'
-import { errorText } from './i18n'
+import { errorText, list, maybe, t, time } from './i18n'
+import { Empty, Facts, notify, PageHead, Panel, Problem, Row, Rows, Search, steady, Table } from './ui'
 
 interface Entry {
   id: number
@@ -28,7 +27,7 @@ export function Audit({ code }: { code?: string }) {
   useEffect(() => {
     let live = true
     const timer = setTimeout(() => {
-      read().then((r) => live && (setItems(r.items), setMore(r.more), setError('')), (e) => live && setError(errorText(e)))
+      ;(items ? read() : steady(read())).then((r) => live && (setItems(r.items), setMore(r.more), setError('')), (e) => live && setError(errorText(e)))
     }, query ? 250 : 0)
     return () => {
       live = false
@@ -40,7 +39,7 @@ export function Audit({ code }: { code?: string }) {
   return (
     <>
       <PageHead title={t('audit')} search={<Search label={t('audit.search')} value={query} onChange={setQuery} />} />
-      {error ? <Problem text={error} /> : !items ? <Loading /> : !items.length ? (query ? <Text color="fg.muted">{t('noMatch')}</Text> : <Empty title={t('audit.empty')} />) : (
+      {error ? <Problem text={error} /> : !items ? <Rows /> : !items.length ? (query ? <Text color="fg.muted">{t('noMatch')}</Text> : <Empty title={t('audit.empty')} />) : (
         <Stack gap="6">
           <Table columns="minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr) minmax(155px, 4fr)" heads={[t('audit.by'), t('audit.action'), t('audit.target'), t('audit.at')]}>
             {items.map((e) => (
