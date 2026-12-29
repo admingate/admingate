@@ -4,7 +4,7 @@ AdminGate is meant to stay small. A change that makes connecting or running a sy
 
 ## Development
 
-You need Go 1.25, [bun](https://bun.sh) and Docker.
+You need Go 1.25, [bun](https://bun.sh) and Docker, and Rust for `sdk/rust`.
 
 ```bash
 bun install
@@ -17,6 +17,7 @@ docker run -d --rm -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test postgres:17
 export ADMINGATE_TEST_DATABASE_URL='postgres://postgres:test@localhost:55432/postgres?sslmode=disable'
 go vet ./... && go test ./...  # each test makes its own schema
 (cd sdk/go && go test ./...)
+(cd sdk/rust && cargo test)
 
 scripts/e2e.sh                 # everything from nothing, in containers of its own
 ```
@@ -31,4 +32,4 @@ Small ones, with a test where there is logic. Update both languages of the docum
 
 ## Releasing
 
-Push a tag on `main`: `vX.Y.Z` or `vX.Y.Z-rc.N` publishes the image and the binaries, `sdk/go/vX.Y.Z` the Go SDK.
+Push a tag on `main`: `vX.Y.Z` or `vX.Y.Z-rc.N` publishes the image and the binaries, `sdk/go/vX.Y.Z` the Go SDK. The Rust SDK is taken from the repository at the first of them: set its version in `sdk/rust/Cargo.toml` before.

@@ -2,6 +2,10 @@
 
 The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is out, candidates may differ from each other.
 
+## Unreleased
+
+- A Rust SDK for axum, `sdk/rust`: permissions declared in code and named at each route, as with the one for Go.
+
 ## 1.0.0-rc.5 (2026-12-29)
 
 Upgrades 1.0.0-rc.4: the tables are migrated at the start, forward only, so back up the database first.

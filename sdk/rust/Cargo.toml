@@ -1,0 +1,27 @@
+[package]
+name = "admingate"
+version = "1.0.0-rc.6"
+edition = "2024"
+rust-version = "1.85"
+description = "Connects an axum backend to AdminGate: who signed in, and what they may do"
+license = "Apache-2.0"
+repository = "https://github.com/admingate/admingate"
+publish = false # taken from the repository, see docs/connect.md
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["json", "tokio"] }
+base64 = "0.22"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync"] }
+tower-layer = "0.3"
+tower-service = "0.3"
+# ring alone: with aws-lc-rs next to it, rustls no longer knows which to take, and other parts of a backend panic.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "~3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }

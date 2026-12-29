@@ -103,6 +103,34 @@ log.Fatal(http.ListenAndServe(":9000", gate))
 - 不需要具体权限、只要能进系统就行的接口，权限位置写 `admingate.SignedIn`；健康检查这类谁都能访问的写 `admingate.Public`。
 - 已经有自己的路由（gin、echo、chi……）时，用 `gate.Middleware(next)` 包在最外层，再给每个接口写明权限，例如 chi：`r.With(gate.Require("order:view")).Get("/orders", listOrders)`。只有 `Middleware` 时，能进这个系统的人都能访问，所以漏写 `Require` 的接口对他们全部开放。
 
+## 后端：Rust
+
+用于 [axum](https://github.com/tokio-rs/axum) 0.8，Rust 1.85 以上。行为和 Go 版一致，同样要设 `ADMINGATE_URL`。
+
+```bash
+cargo add admingate --git https://github.com/admingate/admingate
+```
+
+```rust
+let app = Gate::new("orders") // 和 AdminGate 里的代号一致
+    .perm("order:view", "查看订单")
+    .perm("refund:approve", "审批退款")
+    .route("/orders", "order:view", get(list_orders))
+    .route("/refunds/{id}/approve", "refund:approve", post(approve_refund))
+    .into_router()
+    .with_state(state);
+
+axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+```
+
+- 处理函数的参数里写 `user: User` 就能拿到当前用户，用 `user.can("refund:approve")` 判断权限。`PUBLIC` 接口写 `Option<User>`。
+- 只要能进系统就行的接口，权限位置写 `SIGNED_IN`；谁都能访问的写 `PUBLIC`。同一路径的 `GET` 和 `POST` 权限不同时，分两次 `route`。
+- 已经有自己的 `Router` 时：用 `.layer(gate.require("order:view"))` 写明权限，再用 `gate.wrap(router)` 包在最外层。漏写 `require` 的接口，能进这个系统的人都能访问。加在单个接口上时用 `layer`，不要用 `route_layer`，后者管不到用 `any` 写的接口。
+- `ADMINGATE_DEV` 只回应本机的请求，要靠 `into_make_service_with_connect_info` 才知道请求从哪来。
+- 要固定版本，加 `--tag`，选 1.0.0-rc.5 之后的[发布版本](https://github.com/admingate/admingate/releases)。`ADMINGATE_URL` 用 `https` 时，证书要由公共机构签发。
+
+完整例子见 [sdk/rust/examples/orders.rs](../../sdk/rust/examples/orders.rs)。
+
 ## 后端：其他语言
 
 AdminGate 转发给后端的每个请求都带一个 `X-Admingate-User` 头，内容是标准的 JWT，用任何 JWT 库都能核对：

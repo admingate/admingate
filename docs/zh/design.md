@@ -65,6 +65,7 @@ flowchart LR
 | `server/` | 程序本身：账号、系统、角色、网关 |
 | `portal/` | 外壳，React + Chakra UI，打包后嵌进程序 |
 | `sdk/go/` | Go 后端的接入包，只用标准库 |
+| `sdk/rust/` | Rust 后端的接入包，配合 axum |
 | `sdk/vite/` | 从路由生成 `admin.json` 的 Vite 插件，一个文件，复制即用 |
 | `examples/` | 两个示例系统 |
 | `deploy/` | 镜像和本机试用环境 |

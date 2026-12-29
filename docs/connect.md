@@ -103,6 +103,34 @@ Run it with `ADMINGATE_URL`, the address at which the backend reaches AdminGate,
 - Instead of a permission, `admingate.SignedIn` lets in everybody who may enter the system, and `admingate.Public` everybody at all, for a health check for example.
 - With a router of your own (gin, echo, chi and so on) wrap it in `gate.Middleware(next)` and name the permission at each route, with chi for example `r.With(gate.Require("order:view")).Get("/orders", listOrders)`. `Middleware` alone lets in everybody who may enter the system, so a route without `Require` is open to all of them.
 
+## The backend in Rust
+
+For [axum](https://github.com/tokio-rs/axum) 0.8, with Rust 1.85 or later. It behaves as the one for Go, `ADMINGATE_URL` included.
+
+```bash
+cargo add admingate --git https://github.com/admingate/admingate
+```
+
+```rust
+let app = Gate::new("orders") // the code the system has in AdminGate
+    .perm("order:view", "View orders")
+    .perm("refund:approve", "Approve refunds")
+    .route("/orders", "order:view", get(list_orders))
+    .route("/refunds/{id}/approve", "refund:approve", post(approve_refund))
+    .into_router()
+    .with_state(state);
+
+axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+```
+
+- A handler takes the user as an argument, `user: User`; `user.can("refund:approve")` checks a permission. On a `PUBLIC` route take `Option<User>`.
+- Instead of a permission, `SIGNED_IN` lets in everybody who may enter the system, and `PUBLIC` everybody at all. Where `GET` and `POST` of a path need different permissions, add the route once for each.
+- For a `Router` that is there already: name the permissions with `.layer(gate.require("order:view"))`, then put the gate around it with `gate.wrap(router)`. A route without `require` is open to everybody who may enter the system. On a single route use `layer`, not `route_layer`, which leaves out handlers made with `any`.
+- `into_make_service_with_connect_info` is needed for `ADMINGATE_DEV`, which answers only requests from your own machine.
+- To stay on one version, add `--tag` with one of the [releases](https://github.com/admingate/admingate/releases) after 1.0.0-rc.5. If `ADMINGATE_URL` is `https`, it needs a certificate of a public authority.
+
+[sdk/rust/examples/orders.rs](../sdk/rust/examples/orders.rs) is a complete example.
+
 ## The backend in other languages
 
 Every request AdminGate forwards to a backend has a header `X-Admingate-User`, a standard JWT that any JWT library can check:
