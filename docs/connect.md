@@ -27,7 +27,7 @@ Any framework will do: it is an ordinary website with two requirements.
 
 **1. All files and routes are under `/app/<code>/`.** In Vite set `base: '/app/orders/'`, in React Router `basename={import.meta.env.BASE_URL}`; Vue Router, Next.js (`basePath`) and others have the same setting. Call the backend at `/app/orders/api/…`. The browser sends the session by itself, so there is nothing to do about signing in.
 
-**2. There is a file `/app/<code>/admin.json`** with its pages (in Vite, put it in `public/`). The shell lists the pages of all systems in one panel, a column per system, and shows where one is in the top bar:
+**2. There is a file `/app/<code>/admin.json`** with its pages (in Vite, put it in `public/`). The shell has one panel with the systems on the left and the pages of each side by side, and shows where one is in the top bar:
 
 ```json
 {
@@ -53,7 +53,7 @@ Any framework will do: it is an ordinary website with two requirements.
 | `path` | The address after `/app/<code>/`. `list` also covers `list/12`. With a hash router write `#/list`, with pages told apart by a query `index.php?page=list` |
 | `title` | The name shown |
 | `perm` | The permission it takes; without one, everybody who may enter the system sees it |
-| `children` | Instead of `path`: a folder, shown as a small heading over its pages. Three levels at most. A folder whose pages someone may not open is hidden from them |
+| `children` | Instead of `path`: a folder, shown as a heading over its pages. Three levels at most. A folder whose pages someone may not open is hidden from them |
 
 If the frontend is not a single-page app (each page is an HTML file), add `"reload": true` next to `pages`; changing the page then loads it.
 

@@ -1,4 +1,4 @@
-import { Box, Button, Dialog, Flex, HStack, Image, Link, Menu as Dropdown, Portal, Skeleton, Text } from '@chakra-ui/react'
+import { Accordion, Box, Button, Dialog, Flex, HStack, Image, Link, Menu as Dropdown, Portal, Skeleton, Stack, Text, useBreakpointValue } from '@chakra-ui/react'
 import { ChevronDown, KeyRound, Languages, LayoutGrid, LogOut, Search as SearchIcon, UsersRound } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
 import { AccountPassword } from './account'
@@ -192,73 +192,103 @@ function sift(entries: Entry[], query: string): Entry[] {
   })
 }
 
-/** Which folders of the panel someone folded, kept in this browser. */
-const FOLDED = 'admingate:folded'
-function readFolded(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? '[]'))
-  } catch {
-    return new Set()
+/** What a system shows, in blocks: a folder is one, pages in a row outside of folders are one without a title. */
+function blocksOf(entries: Entry[]): { title?: string; entries: Entry[] }[] {
+  const blocks: { title?: string; entries: Entry[] }[] = []
+  for (const e of entries) {
+    const last = blocks.at(-1)
+    if (e.children && !isManage(e)) blocks.push({ title: e.title, entries: e.children })
+    else if (last && last.title === undefined) last.entries.push(e)
+    else blocks.push({ entries: [e] })
   }
+  return blocks
 }
 
-/** Every system a column, with its pages under it: folders are small headings. As many columns as fit. */
-function RouteList({ systems, menus, here, current, query, found, onOpen }: {
-  systems: MySystem[]; menus: Record<string, Loaded>; here?: string; current?: Page; query: string; found?: Page; onOpen(sys: MySystem, p?: Page): void
-}) {
-  const shown = systems.flatMap((sys) => {
-    const all = entriesOf(sys, menus[sys.code]?.menu)
-    const entries = contains(query, sys.name, sys.code) ? all : sift(all, query)
-    return query.trim() && !entries.length ? [] : [{ sys, entries }]
-  })
-  const [folded, setFolded] = useState(readFolded)
-  if (!shown.length) return <Text color="fg.muted">{t('noMatch')}</Text>
-  const toggle = (id: string) => {
-    const next = new Set(folded)
-    if (!next.delete(id)) next.add(id)
-    setFolded(next)
-    localStorage.setItem(FOLDED, JSON.stringify([...next]))
-  }
-  // A folder is a line that folds what is under it; a line down the left shows how deep its pages are.
-  const pages = (sys: MySystem, entries: Entry[], parent: string): ReactNode =>
-    entries.map((e, i) => {
+interface ListProps { menus: Record<string, Loaded>; here?: string; current?: Page; found?: Page; onOpen(sys: MySystem, p?: Page): void }
+
+/** The pages of a system side by side in as many columns as fit, a folder a block; on a phone the folders open one at a time. */
+function SystemPages({ sys, entries, flat, menus, here, current, found, onOpen }: ListProps & { sys: MySystem; entries: Entry[]; flat: boolean }) {
+  const loaded = menus[sys.code]
+  if (!loaded) return <Stack gap="3" w="200px" py="2"><Skeleton h="4" /><Skeleton h="4" /><Skeleton h="4" /></Stack>
+  const blocks = blocksOf(flat ? entries.filter((e) => !isManage(e)) : entries)
+  const rows = (list: Entry[]): ReactNode =>
+    list.map((e, i) => {
       if (isManage(e))
         return <PageLink key={i} sys={sys} page={{ path: '_users', title: t('nav.manageUsers') }} on={sys.code === here && !!current?.path.startsWith('_')} found={!!found && leaves(e.children!).includes(found)} onOpen={onOpen} muted />
       if (!e.children) return <PageLink key={i} sys={sys} page={e as Page} on={sys.code === here && e === current} found={e === found} onOpen={onOpen} />
-      const id = `${parent}/${e.title}`
-      const shut = folded.has(id) && !query.trim()
       return (
-        <Box key={i}>
-          <Box
-            as="button" onClick={() => toggle(id)} aria-expanded={!shut} display="flex" alignItems="center" justifyContent="space-between" gap="2" w="full" h={{ base: '11', md: '8' }} px="2" borderRadius="md"
-            color="fg.muted" textStyle="xs" fontWeight="semibold" cursor="pointer" _hover={{ bg: 'bg.muted', color: 'fg' }}
-          >
-            <Text truncate>{e.title}</Text>
-            <ChevronDown size={14} aria-hidden style={{ flexShrink: 0, transition: 'transform 250ms ease-in-out', transform: shut ? 'rotate(-90deg)' : undefined }} />
-          </Box>
-          {!shut && <Box ms="3" ps="1" borderInlineStartWidth="1px" borderColor="border">{pages(sys, e.children, id)}</Box>}
+        <Box key={i} role="group" aria-label={e.title} pt="2">
+          <Text px="2" textStyle="xs" color="fg.muted" truncate>{e.title}</Text>
+          {rows(e.children)}
         </Box>
       )
     })
-  return (
-    <Box css={{ columnWidth: { base: 'auto', sm: '210px' }, columnGap: '32px' }}>
-      {shown.map(({ sys, entries }) => {
-        const loaded = menus[sys.code]
-        return (
-          <Box key={sys.code} as="section" aria-label={sys.name} pb="5" css={{ breakInside: 'avoid' }}>
-            <Link
-              href={`/${sys.code}`} onClick={follow(() => onOpen(sys))} display="flex" gap="2" h={{ base: '11', md: '9' }} px="1" mx="-1" borderRadius="md" color="fg" textDecoration="none" fontWeight="semibold"
-              _hover={{ bg: 'bg.muted' }}
-            >
-              <Mark {...sys} size={24} />
-              <Text truncate title={sys.name}>{sys.name}</Text>
-            </Link>
-            {!loaded ? <Skeleton h="4" w="60%" ms="32px" my="2" /> : <Box ms="6">{pages(sys, entries, sys.code)}</Box>}
-            {loaded?.error !== undefined && <Text ps="32px" pt="1" color="fg.muted" textStyle="xs">{t(loaded.error instanceof ApiError ? 'err.unreachable' : 'nav.noMenu')}</Text>}
+  const failed = loaded.error !== undefined && <Text px="2" py="1" color="fg.muted" textStyle="sm">{t(loaded.error instanceof ApiError ? 'err.unreachable' : 'nav.noMenu')}</Text>
+  if (flat)
+    return (
+      <>
+        {failed}
+        <Box css={{ columnWidth: '190px', columnGap: '16px' }}>{blocks.map((b, i) => (
+          <Box key={i} role={b.title ? 'group' : undefined} aria-label={b.title} pb="5" css={{ breakInside: b.title || b.entries.length <= 12 ? 'avoid' : undefined }}>
+            {b.title && <Text px="2" lineHeight="32px" fontWeight="semibold" truncate title={b.title}>{b.title}</Text>}
+            {rows(b.entries)}
           </Box>
-        )
-      })}
-    </Box>
+        ))}</Box>
+        {/* Not in the columns: alone it would take one. */}
+        <Box w="fit-content" pb="2">{rows(entries.filter(isManage))}</Box>
+      </>
+    )
+  const open = sys.code === here ? blocks.findIndex((b) => b.title && leaves(b.entries).includes(current!)) : -1
+  return (
+    <>
+      {failed}
+      <Accordion.Root key={sys.code} collapsible defaultValue={open < 0 ? [] : [String(open)]} variant="plain">
+        {blocks.map((b, i) => b.title ? (
+          <Accordion.Item key={i} value={String(i)}>
+            <Accordion.ItemTrigger px="2" minH="11" py="0" fontWeight="semibold" cursor="pointer"><Text flex="1" truncate>{b.title}</Text><Accordion.ItemIndicator /></Accordion.ItemTrigger>
+            <Accordion.ItemContent><Accordion.ItemBody pt="0" pb="2" ps="3">{rows(b.entries)}</Accordion.ItemBody></Accordion.ItemContent>
+          </Accordion.Item>
+        ) : <Box key={i}>{rows(b.entries)}</Box>)}
+      </Accordion.Root>
+    </>
+  )
+}
+
+/** The systems on the left, the pages of the picked one next to them; a search shows what fits in all of them. */
+function RouteList({ systems, query, pick, setPick, ...list }: ListProps & { systems: MySystem[]; query: string; pick?: string; setPick(code: string): void }) {
+  const wide = useBreakpointValue({ base: false, md: true }, { ssr: false }) ?? true
+  if (query.trim()) {
+    const shown = systems.flatMap((sys) => {
+      const all = entriesOf(sys, list.menus[sys.code]?.menu)
+      const entries = contains(query, sys.name, sys.code) ? all : sift(all, query)
+      return entries.length ? [{ sys, entries }] : []
+    })
+    if (!shown.length) return <Text color="fg.muted">{t('noMatch')}</Text>
+    return shown.map(({ sys, entries }) => (
+      <Box key={sys.code} as="section" aria-label={sys.name}>
+        {systems.length > 1 && <HStack gap="2" px="2" pb="2" fontWeight="semibold"><Mark {...sys} size={24} /><Text truncate>{sys.name}</Text></HStack>}
+        <SystemPages {...list} sys={sys} entries={entries} flat />
+      </Box>
+    ))
+  }
+  const sys = systems.find((s) => s.code === pick) ?? systems.find((s) => s.code === list.here) ?? systems[0]!
+  const pages = <SystemPages {...list} sys={sys} entries={entriesOf(sys, list.menus[sys.code]?.menu)} flat={wide} />
+  if (systems.length === 1) return pages
+  return (
+    <Flex direction={{ base: 'column', md: 'row' }} gap={{ base: '3', md: '6' }}>
+      <Flex direction={{ base: 'row', md: 'column' }} gap="1" flexShrink={0} w={{ md: '200px' }} wrap={{ base: 'wrap', md: 'nowrap' }} role="group" aria-label={t('systems')}>
+        {systems.map((s) => (
+          <Button
+            key={s.code} variant="ghost" colorPalette="gray" justifyContent="flex-start" flexShrink={0} h={{ base: '11', md: '10' }} px="2" gap="2" fontWeight={s === sys ? 'semibold' : 'normal'}
+            aria-pressed={s === sys} onClick={() => setPick(s.code)} style={s === sys ? { background: tintOf(s.color), color: colorOf(s.color) } : undefined}
+          >
+            <Mark {...s} size={24} />
+            <Text truncate title={s.name}>{s.name}</Text>
+          </Button>
+        ))}
+      </Flex>
+      <Box flex="1" minW="0" borderInlineStartWidth={{ md: '1px' }} ps={{ md: '6' }}>{pages}</Box>
+    </Flex>
   )
 }
 
@@ -278,6 +308,7 @@ function PageLink({ sys, page, on, found, onOpen, muted }: { sys: MySystem; page
 /** The routes with a search over them; Enter opens the first page that fits. */
 function useRoutes(systems: MySystem[], menus: Record<string, Loaded>, onOpen: (sys: MySystem, p?: Page) => void, here?: string, current?: Page) {
   const [query, setQuery] = useState('')
+  const [pick, setPick] = useState<string>()
   const input = useRef<HTMLInputElement>(null)
   let found: { sys: MySystem; page: Page } | undefined
   if (query.trim())
@@ -291,13 +322,16 @@ function useRoutes(systems: MySystem[], menus: Record<string, Loaded>, onOpen: (
     }
   return {
     input,
-    clear: () => setQuery(''),
+    clear: () => {
+      setQuery('')
+      setPick(undefined)
+    },
     search: (
       <form onSubmit={(e) => { e.preventDefault(); if (found) onOpen(found.sys, found.page) }}>
         <Search label={t('nav.searchPages')} value={query} onChange={setQuery} inputRef={input} />
       </form>
     ),
-    list: <RouteList systems={systems} menus={menus} here={here} current={current} query={query} found={found?.page} onOpen={onOpen} />,
+    list: <RouteList systems={systems} menus={menus} here={here} current={current} query={query} found={found?.page} pick={pick} setPick={setPick} onOpen={onOpen} />,
   }
 }
 

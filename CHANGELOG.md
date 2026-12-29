@@ -4,6 +4,7 @@ The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is o
 
 ## Unreleased
 
+- The panel lists the systems on the left and the pages of one of them side by side, so a system with many pages fits on one screen. On a phone its folders open one at a time.
 - The documentation says how to connect a system on another server, across the internet.
 
 ## 1.0.0-rc.6 (2026-12-29)

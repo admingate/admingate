@@ -27,7 +27,7 @@
 
 **一、所有文件和路由都在 `/app/<代号>/` 下。** Vite 设 `base: '/app/orders/'`，React Router 设 `basename={import.meta.env.BASE_URL}`；Vue Router、Next.js（`basePath`）等都有对应的设置。请求接口用 `/app/orders/api/…`，登录状态由浏览器自动带上，前端不用处理登录。
 
-**二、提供 `/app/<代号>/admin.json`**，列出这个系统的页面（Vite 放在 `public/` 里）。外壳把所有系统的页面放在一个大面板里，一个系统一栏；顶栏显示当前在哪个系统的哪一页：
+**二、提供 `/app/<代号>/admin.json`**，列出这个系统的页面（Vite 放在 `public/` 里）。外壳有一个大面板，左边选系统，右边分栏列出它的页面；顶栏显示当前在哪个系统的哪一页：
 
 ```json
 {
