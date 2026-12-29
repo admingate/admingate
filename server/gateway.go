@@ -107,6 +107,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, api bool) {
 		writeErr(w, 401, "unauthenticated", "sign in first")
 		return
 	}
+	note(r, p)
 	a := p.Systems[code]
 	if a == nil {
 		refuse(w, r, 403, "forbidden", "没有进入这个系统的权限", "You may not enter this system")

@@ -49,7 +49,7 @@ The top-level admin is still the highest trust: they can reset the password of a
 
 ## Security
 
-- Passwords are stored as argon2id. Ten wrong ones in a row lock an account for 15 minutes, and attempts are limited per address and per username.
+- Passwords are stored as argon2id. Ten wrong ones in a row lock an account for 15 minutes, for the address they came from only: a stranger who knows a username cannot keep its owner out. Attempts are limited per address and per username.
 - A session is a random value in a cookie that is `HttpOnly`, `Secure` and `SameSite=Lax`; the database has only its hash. Writes that come from another site are refused.
 - Disabling an account, changing a role, removing a user and signing out take effect on all requests within 10 seconds, and open streams end after about 15. An identity already handed to a backend stays valid for up to 60 seconds.
 - When somebody else signs in in one tab, the others lock at once and reload. Changes made in the shell also say whom the page shows, and are refused if that is no longer who is signed in.

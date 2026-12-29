@@ -66,7 +66,7 @@ export const routes: RouteObject[] = [
 ]
 ```
 
-A route with a title is a page; one with titled routes under it is a folder. Routes without a title, such as layouts, are left out and their pages move up a level. `bun dev` writes the file from the routes as they are at each request, `vite build` puts it in the output. The routes module is loaded outside a browser: keep `window` and `document` inside components. [orders-web](../examples/orders-web) does it this way.
+A route with a title is a page; one with titled routes under it is a folder. Routes without a title, such as layouts, are left out and their pages move up a level. A path with a parameter (`list/:id`) stays out of the menu even with a title. `bun dev` writes the file from the routes as they are at each request, `vite build` puts it in the output. The routes module is loaded outside a browser: keep `window` and `document` inside components. [orders-web](../examples/orders-web) does it this way.
 
 To know who is signed in, for example to decide which buttons to show, request `/app/<code>/api/_admingate/me`:
 
@@ -101,7 +101,7 @@ Run it with `ADMINGATE_URL`, the address at which the backend reaches AdminGate,
 - Permissions live in the code. The admins of the system see exactly these names when they make a role. A route with a permission that was not declared stops the program at the start.
 - In a handler, `admingate.UserOf(r.Context())` is the user and `admingate.Can(r.Context(), "refund:approve")` checks a permission.
 - Instead of a permission, `admingate.SignedIn` lets in everybody who may enter the system, and `admingate.Public` everybody at all, for a health check for example.
-- With a router of your own (gin, echo, chi and so on) wrap it in `gate.Middleware(next)` and check with `Can` in the routes.
+- With a router of your own (gin, echo, chi and so on) wrap it in `gate.Middleware(next)` and name the permission at each route, with chi for example `r.With(gate.Require("order:view")).Get("/orders", listOrders)`. `Middleware` alone lets in everybody who may enter the system, so a route without `Require` is open to all of them.
 
 ## The backend in other languages
 
@@ -155,7 +155,7 @@ The list shows whether each system answers. Open one to see the reason if it doe
 | Message | Usually |
 | --- | --- |
 | cannot be reached | a wrong address, no network path, or the service is down |
-| has no menu file admin.json | the frontend is not under `/app/<code>/`, or the file is missing |
-| admin.json is not valid | a web page came back: a single-page app answers every missing file with `index.html` |
+| has no menu file admin.json | the frontend is not under `/app/<code>/`, or the file is missing and a single-page app answered with its `index.html` |
+| admin.json is not valid | the message names the fault: no `pages`, an entry without `title` or `path`, a path that starts with `/`, more than three levels |
 | the backend does not accept the signature | its `ADMINGATE_URL` leads to another AdminGate, the codes differ, or the clocks are far apart |
 | the menu asks for permissions the backend does not declare | the two sides spell a permission differently |

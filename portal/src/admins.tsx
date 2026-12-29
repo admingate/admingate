@@ -156,7 +156,19 @@ function Details({ admin: a, systems, self, onClose, onChanged }: { admin: Admin
   return (
     <Panel
       title={a.name} onClose={onClose} onSubmit={() => save(a.top ? { name } : { name, admin_of: runs })} draft={[name, [...runs].sort()]}
-      footer={!self && (a.enabled ? <ConfirmHere label={t('users.disable')} text={t('users.disableBody', { name: a.name })} danger run={() => save({ enabled: false })} /> : <Button type="button" variant="outline" onClick={() => void save({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('users.enable')}</Button>)}
+      footer={!self && (a.enabled ? <ConfirmHere label={t('users.disable')} text={t('users.disableBody', { name: a.name })} danger run={() => save({ enabled: false })} /> : (
+        <>
+          <Button type="button" variant="outline" onClick={() => void save({ enabled: true }).catch((e) => notify(errorText(e), 'error'))}>{t('users.enable')}</Button>
+          <ConfirmHere
+            label={t('systems.delete')} text={t('admins.deleteBody', { name: a.name })} danger
+            run={async () => {
+              await api(`/admins/${a.id}`, 'DELETE')
+              onClose()
+              onChanged()
+            }}
+          />
+        </>
+      ))}
     >
       <Account username={a.username} at={a.last_login_at} />
       <TextLine label={t('name')} value={name} onChange={setName} required />

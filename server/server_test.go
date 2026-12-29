@@ -225,10 +225,14 @@ func TestConfig(t *testing.T) {
 }
 
 func TestLogin(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, func(c *Config) { c.TrustProxy = true })
+	from := "203.0.113.1"
+	try := func(u, p string) resp {
+		return e.call("", "POST", "/api/login", map[string]string{"username": u, "password": p}, "X-Forwarded-For", from)
+	}
 	login := func(u, p string) resp {
 		e.s.limiter.m = map[string]*window{}
-		return e.call("", "POST", "/api/login", map[string]string{"username": u, "password": p})
+		return try(u, p)
 	}
 	r := login(" ROOT ", pw)
 	if r.code != 204 || r.cookie == nil || !r.cookie.HttpOnly || !r.cookie.Secure || r.cookie.SameSite != http.SameSiteLaxMode || r.cookie.Path != "/" {
@@ -258,22 +262,75 @@ func TestLogin(t *testing.T) {
 	}
 	e.refused(403, "cross_site", e.call("", "GET", "/app/orders/api/ws", nil, "Upgrade", "websocket", "Connection", "Upgrade", "Origin", "https://evil.test"))
 
-	// Five attempts a minute for one name, then a lock after ten wrong ones.
+	// Five attempts a minute for one name, then a lock after ten wrong ones. Both only where they come from.
 	e.s.limiter.m = map[string]*window{}
 	for range 5 {
-		e.refused(401, "wrong_login", e.call("", "POST", "/api/login", map[string]string{"username": "root", "password": "wrong"}))
+		e.refused(401, "wrong_login", try("root", "wrong"))
 	}
-	e.refused(429, "rate_limited", e.call("", "POST", "/api/login", map[string]string{"username": "root", "password": pw}))
+	e.refused(429, "rate_limited", try("root", pw))
+	elsewhere := func() string {
+		t.Helper()
+		from = "198.51.100.7"
+		defer func() { from = "203.0.113.1" }()
+		r := try("root", pw)
+		if r.code != 204 {
+			t.Fatal("the owner is kept out by a stranger:", r.raw)
+		}
+		return r.cookie.Value
+	}
+	elsewhere()
 	for range 5 {
 		e.refused(401, "wrong_login", login("root", "wrong"))
 	}
 	e.refused(423, "account_locked", login("root", pw))
+	root := elsewhere()
+	if list := e.ok(root, "GET", "/api/admins", nil); !strings.Contains(list.raw, `"locked":true`) {
+		t.Fatal(list.raw)
+	}
+	e.refused(423, "account_locked", login("root", pw)) // signing in elsewhere does not open it here
+
+	// However many addresses there are, together they get 60 a minute.
+	e.s.limiter.m = map[string]*window{}
+	for range 60 {
+		e.s.limiter.allow("user:root", 60)
+	}
+	from = "198.51.100.8"
+	e.refused(429, "rate_limited", try("root", pw))
+	from = "203.0.113.1"
 
 	// init-admin is the way back in.
 	if err := initAdmin(context.Background(), e.s.db, []string{"--username", "Root"}); err != nil {
 		t.Fatal(err)
 	}
-	e.refused(401, "wrong_login", login("root", pw))
+	e.refused(401, "wrong_login", login("root", pw)) // no longer locked
+}
+
+func TestRemovedUser(t *testing.T) {
+	e := newEnv(t)
+	e.system(e.login("root"), "orders", "http://127.0.0.1:1", "")
+	boss := e.login("orders-admin")
+	id := e.user(boss, "orders", "ann")
+	add := func(body map[string]any) resp { return e.call(boss, "POST", "/api/systems/orders/users", body) }
+	e.refused(409, "username_taken", add(map[string]any{"username": "ann", "password": pw}))
+	e.ok(boss, "DELETE", fmt.Sprintf("/api/systems/orders/users/%d", id), nil)
+	e.refused(409, "was_removed", add(map[string]any{"username": "ann", "password": pw}))
+	if r := add(map[string]any{"username": "ann"}); r.code != 201 || r.body["id"] != float64(id) {
+		t.Fatal(r.raw)
+	}
+}
+
+func TestRequestLog(t *testing.T) {
+	var buf bytes.Buffer
+	e := newEnv(t)
+	root := e.login("root")
+	e.s.log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.ok(root, "GET", "/api/systems", nil)
+	e.call(root, "GET", "/app/orders/api/x", nil)
+	e.call("", "GET", "/api/systems", nil)
+	e.srv.Close() // the last line is written after its answer
+	if lines := strings.Split(strings.TrimSpace(buf.String()), "\n"); len(lines) != 3 || !strings.HasSuffix(lines[0], " user=root") || !strings.HasSuffix(lines[1], " user=root") || !strings.HasSuffix(lines[2], ` user=""`) {
+		t.Fatal(buf.String())
+	}
 }
 
 func TestSessionExpiry(t *testing.T) {
@@ -338,7 +395,45 @@ func TestSystems(t *testing.T) {
 	e.refused(403, "forbidden", e.call(boss, "GET", "/api/systems/orders/users", nil))
 	e.ok(root, "DELETE", "/api/systems/orders", nil)
 	e.refused(401, "wrong_login", e.call("", "POST", "/api/login", map[string]string{"username": "ann", "password": pw}))
-	e.ok(root, "GET", "/api/audit", nil)
+
+	// The account made with the system went with it; the one that only had a similar name did not.
+	accounts := func() string {
+		s := ""
+		for _, a := range e.ok(root, "GET", "/api/admins", nil).body["items"].([]any) {
+			s += a.(map[string]any)["username"].(string) + " "
+		}
+		return s
+	}
+	if got := accounts(); got != "root orders-admin " {
+		t.Fatal(got)
+	}
+	// One that runs another system by now stays too.
+	r = add(map[string]any{"code": "shop"})
+	add(map[string]any{"code": "stock"})
+	var id any
+	for _, a := range e.ok(root, "GET", "/api/admins", nil).body["items"].([]any) {
+		if a := a.(map[string]any); a["username"] == "shop-admin" {
+			id = a["id"]
+		}
+	}
+	at := fmt.Sprintf("/api/admins/%v", id)
+	e.ok(root, "PATCH", at, map[string]any{"admin_of": []string{"shop", "stock"}})
+	e.ok(root, "PATCH", "/api/systems/shop", map[string]any{"enabled": false})
+	e.ok(root, "DELETE", "/api/systems/shop", nil)
+	if got := accounts(); !strings.Contains(got, "shop-admin") {
+		t.Fatal(got)
+	}
+
+	// An account of the top level can be deleted once disabled; its name is free again.
+	e.refused(403, "forbidden", e.call(e.login("shop-admin"), "DELETE", at, nil))
+	e.refused(409, "account_enabled", e.call(root, "DELETE", at, nil))
+	e.ok(root, "PATCH", at, map[string]any{"enabled": false})
+	e.ok(root, "DELETE", at, nil)
+	e.refused(404, "not_found", e.call(root, "DELETE", at, nil))
+	e.ok(root, "POST", "/api/admins", map[string]any{"username": "shop-admin", "password": pw})
+	if log := e.ok(root, "GET", "/api/audit", nil); strings.Count(log.raw, `"admin.deleted"`) != 2 {
+		t.Fatal(log.raw)
+	}
 }
 
 // Who may do what: the top level, the admin of one system, its users, and the admin of another.
@@ -706,8 +801,12 @@ func TestCheck(t *testing.T) {
 	}
 	ctype = "text/html"
 	bad("web", "not_found")
-	ctype, body = "application/json", "{"
-	bad("web", "invalid")
+	// What the shell would not take is not called fine here.
+	ctype = "application/json"
+	for _, body = range []string{"{", `{}`, `{"menu":[]}`, `{"pages":[{"path":"x"}]}`, `{"pages":[{"title":"X"}]}`, `{"pages":[{"title":"X","path":"/x"}]}`,
+		`{"pages":[{"title":"1","children":[{"title":"2","children":[{"title":"3","children":[]}]}]}]}`} {
+		bad("web", "invalid")
+	}
 	status = 404
 	bad("web", "not_found")
 	e.ok(root, "PATCH", "/api/systems/orders", map[string]any{"api_url": backend(t, "billing").URL})

@@ -66,7 +66,7 @@ export const routes: RouteObject[] = [
 ]
 ```
 
-带 title 的路由就是一页；它下面还有带 title 的路由时，它就是目录。没有 title 的路由（比如布局）不出现，它下面的页面提到上一层。开发时 `bun dev` 每次请求都按当前路由生成，`vite build` 把文件放进构建结果。路由文件会在浏览器之外加载，所以 `window`、`document` 只在组件里用。完整例子见 [orders-web](../../examples/orders-web)。
+带 title 的路由就是一页；它下面还有带 title 的路由时，它就是目录。没有 title 的路由（比如布局）不出现，它下面的页面提到上一层。路径带参数的页面（`list/:id`）写了 title 也不进菜单。开发时 `bun dev` 每次请求都按当前路由生成，`vite build` 把文件放进构建结果。路由文件会在浏览器之外加载，所以 `window`、`document` 只在组件里用。完整例子见 [orders-web](../../examples/orders-web)。
 
 页面里需要知道当前是谁、有什么权限时（比如决定显示哪个按钮），请求 `/app/<代号>/api/_admingate/me`：
 
@@ -101,7 +101,7 @@ log.Fatal(http.ListenAndServe(":9000", gate))
 - 权限就写在代码里。系统管理员在“角色”页面里看到的正是这些名字。用了没有声明的权限，程序启动时直接报错。
 - 在处理函数里用 `admingate.UserOf(r.Context())` 拿到当前用户，用 `admingate.Can(r.Context(), "refund:approve")` 判断权限。
 - 不需要具体权限、只要能进系统就行的接口，权限位置写 `admingate.SignedIn`；健康检查这类谁都能访问的写 `admingate.Public`。
-- 已经有自己的路由（gin、echo、chi……）时，用 `gate.Middleware(next)` 包在最外层，再在各接口里用 `Can` 判断。
+- 已经有自己的路由（gin、echo、chi……）时，用 `gate.Middleware(next)` 包在最外层，再给每个接口写明权限，例如 chi：`r.With(gate.Require("order:view")).Get("/orders", listOrders)`。只有 `Middleware` 时，能进这个系统的人都能访问，所以漏写 `Require` 的接口对他们全部开放。
 
 ## 后端：其他语言
 
@@ -155,7 +155,7 @@ AdminGate 转发给后端的每个请求都带一个 `X-Admingate-User` 头，�
 | 提示 | 通常是 |
 | --- | --- |
 | 连不上 | 地址写错，或者网络不通、服务没启动 |
-| 没有菜单文件 admin.json | 前端没有放在 `/app/<代号>/` 下，或者漏了这个文件 |
-| admin.json 的内容不对 | 地址返回的是网页：单页应用把不存在的文件都指到了 `index.html` |
+| 没有菜单文件 admin.json | 前端没有放在 `/app/<代号>/` 下，或者漏了这个文件，单页应用返回了 `index.html` |
+| admin.json 的内容不对 | 提示里写明了哪里不对：缺 `pages`，某一项缺 `title` 或 `path`，路径以 `/` 开头，超过三层 |
 | 后端不认 AdminGate 的签名 | 后端的 `ADMINGATE_URL` 指向了另一套 AdminGate，代号不一致，或者两边时间相差太多 |
 | 菜单用到了后端没有声明的权限 | 前后端的权限代码写得不一样 |

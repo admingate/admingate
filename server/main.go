@@ -103,7 +103,7 @@ func initAdmin(ctx context.Context, db *pgxpool.Pool, args []string) error {
 	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		var id int64
 		err := tx.QueryRow(ctx, `insert into accounts(username, name, password_hash, is_top) values ($1, $2, $3, true)
-			on conflict (username) do update set password_hash = excluded.password_hash, enabled = true, failed_logins = 0, locked_until = null
+			on conflict (username) do update set password_hash = excluded.password_hash, enabled = true
 			where accounts.is_top returning id`, *username, *name, hashPassword(password)).Scan(&id)
 		if isNoRows(err) {
 			return fmt.Errorf("%q exists and is not a top-level admin", *username)
@@ -111,7 +111,7 @@ func initAdmin(ctx context.Context, db *pgxpool.Pool, args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "delete from sessions where account_id = $1", id); err != nil {
+		if err := errors.Join(signOut(ctx, tx, id), forgetFailures(ctx, tx, id)); err != nil {
 			return err
 		}
 		return audit(ctx, tx, event{Actor: "init-admin", Action: "admin.created", Target: *username, Detail: map[string]any{"top": true}})

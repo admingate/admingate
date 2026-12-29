@@ -33,7 +33,10 @@ type admin struct {
 	Systems     []membership `json:"systems"`
 }
 
-const adminCols = `a.id, a.username, a.name, a.is_top, a.enabled, coalesce(a.locked_until > now(), false), a.last_login_at, a.created_at,
+// locked: too many wrong passwords from some address, which may be that of its owner.
+const locked = `exists (select 1 from login_failures where account_id = a.id and locked_until > now())`
+
+const adminCols = `a.id, a.username, a.name, a.is_top, a.enabled, ` + locked + `, a.last_login_at, a.created_at,
 	(select coalesce(jsonb_agg(jsonb_build_object('system', system, 'admin', is_admin) order by system), '[]') from members where account_id = a.id)`
 
 func (s *Server) handleAdmins(w http.ResponseWriter, r *http.Request, _ *identity) error {
@@ -187,6 +190,34 @@ func (s *Server) handleUpdateAdmin(w http.ResponseWriter, r *http.Request, p *id
 	return nil
 }
 
+// handleDeleteAdmin deletes an account of the top level for good, once it has been disabled.
+func (s *Server) handleDeleteAdmin(w http.ResponseWriter, r *http.Request, p *identity) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		a, err := one[admin](ctx, tx, "select "+adminCols+" from accounts a where a.id = $1 and a.home is null for update", id)
+		if err != nil {
+			return err
+		}
+		if a.Enabled { // never the last top-level admin then, nor oneself
+			return errf(409, "account_enabled", "disable the account first")
+		}
+		if _, err := tx.Exec(ctx, "delete from accounts where id = $1", id); err != nil {
+			return err
+		}
+		return audit(ctx, tx, p.event(s, r, "", "admin.deleted", a.Username, map[string]any{"name": a.Name}))
+	})
+	if err != nil {
+		return err
+	}
+	s.sessions.clear()
+	w.WriteHeader(204)
+	return nil
+}
+
 func (s *Server) optionalHash(ctx context.Context, pw *string) (*string, error) {
 	if pw == nil {
 		return nil, nil
@@ -202,11 +233,14 @@ func updateAccount(ctx context.Context, tx pgx.Tx, id int64, name, hash *string,
 			return errf(400, "bad_request", "invalid name")
 		}
 	}
-	if _, err := tx.Exec(ctx, `update accounts set name = coalesce($2, name), password_hash = coalesce($3, password_hash), enabled = coalesce($4, enabled),
-			failed_logins = case when $3::text is null then failed_logins else 0 end,
-			locked_until = case when $3::text is null then locked_until end
+	if _, err := tx.Exec(ctx, `update accounts set name = coalesce($2, name), password_hash = coalesce($3, password_hash), enabled = coalesce($4, enabled)
 		where id = $1`, id, name, hash, enabled); err != nil {
 		return err
+	}
+	if hash != nil {
+		if err := forgetFailures(ctx, tx, id); err != nil {
+			return err
+		}
 	}
 	if hash != nil || enabled != nil && !*enabled {
 		return signOut(ctx, tx, id)
@@ -245,7 +279,7 @@ type user struct {
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
-const userQuery = `select a.id, a.username, a.name, a.home is not null, m.is_admin, m.enabled and a.enabled, coalesce(a.locked_until > now(), false),
+const userQuery = `select a.id, a.username, a.name, a.home is not null, m.is_admin, m.enabled and a.enabled, ` + locked + `,
 		array(select role_id from member_roles where system = m.system and account_id = m.account_id order by 1), a.last_login_at, m.created_at
 	from members m join accounts a on a.id = m.account_id where m.system = $1`
 
@@ -282,6 +316,14 @@ func (s *Server) handleAddUser(w http.ResponseWriter, r *http.Request, p *identi
 		var id int64
 		action := "user.created"
 		if hash != nil {
+			var removed bool
+			if err := tx.QueryRow(ctx, `select exists (select 1 from accounts a where username = $1 and home = $2
+				and not exists (select 1 from members where system = $2 and account_id = a.id))`, req.Username, code).Scan(&removed); err != nil {
+				return err
+			}
+			if removed {
+				return errf(409, "was_removed", "this system had a user of this name, who was removed: let the account in again")
+			}
 			id, err = insertAccount(ctx, tx, req.Username, req.Name, *hash, false, code)
 		} else {
 			action = "user.added"

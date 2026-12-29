@@ -269,7 +269,8 @@ func changes(before, after any) map[string][2]any {
 	return out
 }
 
-// handleDeleteSystem removes a system with its users and roles, once it has been disabled.
+// handleDeleteSystem removes a system with its users and roles, once it has been disabled. The account that was made
+// with it goes too, unless it has been put to use elsewhere.
 func (s *Server) handleDeleteSystem(w http.ResponseWriter, r *http.Request, p *identity) error {
 	ctx, code := r.Context(), r.PathValue("code")
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
@@ -280,10 +281,24 @@ func (s *Server) handleDeleteSystem(w http.ResponseWriter, r *http.Request, p *i
 		if enabled {
 			return errf(409, "still_enabled", "disable the system first")
 		}
+		admins, err := collect[struct{ Name string }](ctx, tx, `delete from accounts a where home is null and not is_top and username ~ ('^' || $1 || '-admin(-[0-9a-f]{6})?$')
+			and exists (select 1 from members where account_id = a.id and system = $1 and is_admin)
+			and not exists (select 1 from members where account_id = a.id and system <> $1) returning username`, code)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "delete from systems where code = $1", code); err != nil {
 			return err
 		}
-		return audit(ctx, tx, p.event(s, r, "", "system.deleted", code, nil))
+		if err := audit(ctx, tx, p.event(s, r, "", "system.deleted", code, nil)); err != nil {
+			return err
+		}
+		for _, a := range admins {
+			if err := audit(ctx, tx, p.event(s, r, "", "admin.deleted", a.Name, nil)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -388,8 +403,30 @@ func (s *Server) readPerms(ctx context.Context, y system) ([]perm, *problem) {
 
 // menuEntry is a page of admin.json, or a folder of them.
 type menuEntry struct {
-	Path, Title, Perm string
-	Children          []menuEntry
+	Path, Title *string
+	Perm        string
+	Children    []menuEntry
+}
+
+// menuFault says why the shell cannot use a menu, "" if it can. The same rules as parseMenu in portal/src/route.ts.
+func menuFault(entries []menuEntry, depth int) string {
+	for _, e := range entries {
+		switch {
+		case e.Title == nil:
+			return `every entry needs a "title"`
+		case e.Children != nil && depth == 3:
+			return fmt.Sprintf("%q: three levels deep at most", *e.Title)
+		case e.Children != nil:
+			if fault := menuFault(e.Children, depth+1); fault != "" {
+				return fault
+			}
+		case e.Path == nil:
+			return fmt.Sprintf(`%q needs a "path" or "children"`, *e.Title)
+		case strings.HasPrefix(*e.Path, "/") || strings.HasPrefix(*e.Path, "_"):
+			return fmt.Sprintf("%q must not start with / or _", *e.Path)
+		}
+	}
+	return ""
 }
 
 // handleCheck reads the menu and the permissions of a system and says what is wrong with them.
@@ -401,7 +438,17 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request, _ *identity
 	}
 	perms, api := s.readPerms(ctx, y)
 	var menu struct{ Pages []menuEntry }
-	web := s.fetch(ctx, strings.TrimRight(y.WebURL, "/")+"/app/"+y.Code+"/admin.json", "", &menu)
+	addr := strings.TrimRight(y.WebURL, "/") + "/app/" + y.Code + "/admin.json"
+	web := s.fetch(ctx, addr, "", &menu)
+	if web == nil {
+		fault := menuFault(menu.Pages, 1)
+		if menu.Pages == nil {
+			fault = `"pages" is missing`
+		}
+		if fault != "" {
+			web, menu.Pages = &problem{"invalid", addr, fault}, nil
+		}
+	}
 	pages := 0
 	unknown := []string{} // permissions the menu names and the backend does not know: nobody but admins sees those pages
 	var walk func([]menuEntry)

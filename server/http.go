@@ -78,6 +78,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/admins", s.top(s.handleAdmins))
 	mux.HandleFunc("POST /api/admins", s.top(s.handleCreateAdmin))
 	mux.HandleFunc("PATCH /api/admins/{id}", s.top(s.handleUpdateAdmin))
+	mux.HandleFunc("DELETE /api/admins/{id}", s.top(s.handleDeleteAdmin))
 	mux.HandleFunc("GET /api/audit", s.top(s.handleAudit))
 	// The admins of one system: its users and roles.
 	mux.HandleFunc("GET /api/systems/{code}/users", s.systemAdmin(s.handleUsers))
@@ -164,12 +165,23 @@ func (w *statusWriter) WriteHeader(code int) {
 // Unwrap lets http.ResponseController flush, hijack and set deadlines.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+type whoKey struct{}
+
+// note tells the log of requests who this one is from.
+func note(r *http.Request, p *identity) {
+	if who, ok := r.Context().Value(whoKey{}).(*string); ok {
+		*who = p.Username
+	}
+}
+
 // wrap refuses cross-site requests and logs every request but the health checks.
 func (s *Server) wrap(next http.Handler) http.Handler {
 	csrf := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, code: 200}
+		who := ""
+		r = r.WithContext(context.WithValue(r.Context(), whoKey{}, &who))
 		check := r
 		if r.Header.Get("Upgrade") != "" { // a WebSocket opens with a GET, but can change things
 			check = r.Clone(r.Context())
@@ -182,7 +194,7 @@ func (s *Server) wrap(next http.Handler) http.Handler {
 		}
 		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
 			s.log.Info("request", "method", r.Method, "path", r.URL.Path, "status", sw.code,
-				"duration_ms", float64(time.Since(start).Microseconds())/1000, "ip", s.clientIP(r))
+				"duration_ms", float64(time.Since(start).Microseconds())/1000, "ip", s.clientIP(r), "user", who)
 		}
 	})
 }

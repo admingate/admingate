@@ -8,11 +8,12 @@
 // The module exports the routes as data: React Router's RouteObject[] or Vue Router's RouteRecordRaw[].
 // A route with a title is a page of the menu: `handle: { title, perm }` in React Router, `meta: { title, perm }` in Vue.
 // A titled route with titled routes under it is a folder; routes without a title are left out, and so are
-// their titled children brought up a level (layouts). Three levels at most, as admin.json allows.
+// their titled children brought up a level (layouts). So are pages with a parameter in their path (list/:id), which
+// a menu cannot open. Three levels at most, as admin.json allows.
 //
 // `bun dev` serves the file at <base>admin.json, read anew on each request; `vite build` puts it in the output.
 // The module is loaded outside a browser: keep `window` and `document` inside your components.
-import type { Plugin } from 'vite'
+import type { Plugin, ResolvedConfig } from 'vite'
 
 export interface Options {
   /** The module with the routes, from the project's root. */
@@ -43,13 +44,12 @@ export function menuOf(routes: Route[], base = '', depth = 1): Entry[] {
       if (depth >= 3) throw new Error(`admingate: "${title}" is a folder four levels deep; three at most`)
       return [{ ...own, children: below }]
     }
-    if (/[:*?]/.test(path)) throw new Error(`admingate: the page "${title}" has a parameter in its path "${path}"`)
-    return [{ path, ...own }]
+    return /[:*?]/.test(path) ? [] : [{ path, ...own }]
   })
 }
 
 export function admingate(o: Options): Plugin {
-  let root = ''
+  let config: ResolvedConfig
   let file = 'admin.json'
   const json = (mod: Record<string, unknown>) => {
     const routes = mod[o.name ?? 'routes']
@@ -59,7 +59,7 @@ export function admingate(o: Options): Plugin {
   return {
     name: 'admingate-menu',
     configResolved(c) {
-      root = c.root
+      config = c
       file = `${c.base}admin.json`
     },
     configureServer(server) {
@@ -73,9 +73,17 @@ export function admingate(o: Options): Plugin {
       })
     },
     async generateBundle() {
-      const { runnerImport } = await import('vite')
-      const { module } = await runnerImport<Record<string, unknown>>(o.routes, { root, configFile: false, logLevel: 'error' })
-      this.emitFile({ type: 'asset', fileName: 'admin.json', source: json(module) })
+      // Read as in development, by a server with the project's own config: its aliases and plugins count here too.
+      const { createServer } = await import('vite')
+      const server = await createServer({
+        ...config.inlineConfig, root: config.root, configFile: config.configFile ?? false, mode: config.mode, logLevel: 'error',
+        server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true, include: [] },
+      })
+      try {
+        this.emitFile({ type: 'asset', fileName: 'admin.json', source: json(await server.ssrLoadModule(o.routes)) })
+      } finally {
+        await server.close()
+      }
     },
   }
 }

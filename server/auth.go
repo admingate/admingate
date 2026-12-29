@@ -204,6 +204,7 @@ func (s *Server) signedIn(h handler) http.HandlerFunc {
 				return err
 			}
 		}
+		note(r, p)
 		return h(w, r, p)
 	})
 }
@@ -241,17 +242,20 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ip := s.clientIP(r)
+	from := network(ip)
 	tooMany := errf(429, "rate_limited", "too many login attempts, try again later")
 	wrong := errf(401, "wrong_login", "wrong username or password")
 	// The address is checked first so that a flood never grows the username map.
-	if !s.limiter.allow("ip:"+network(ip), 30) {
+	if !s.limiter.allow("ip:"+from, 30) {
 		return tooMany
 	}
 	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
 	if !usernameRe.MatchString(req.Username) || len(req.Password) > 200 {
 		return wrong
 	}
-	if !s.limiter.allow("user:"+req.Username, 5) {
+	// Counted for each address, so that a stranger who knows a name cannot keep its owner out. The limit over all of
+	// them is out of reach for one address, and slows down whoever has many.
+	if !s.limiter.allow("user:"+req.Username+" "+from, 5) || !s.limiter.allow("user:"+req.Username, 60) {
 		return tooMany
 	}
 	ctx := r.Context()
@@ -260,7 +264,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		hash, home string
 		ok, locked bool
 	)
-	err := s.db.QueryRow(ctx, "select id, password_hash, coalesce(home, ''), "+usable+", coalesce(locked_until > now(), false) from accounts a where username = $1", req.Username).
+	err := s.db.QueryRow(ctx, "select id, password_hash, coalesce(home, ''), "+usable+", "+lockedFrom+" from accounts a where username = $1", req.Username, from).
 		Scan(&id, &hash, &home, &ok, &locked)
 	unknown := isNoRows(err)
 	if err != nil && !unknown {
@@ -285,7 +289,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	case locked:
 		return errors.Join(errf(423, "account_locked", "too many failed attempts, try again in 15 minutes"), failed("locked"))
 	case !match:
-		if locked, err = recordFailure(ctx, s.db, id); err != nil {
+		if locked, err = recordFailure(ctx, s.db, id, from); err != nil {
 			return err
 		}
 		return errors.Join(wrong, failed(map[bool]string{true: "now locked", false: "wrong password"}[locked]))
@@ -298,7 +302,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(ctx, "delete from sessions where token_hash = $1 or expires_at < now()", sha256hex(tokenOf(r))); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "update accounts set failed_logins = 0, locked_until = null, last_login_at = now() where id = $1", id); err != nil {
+		if _, err := tx.Exec(ctx, "update accounts set last_login_at = now() where id = $1", id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "delete from login_failures where account_id = $1 and network = $2 or at < now() - interval '1 day'", id, from); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "insert into sessions(token_hash, account_id, expires_at, ip, user_agent) values ($1, $2, $3, $4, $5)",
@@ -316,13 +323,23 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// recordFailure counts a wrong password; 10 in a row lock the account for 15 minutes (the count then restarts).
-func recordFailure(ctx context.Context, q dbtx, id int64) (locked bool, err error) {
-	err = q.QueryRow(ctx, `update accounts set
-			locked_until = case when failed_logins + 1 >= 10 then now() + interval '15 minutes' else locked_until end,
-			failed_logins = case when failed_logins + 1 >= 10 then 0 else failed_logins + 1 end
-		where id = $1 returning coalesce(locked_until > now(), false)`, id).Scan(&locked)
+// lockedFrom: the account a is locked for the address $2.
+const lockedFrom = `exists (select 1 from login_failures where account_id = a.id and network = $2 and locked_until > now())`
+
+// recordFailure counts a wrong password; 10 in a row lock the account for 15 minutes for the address they came from
+// (the count then restarts).
+func recordFailure(ctx context.Context, q dbtx, id int64, from string) (locked bool, err error) {
+	err = q.QueryRow(ctx, `insert into login_failures as f (account_id, network, failures) values ($1, $2, 1)
+		on conflict (account_id, network) do update set at = now(),
+			locked_until = case when f.failures + 1 >= 10 then now() + interval '15 minutes' else f.locked_until end,
+			failures = case when f.failures + 1 >= 10 then 0 else f.failures + 1 end
+		returning coalesce(locked_until > now(), false)`, id, from).Scan(&locked)
 	return locked, err
+}
+
+func forgetFailures(ctx context.Context, q dbtx, id int64) error {
+	_, err := q.Exec(ctx, "delete from login_failures where account_id = $1", id)
+	return err
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) error {
@@ -374,14 +391,14 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, p *ident
 	if !s.limiter.allow("pw:"+p.Username, 5) {
 		return errf(429, "rate_limited", "too many attempts, try again later")
 	}
-	ctx := r.Context()
+	ctx, from := r.Context(), network(s.clientIP(r))
 	hash, err := s.newHash(ctx, req.New)
 	if err != nil {
 		return err
 	}
 	var current string
 	var match, locked bool
-	if err := s.db.QueryRow(ctx, "select password_hash, coalesce(locked_until > now(), false) from accounts where id = $1", p.ID).Scan(&current, &locked); err != nil {
+	if err := s.db.QueryRow(ctx, "select password_hash, "+lockedFrom+" from accounts a where id = $1", p.ID, from).Scan(&current, &locked); err != nil {
 		return err
 	}
 	if locked {
@@ -391,13 +408,16 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request, p *ident
 		return err
 	}
 	if !match { // counts toward the lock, like signing in
-		if _, err := recordFailure(ctx, s.db, p.ID); err != nil {
+		if _, err := recordFailure(ctx, s.db, p.ID, from); err != nil {
 			return err
 		}
 		return errf(400, "wrong_password", "the current password is wrong")
 	}
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "update accounts set password_hash = $2, failed_logins = 0 where id = $1", p.ID, hash); err != nil {
+		if _, err := tx.Exec(ctx, "update accounts set password_hash = $2 where id = $1", p.ID, hash); err != nil {
+			return err
+		}
+		if err := forgetFailures(ctx, tx, p.ID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "delete from sessions where account_id = $1 and token_hash <> $2", p.ID, p.Session); err != nil {

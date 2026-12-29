@@ -9,6 +9,11 @@ The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is o
 - Many permissions are grouped in a role by the first part of their code (`order` of `order:view`), and a group can be taken as a whole.
 - On a phone everything to tap is 44 px high, and details and forms come up from below.
 - Opening the panel reads the menus again, so an updated system shows its new pages without a reload.
+- Wrong passwords lock an account only for the address they came from, so nobody can keep somebody else out. Behind a proxy this needs `ADMINGATE_TRUST_PROXY`, as the limits did before.
+- Accounts of the top level can be deleted once disabled, and deleting a system deletes the admin account made with it unless that is used elsewhere. Adding a user who was removed before now says how to bring them back.
+- The check of a system finds faults in `admin.json` that keep its menu from showing, and the log of requests names the user.
+- Go SDK: `Require` names the permission of a route in a router of your own.
+- Vite plugin: `vite build` reads the routes with the config of the project, so aliases and plugins work; pages with a parameter in their path stay out of the menu instead of failing.
 
 ## 1.0.0-rc.4 (2026-12-21)
 

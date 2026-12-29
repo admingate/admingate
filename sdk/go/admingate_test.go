@@ -173,6 +173,25 @@ func TestMiddleware(t *testing.T) {
 	want(t, 200, "order:edit")(get(m, "GET", "/_admingate/manifest", header, h.sign(nil)))
 }
 
+func TestRequire(t *testing.T) {
+	h := newHub(t)
+	g := gate(t, h.URL, "")
+	hello := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "hello") })
+	mux := http.NewServeMux() // stands for any router
+	mux.Handle("GET /view", g.Require("order:view")(hello))
+	mux.Handle("GET /edit", g.Require("order:edit")(hello))
+	mux.Handle("GET /any", g.Require(SignedIn)(hello))
+	for name, app := range map[string]http.Handler{"behind Middleware": g.Middleware(mux), "alone": mux} {
+		t.Run(name, func(t *testing.T) {
+			ann := h.sign(nil)
+			want(t, 200, "hello")(get(app, "GET", "/view", header, ann))
+			want(t, 403, "order:edit")(get(app, "GET", "/edit", header, ann))
+			want(t, 200, "hello")(get(app, "GET", "/any", header, ann))
+			want(t, 401, "unauthenticated")(get(app, "GET", "/view"))
+		})
+	}
+}
+
 func TestDev(t *testing.T) {
 	g := gate(t, "", "all")
 	want(t, 200, "hello 0 dev")(get(g, "POST", "/orders"))
@@ -198,6 +217,7 @@ func TestMistakes(t *testing.T) {
 	panics("both", func() { gate(t, "http://x", "all") })
 	g := gate(t, "", "all")
 	panics("undeclared permission", func() { g.HandleFunc("GET /x", "order:veiw", nil) })
+	panics("undeclared in Require", func() { g.Require("order:veiw") })
 	panics("declared twice", func() { g.Perm("order:view", "") })
 	panics("no permission", func() { g.HandleFunc("GET /x", "", nil) })
 }

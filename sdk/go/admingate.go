@@ -122,25 +122,36 @@ func (g *Gate) knows(code string) bool {
 // Handle registers a route, as http.ServeMux does, and who may use it: the holders of a permission, SignedIn or
 // Public. It panics on a permission that was not declared, so that a typo does not wait for a user to find it.
 func (g *Gate) Handle(pattern, perm string, h http.Handler) {
-	switch {
-	case perm == Public:
-		g.mux.Handle(pattern, h)
-		return
-	case perm == SignedIn:
-		perm = ""
-	case !g.knows(perm):
+	if perm != Public && perm != SignedIn && !g.knows(perm) {
 		panic(fmt.Sprintf("admingate: route %q asks for permission %q, which is not declared with Perm", pattern, perm))
 	}
-	g.mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r = g.authenticate(w, r); r == nil {
-			return
+	g.mux.Handle(pattern, g.Require(perm)(h))
+}
+
+// Require is Handle for a router of your own: a middleware for one route or a group of them, such as
+// r.With(gate.Require("order:view")).Get("/orders", list) with chi. It panics on a permission that was not declared.
+// Keep Middleware around the router: it answers what AdminGate asks, and lets nobody in who did not come through it.
+func (g *Gate) Require(perm string) func(http.Handler) http.Handler {
+	if perm != Public && perm != SignedIn && !g.knows(perm) {
+		panic(fmt.Sprintf("admingate: Require(%q): this permission is not declared with Perm", perm))
+	}
+	return func(next http.Handler) http.Handler {
+		if perm == Public {
+			return next
 		}
-		if perm != "" && !Can(r.Context(), perm) {
-			answer(w, 403, "forbidden", "missing permission "+perm)
-			return
-		}
-		h.ServeHTTP(w, r)
-	}))
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if UserOf(r.Context()) == nil { // not behind Middleware
+				if r = g.authenticate(w, r); r == nil {
+					return
+				}
+			}
+			if perm != SignedIn && !Can(r.Context(), perm) {
+				answer(w, 403, "forbidden", "missing permission "+perm)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // HandleFunc is Handle for a function.
@@ -156,7 +167,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Middleware is for a backend with a router of its own. It lets through only requests with a valid identity;
-// which permission a route takes is then up to the backend, see Can and UserOf. It also answers the paths under
+// which permission a route takes is then up to the backend, see Require, Can and UserOf. It also answers the paths under
 // /_admingate/ that AdminGate and the frontend use: if the router runs middleware only for routes it knows,
 // register GET /_admingate/me and GET /_admingate/manifest there.
 func (g *Gate) Middleware(next http.Handler) http.Handler {
