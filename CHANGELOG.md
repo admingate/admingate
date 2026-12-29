@@ -2,14 +2,16 @@
 
 The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is out, candidates may differ from each other.
 
-## Unreleased
+## 1.0.0-rc.5 (2026-12-29)
+
+Upgrades 1.0.0-rc.4: the tables are migrated at the start, forward only, so back up the database first.
 
 - A Vite plugin, `sdk/vite/admingate.ts`, writes `admin.json` from the routes of React Router (`handle`) or Vue Router (`meta`), so the menu is kept in one place. The orders example uses it.
 - The shell asks before a form with unsaved changes is closed, and keeps a password that is shown only once from being closed with Escape.
 - Many permissions are grouped in a role by the first part of their code (`order` of `order:view`), and a group can be taken as a whole.
 - On a phone everything to tap is 44 px high, and details and forms come up from below.
 - Opening the panel reads the menus again, so an updated system shows its new pages without a reload.
-- Wrong passwords lock an account only for the address they came from, so nobody can keep somebody else out. Behind a proxy this needs `ADMINGATE_TRUST_PROXY`, as the limits did before.
+- Wrong passwords lock an account only for the address they came from, so a stranger who knows a username cannot keep its owner out from one address. Behind a proxy this needs `ADMINGATE_TRUST_PROXY`, as the limits did before.
 - Accounts of the top level can be deleted once disabled, and deleting a system deletes the admin account made with it unless that is used elsewhere. Adding a user who was removed before now says how to bring them back.
 - The check of a system finds faults in `admin.json` that keep its menu from showing, and the log of requests names the user.
 - Go SDK: `Require` names the permission of a route in a router of your own.
