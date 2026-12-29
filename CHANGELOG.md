@@ -2,6 +2,10 @@
 
 The project follows [Semantic Versioning](https://semver.org/). Until 1.0.0 is out, candidates may differ from each other.
 
+## Unreleased
+
+- The documentation says how to connect a system on another server, across the internet.
+
 ## 1.0.0-rc.6 (2026-12-29)
 
 - A Rust SDK for axum, `sdk/rust`: permissions declared in code and named at each route, as with the one for Go.

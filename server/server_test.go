@@ -693,6 +693,34 @@ func TestGateway(t *testing.T) {
 }
 
 // A stream that is open ends when its session does, when the user is put out, and when a permission is withdrawn.
+// A system on another server, across the internet: https, and reached by the name it has there.
+func TestPublicSystem(t *testing.T) {
+	e := newEnv(t)
+	inner := backend(t, "orders", "order:view")
+	hosts := make(chan string, 9)
+	far := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hosts <- r.Host + " " + r.TLS.ServerName
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer far.Close()
+	tr := far.Client().Transport.(*http.Transport).Clone() // trusts its certificate, which is for example.com
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, far.Listener.Addr().String())
+	}
+	e.s.proxy, e.s.client.Transport = e.s.newProxy(tr), tr
+	root := e.login("root")
+	e.system(root, "orders", "https://example.com", "https://example.com")
+	if r := e.ok(root, "POST", "/api/systems/orders/check", nil); r.body["api"] != nil || r.body["perms"] != 1.0 {
+		t.Fatal(r.raw)
+	}
+	e.ok(e.login("orders-admin"), "GET", "/app/orders/api/x", nil)
+	for len(hosts) > 0 {
+		if h := <-hosts; h != "example.com example.com" {
+			t.Fatal(h)
+		}
+	}
+}
+
 func TestOpenStreams(t *testing.T) {
 	e := newEnv(t)
 	root := e.login("root")

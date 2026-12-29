@@ -30,7 +30,7 @@ docker exec admingate admingate init-admin --username admin   # 建第一个顶�
 
 ## 反向代理
 
-浏览器只需要访问 AdminGate 一个地址，各系统的前后端放在内网。nginx：
+浏览器只需要访问 AdminGate 一个地址，各系统的前后端只要 AdminGate 连得上就行，见[下文](#各系统放在哪)。nginx：
 
 ```nginx
 server {
@@ -54,9 +54,20 @@ server {
 }
 ```
 
-- 后端会核对签名，别人直接访问到它也进不去。但**前端文件和没有核对身份的后端没有这层保护**，所以各系统仍然应该只对内网开放。
 - AdminGate 本身不终止 HTTPS，不要直接暴露到公网。
 - 登录时提示“浏览器没有保存登录状态”，是因为用 `http://` 打开了。
+
+## 各系统放在哪
+
+| | 系统的地址 | 要做的 |
+| --- | --- | --- |
+| 同一台机器或同一个内网 | `http://10.0.1.5:9000` | 只对内网开放 |
+| 别的服务器，走公网 | `https://orders.example.com` | **必须用 `https`**：用 `http` 的话，用户身份和数据在路上都能被看到。后端的 `ADMINGATE_URL` 填 AdminGate 的公网地址 `https://admin.example.com` |
+
+两种可以混用。放在公网上的系统，别人也能找到它：
+
+- **接了 SDK 的后端**会回 401，因为身份只有 AdminGate 能签发。标成 `Public` 的接口和没有核对身份的后端不在此列。
+- **前端文件**谁都能打开。里面没有数据，但能看到代码和页面名称。也想挡住的话，只放行 AdminGate 的 IP：nginx 写 `allow 203.0.113.10; deny all;`，或者用防火墙规则。
 
 ## 运行
 

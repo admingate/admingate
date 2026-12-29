@@ -30,7 +30,7 @@ The tables are created on the first start. Run `init-admin` again to reset the f
 
 ## Reverse proxy
 
-Browsers need only the address of AdminGate. The frontends and backends of the systems stay on the internal network. For nginx:
+Browsers need only the address of AdminGate. The systems need only be reachable for AdminGate, see [below](#where-the-systems-run). For nginx:
 
 ```nginx
 server {
@@ -54,9 +54,20 @@ server {
 }
 ```
 
-- Backends check the signature, so reaching one directly leads nowhere. **The files of a frontend, and a backend that does not check, have no such protection**: keep the systems on the internal network.
 - AdminGate does not speak HTTPS itself. Do not expose it to the internet directly.
 - If signing in says that the browser did not keep it, the page was opened over `http://`.
+
+## Where the systems run
+
+| | Addresses of the system | To do |
+| --- | --- | --- |
+| same machine or network | `http://10.0.1.5:9000` | open it to the internal network only |
+| another server, across the internet | `https://orders.example.com` | **`https` is a must**: over `http` the identity of the user and all data can be read on the way. Set `ADMINGATE_URL` of the backend to the public address of AdminGate, `https://admin.example.com` |
+
+Both kinds can be mixed. A system on the internet can be found by others too:
+
+- **A backend with the SDK** answers them 401: only AdminGate can sign an identity. This does not cover routes marked `Public`, nor a backend that does not check.
+- **The files of a frontend** can be opened by anyone. They hold no data, but show the code and the names of the pages. To close them as well, let only the address of AdminGate in, for nginx `allow 203.0.113.10; deny all;` or a rule of the firewall.
 
 ## Running it
 

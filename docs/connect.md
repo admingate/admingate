@@ -176,7 +176,7 @@ Frontend and backend can be developed apart, and nobody needs AdminGate on their
 
 ## Add the system
 
-A top-level admin chooses "Add system" on the Systems page. The addresses are those AdminGate itself can reach, usually internal ones. An account `<code>-admin` is made along the way: hand it to whoever runs the system, who then manages its users and roles.
+A top-level admin chooses "Add system" on the Systems page. The addresses are those AdminGate itself can reach: internal ones, or `https` ones [across the internet](deploy.md#where-the-systems-run). An account `<code>-admin` is made along the way: hand it to whoever runs the system, who then manages its users and roles.
 
 The list shows whether each system answers. Open one to see the reason if it does not:
 
