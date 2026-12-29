@@ -1,6 +1,6 @@
 [package]
 name = "admingate"
-version = "1.0.0-rc.6"
+version = "1.0.0-rc.7"
 edition = "2024"
 rust-version = "1.85"
 description = "Connects an axum backend to AdminGate: who signed in, and what they may do"
